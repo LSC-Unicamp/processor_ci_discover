@@ -8,9 +8,22 @@ from ..core.api import DiscoveryReport
 
 
 def collect_provenance(repo_root: str) -> dict:
-    """Record the source revision and available tool versions for the report."""
+    """Record the source revision, available tool versions, and discover version."""
     root = Path(repo_root)
-    provenance = {"repository_revision": None, "repository_dirty": None, "tool_versions": {}}
+    provenance: dict = {
+        "repository_revision": None,
+        "repository_dirty": None,
+        "tool_versions": {},
+    }
+
+    # Discover version – try installed-package metadata, fall back to "dev".
+    try:
+        from importlib.metadata import version as _version
+
+        provenance["discover_version"] = _version("processor_discover")
+    except Exception:
+        provenance["discover_version"] = "dev"
+
     try:
         git_root = subprocess.run(
             ["git", "rev-parse", "--show-toplevel"], cwd=root,

@@ -1,0 +1,120 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ProcessorCI Discover Report v1.0",
+  "description": "Machine-readable schema for the discovery report produced by ProcessorCI Discover.  report_schema_version is independent of the canonical config schema_version.",
+  "type": "object",
+  "required": ["report_schema_version", "repo_name", "candidates"],
+  "properties": {
+    "report_schema_version": {
+      "type": "string",
+      "enum": ["1.0"],
+      "description": "Version of this report schema."
+    },
+    "repo_name": {
+      "type": "string",
+      "description": "Name of the processor repository."
+    },
+    "repository_url": {
+      "type": "string",
+      "description": "The original Git URL that was cloned."
+    },
+    "schema_version": {
+      "type": "string",
+      "description": "Canonical config schema version (e.g. \"2.0\").  Independent of report_schema_version."
+    },
+    "candidates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["top_module", "candidate_id"],
+        "properties": {
+          "top_module": {
+            "type": ["string", "null"],
+            "description": "The candidate module name."
+          },
+          "top_file": {
+            "type": ["string", "null"],
+            "description": "Source file where top_module is declared."
+          },
+          "roles": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Provenance roles: requested, first_heuristic, fallback."
+          },
+          "heuristic_rank": {
+            "type": "integer",
+            "description": "Heuristic rank (1 = best)."
+          },
+          "status": {
+            "type": "string",
+            "enum": ["compilation_success", "failure", "partial", "inconclusive"],
+            "description": "Build status of this candidate."
+          },
+          "files": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "include_dirs": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "extra_flags": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "parameters": { "type": "object" },
+          "build_context": { "type": "object" },
+          "compile_command": {
+            "oneOf": [
+              { "type": "array", "items": { "type": "string" } },
+              { "type": "string" }
+            ]
+          },
+          "exit_code": {
+            "type": ["integer", "null"]
+          },
+          "errors": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "log_file": {
+            "type": ["string", "null"]
+          },
+          "candidate_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Deterministic SHA-256 of the normalized candidate identity."
+          }
+        }
+      },
+      "description": "All candidate configs explored during discovery."
+    },
+    "successful_candidate": {
+      "oneOf": [
+        { "$ref": "#/properties/candidates/items" },
+        { "type": "null" }
+      ],
+      "description": "The candidate that produced a working config, if any."
+    },
+    "output_json": {
+      "type": ["object", "null"],
+      "description": "The final config/<repo_name>.json payload."
+    },
+    "provenance": {
+      "type": "object",
+      "properties": {
+        "discover_version": {
+          "type": "string",
+          "description": "Discover package version used to generate this report."
+        },
+        "repository_revision": {
+          "type": ["string", "null"]
+        },
+        "repository_dirty": {
+          "type": ["boolean", "null"]
+        },
+        "tool_versions": { "type": "object" }
+      }
+    }
+  }
+}

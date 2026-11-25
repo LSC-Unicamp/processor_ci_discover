@@ -1,6 +1,37 @@
 from dataclasses import dataclass, field
+from hashlib import sha256
 from pathlib import Path
 from typing import List, Optional, Dict, Any
+
+
+def compute_candidate_id(
+    top_module: Optional[str],
+    top_file: Optional[str],
+    files: List[str],
+    include_dirs: List[str],
+    extra_flags: List[str],
+    parameters: Dict[str, Any],
+    build_context: Dict[str, Any],
+) -> str:
+    """Return a deterministic 64-char hex SHA-256 ID for a candidate.
+
+    The ID is stable across checkout roots and changes when the build context
+    changes.  ``top_file`` is treated as part of the identity
+    (``None`` is distinct from a value).
+    """
+    import json
+
+    payload = {
+        "top_module": top_module,
+        "top_file": top_file,
+        "files": sorted(files),
+        "include_dirs": sorted(include_dirs),
+        "extra_flags": extra_flags,
+        "parameters": json.dumps(parameters, sort_keys=True, default=str),
+        "build_context": json.dumps(build_context, sort_keys=True, default=str),
+    }
+    canonical = json.dumps(payload, sort_keys=True, default=str)
+    return sha256(canonical.encode("utf-8")).hexdigest()
 
 
 @dataclass
@@ -27,6 +58,8 @@ class CandidateResult:
         Compiler / simulator flags applied.
     parameters : dict[str, Any]
         Any simulator-specific parameters.
+    build_context : dict[str, Any]
+        Build context (e.g. target, flags).
     compile_command : list[str] | str
         The last compilation command run, or an empty string if none ran.
     exit_code : int | None
@@ -35,6 +68,9 @@ class CandidateResult:
         Raw error / diagnostic strings extracted from the simulator log.
     log_path : str | None
         Path to the full log file written to disk (``None`` when not saved).
+    candidate_id : str
+        Deterministic SHA-256 of the normalized candidate identity (Phase 2A).
+        Computed automatically on construction when empty.
     """
 
     top_module: Optional[str] = None
@@ -51,6 +87,19 @@ class CandidateResult:
     exit_code: Optional[int] = None
     errors: List[str] = field(default_factory=list)
     log_path: Optional[str] = None
+    candidate_id: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.candidate_id:
+            self.candidate_id = compute_candidate_id(
+                self.top_module,
+                self.top_file,
+                self.files,
+                self.include_dirs,
+                self.extra_flags,
+                self.parameters,
+                self.build_context,
+            )
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -68,6 +117,7 @@ class CandidateResult:
             "exit_code": self.exit_code,
             "errors": self.errors,
             "log_file": self.log_path,
+            "candidate_id": self.candidate_id,
         }
 
 
@@ -81,8 +131,11 @@ class DiscoveryReport:
         Name of the processor repository (used as config key).
     repository_url : str
         The original Git URL that was cloned.
+    report_schema_version : str
+        Version of *this* report schema (``"1.0"``), independent of the
+        canonical config schema_version below.
     schema_version : str
-        Output-schema version (e.g. ``"2.0"``).
+        Canonical config schema version (e.g. ``"2.0"``).
     candidates : list[CandidateResult]
         All candidate configs explored during discovery, in order.
     successful_candidate : CandidateResult | None
@@ -94,6 +147,7 @@ class DiscoveryReport:
 
     repo_name: str = ""
     repository_url: str = ""
+    report_schema_version: str = "1.0"
     schema_version: str = "2.0"
     candidates: List[CandidateResult] = field(default_factory=list)
     successful_candidate: Optional[CandidateResult] = None
@@ -102,6 +156,7 @@ class DiscoveryReport:
 
     def to_dict(self) -> Dict[str, Any]:
         return {
+            "report_schema_version": self.report_schema_version,
             "repo_name": self.repo_name,
             "repository_url": self.repository_url,
             "schema_version": self.schema_version,
@@ -183,4 +238,4 @@ class RunContext:
         }
 
 
-__all__ = ["CandidateResult", "DiscoveryReport", "RunContext"]
+__all__ = ["CandidateResult", "DiscoveryReport", "RunContext", "compute_candidate_id"]
