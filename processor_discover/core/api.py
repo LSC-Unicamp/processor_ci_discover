@@ -96,6 +96,10 @@ class CandidateResult:
     candidate_id : str
         Deterministic SHA-256 of the normalized candidate identity (Phase 2A).
         Computed automatically on construction when empty.
+    repo_root : str | None
+        Absolute path of the repository root at discovery time.  Used to
+        normalise file paths so the same repository checked out at different
+        locations produces one stable ``candidate_id``.
     """
 
     top_module: Optional[str] = None
@@ -113,6 +117,7 @@ class CandidateResult:
     errors: List[str] = field(default_factory=list)
     log_path: Optional[str] = None
     candidate_id: str = ""
+    repo_root: Optional[str] = None
 
     def __post_init__(self) -> None:
         if not self.candidate_id:
@@ -124,6 +129,7 @@ class CandidateResult:
                 self.extra_flags,
                 self.parameters,
                 self.build_context,
+                repo_root=self.repo_root,
             )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -143,6 +149,7 @@ class CandidateResult:
             "errors": self.errors,
             "log_file": self.log_path,
             "candidate_id": self.candidate_id,
+            "repo_root": self.repo_root,
         }
 
 

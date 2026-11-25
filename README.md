@@ -18,8 +18,10 @@ processor_discover/runners/  Verilator/GHDL runner integrations
 processor_discover/utils/    Logging, runtime, and locking helpers
 tests/                       Smoke and behavior tests
 discover_config_generator.py Compatibility wrapper around the package CLI
+schemas/                     JSON Schema definitions for discovery reports
 docs/                        Maintenance notes
 requirements.txt             Python dependencies
+requirements-dev.txt         Test-only dependencies (jsonschema)
 ```
 
 ## Installation
@@ -33,6 +35,12 @@ pip install -r requirements.txt
 ```
 
 Some discovery paths use external HDL tools such as Verilator or GHDL.
+
+For development and schema validation:
+
+```bash
+pip install -r requirements-dev.txt
+```
 
 ## Quick Start
 
@@ -94,6 +102,28 @@ Run tests with:
 ```bash
 pytest
 ```
+
+### Schema validation
+
+The discovery report is validated against a JSON Schema draft-07 definition
+stored in ``schemas/report-schema-v1.json``.  The ``jsonschema`` library is a
+test-only dependency — install it separately:
+
+```bash
+pip install -r requirements-dev.txt
+```
+
+Then run the full test suite to exercise schema validation:
+
+```bash
+pytest tests/test_phase2a.py -v
+```
+
+Three test classes are relevant:
+
+* ``TestJsonSchemaValidation`` — hand-crafted minimal payloads against the schema.
+* ``TestGeneratedReportValidation`` — an actual ``DiscoveryReport`` serialised to disk.
+* ``TestComputeCandidateIdPathNormalization`` — cross-root determinism and build-context stability.
 
 Run CLI help checks with:
 

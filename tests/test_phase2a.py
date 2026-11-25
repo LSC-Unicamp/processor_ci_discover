@@ -235,6 +235,90 @@ class TestComputeCandidateIdPathNormalization:
         )
         assert id_with_root == id_without_root
 
+    def test_cross_root_candidate_result(self, tmp_path):
+        """Equivalent candidates checked out under different temp roots
+        produce the same candidate_id — this is the 2A1 regression test."""
+        root_a = tmp_path / "checkout_a" / "repo"
+        root_b = tmp_path / "checkout_b" / "repo"
+        root_a.mkdir(parents=True)
+        root_b.mkdir(parents=True)
+
+        # Both have the same relative structure
+        for root in (root_a, root_b):
+            (root / "src").mkdir()
+            (root / "src" / "core.sv").write_text("module core; endmodule")
+            (root / "src" / "alu.sv").write_text("module alu; endmodule")
+            (root / "include").mkdir()
+
+        abs_files_a = [
+            str(root_a / "src" / "core.sv"),
+            str(root_a / "src" / "alu.sv"),
+        ]
+        abs_files_b = [
+            str(root_b / "src" / "core.sv"),
+            str(root_b / "src" / "alu.sv"),
+        ]
+
+        id_a = compute_candidate_id(
+            "CpuCore", str(root_a / "src" / "core.sv"),
+            abs_files_a, [str(root_a / "include")],
+            [], {}, {},
+            repo_root=str(root_a),
+        )
+        id_b = compute_candidate_id(
+            "CpuCore", str(root_b / "src" / "core.sv"),
+            abs_files_b, [str(root_b / "include")],
+            [], {}, {},
+            repo_root=str(root_b),
+        )
+        assert id_a == id_b
+
+    def test_cross_root_candidate_result_via_construction(self, tmp_path):
+        """Verify that constructing CandidateResult with repo_root at two
+        distinct roots yields matching candidate_id — the production path."""
+        root_a = tmp_path / "root_alpha" / "proj"
+        root_b = tmp_path / "root_beta" / "proj"
+        root_a.mkdir(parents=True)
+        root_b.mkdir(parents=True)
+        for root in (root_a, root_b):
+            (root / "src").mkdir()
+            (root / "src" / "main.sv").write_text("module main; endmodule")
+
+        cr_a = CandidateResult(
+            top_module="Main",
+            top_file=str(root_a / "src" / "main.sv"),
+            files=[str(root_a / "src" / "main.sv")],
+            status="compilation_success",
+            repo_root=str(root_a),
+        )
+        cr_b = CandidateResult(
+            top_module="Main",
+            top_file=str(root_b / "src" / "main.sv"),
+            files=[str(root_b / "src" / "main.sv")],
+            status="compilation_success",
+            repo_root=str(root_b),
+        )
+        assert cr_a.candidate_id == cr_b.candidate_id
+
+    def test_build_context_change_different_id(self):
+        """Changing build_context (e.g. target or flags) must produce a
+        different candidate_id — negative regression for build-context stability."""
+        id_sim = compute_candidate_id(
+            "CpuCore", "core.sv", ["core.sv"], [], [],
+            {}, {"target": "sim", "speed": "fast"},
+        )
+        id_synth = compute_candidate_id(
+            "CpuCore", "core.sv", ["core.sv"], [], [],
+            {}, {"target": "synth", "speed": "fast"},
+        )
+        assert id_sim != id_synth
+        # Same context → same ID
+        id_sim2 = compute_candidate_id(
+            "CpuCore", "core.sv", ["core.sv"], [], [],
+            {}, {"target": "sim", "speed": "fast"},
+        )
+        assert id_sim == id_sim2
+
 
 class TestJsonSchemaValidation:
     """Validate that a minimal report conforms to the JSON Schema draft-07 definition."""

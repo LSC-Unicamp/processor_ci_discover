@@ -455,6 +455,7 @@ def try_incremental_approach(
                         exit_code=None,
                         errors=[message],
                         log_path=missing_log,
+                        repo_root=repo_root,
                     )
                 )
                 if context.config_path is None:
@@ -524,6 +525,7 @@ def try_incremental_approach(
                 context.candidates.append(CandidateResult(
                     top_module=top_module, top_file=top_module_file, roles=roles,
                     status="failure", files=[top_module_file], errors=[message], log_path=log_path,
+                    repo_root=repo_root,
                 ))
             continue
         else:
@@ -606,6 +608,7 @@ def try_incremental_approach(
                             exit_code=0,
                             errors=[],
                             log_path=success_log_path,
+                            repo_root=repo_root,
                         )
                     )
             # Record the first successful candidate and continue trying
@@ -664,6 +667,7 @@ def try_incremental_approach(
                             exit_code=rc,
                             errors=error_lines,
                             log_path=failure_log_path,
+                            repo_root=repo_root,
                         )
                     )
 
@@ -1772,6 +1776,7 @@ def generate_processor_config(
             exit_code=0 if fallback_succeeded else 1,
             errors=missing_inputs,
             log_path=None,
+            repo_root=destination_path,
         )
         run_context.candidates.append(candidate_result)
         # Re-evaluate _validation_passed now that a candidate exists

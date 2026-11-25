@@ -1206,6 +1206,7 @@ def incremental_compilation(
                 context.candidates.append(CandidateResult(
                     top_module=candidate, roles=roles, status="failure",
                     errors=[message], log_path=log_path,
+                    repo_root=repo_root,
                 ))
                 if context.config_path:
                     from ..core.config import save_failed_candidate_config
@@ -1253,6 +1254,7 @@ def incremental_compilation(
                 context.candidates.append(CandidateResult(
                     top_module=candidate, top_file=top_entity_file, roles=roles,
                     status="failure", files=[top_entity_file], errors=[message], log_path=log_path,
+                    repo_root=repo_root,
                 ))
             continue
 
@@ -1338,6 +1340,7 @@ def incremental_compilation(
                         exit_code=0,
                         errors=[],
                         log_path=log_path,
+                        repo_root=repo_root,
                     )
                 )
             if first_success is None:
@@ -1364,6 +1367,7 @@ def incremental_compilation(
                     exit_code=rc,
                     errors=[line.strip() for line in log.splitlines() if "error" in line.lower()] or log.splitlines()[-5:],
                     log_path=log_path,
+                    repo_root=repo_root,
                 )
             )
             if context.config_path:

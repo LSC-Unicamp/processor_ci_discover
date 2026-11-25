@@ -106,6 +106,10 @@ def build_discovery_report(
         The candidate that produced a working config.
     output_json : dict or None
         The final JSON that was written to disk.
+    repo_root : str or None
+        Absolute path of the repository root.  Used to populate
+        provenance information; individual ``CandidateResult`` objects must
+        carry their own ``repo_root`` for ``candidate_id`` normalisation.
     """
     report = DiscoveryReport(
         repo_name=repo_name,
