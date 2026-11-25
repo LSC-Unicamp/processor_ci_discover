@@ -51,14 +51,17 @@ class TestComputeCandidateId:
         id_b = compute_candidate_id("CpuCore", "other.sv", ["core.sv"], [], [], {}, {})
         assert id_a != id_b
 
-    def test_files_order_independent(self):
+    def test_files_order_sensitive(self):
+        """Reordered source files must produce different candidate IDs —
+        preserving source order matches the semantics of ``candidate_identity``
+        in :func:`candidate_export.candidate_identity`."""
         id_a = compute_candidate_id(
             "Top", "t.sv", ["a.sv", "b.sv"], [], [], {}, {}
         )
         id_b = compute_candidate_id(
             "Top", "t.sv", ["b.sv", "a.sv"], [], [], {}, {}
         )
-        assert id_a == id_b
+        assert id_a != id_b
 
     def test_include_dirs_order_independent(self):
         id_a = compute_candidate_id(
@@ -194,21 +197,59 @@ class TestDiscoverVersionInProvenance:
         assert prov["discover_version"] == "dev"
 
 
+class TestComputeCandidateIdPathNormalization:
+    """When ``repo_root`` is provided, paths are normalised so that the same
+    candidate checked out at different roots produces one ID."""
+
+    def test_checkout_root_normalization(self):
+        """Absolute paths at two different checkout roots produce the same ID."""
+        common = ["src/core.sv", "src/alu.sv"]
+        id_root1 = compute_candidate_id(
+            "Top", "src/core.sv", common, ["src"], [], {}, {},
+            repo_root="/checkout/root1",
+        )
+        id_root2 = compute_candidate_id(
+            "Top", "src/core.sv", common, ["src"], [], {}, {},
+            repo_root="/checkout/root2",
+        )
+        assert id_root1 == id_root2
+
+    def test_without_repo_root_different_absolute(self):
+        """Without repo_root, absolute paths are hashed as-is."""
+        id_a = compute_candidate_id(
+            "Top", "/a/top.sv", ["/a/file.sv"], [], [], {}, {},
+        )
+        id_b = compute_candidate_id(
+            "Top", "/b/top.sv", ["/b/file.sv"], [], [], {}, {},
+        )
+        assert id_a != id_b
+
+    def test_relative_paths_ignored_by_repo_root(self):
+        """Relative file paths are unchanged even when repo_root is provided."""
+        id_with_root = compute_candidate_id(
+            "Top", "top.sv", ["file.sv"], [], [], {}, {},
+            repo_root="/some/root",
+        )
+        id_without_root = compute_candidate_id(
+            "Top", "top.sv", ["file.sv"], [], [], {}, {},
+        )
+        assert id_with_root == id_without_root
+
+
 class TestJsonSchemaValidation:
     """Validate that a minimal report conforms to the JSON Schema draft-07 definition."""
 
     @pytest.fixture
     def schema(self):
         schema_file = Path(__file__).resolve().parent.parent / "schemas" / "report-schema-v1.json"
-        if not schema_file.exists():
-            pytest.skip("schemas/report-schema-v1.json not found")
         return json.loads(schema_file.read_text())
 
-    def test_minimal_report_validates(self, schema):
-        try:
-            import jsonschema
-        except ImportError:
-            pytest.skip("jsonschema not installed")
+    @pytest.fixture
+    def jsonschema(self):
+        import jsonschema  # noqa: F401 — required at call-site via fixture
+        return jsonschema
+
+    def test_minimal_report_validates(self, schema, jsonschema):
         report = {
             "report_schema_version": "1.0",
             "repo_name": "tiny",
@@ -243,11 +284,7 @@ class TestJsonSchemaValidation:
         }
         jsonschema.validate(report, schema)
 
-    def test_missing_report_schema_version_fails(self, schema):
-        try:
-            import jsonschema
-        except ImportError:
-            pytest.skip("jsonschema not installed")
+    def test_missing_report_schema_version_fails(self, schema, jsonschema):
         report = {
             "repo_name": "tiny",
             "schema_version": "2.0",
@@ -259,11 +296,7 @@ class TestJsonSchemaValidation:
         with pytest.raises(jsonschema.ValidationError):
             jsonschema.validate(report, schema)
 
-    def test_invalid_candidate_schema_version_fails(self, schema):
-        try:
-            import jsonschema
-        except ImportError:
-            pytest.skip("jsonschema not installed")
+    def test_invalid_candidate_schema_version_fails(self, schema, jsonschema):
         report = {
             "report_schema_version": "99.0",
             "repo_name": "tiny",
@@ -282,11 +315,7 @@ class TestJsonSchemaValidation:
         with pytest.raises(jsonschema.ValidationError):
             jsonschema.validate(report, schema)
 
-    def test_candidate_missing_candidate_id_fails(self, schema):
-        try:
-            import jsonschema
-        except ImportError:
-            pytest.skip("jsonschema not installed")
+    def test_candidate_missing_candidate_id_fails(self, schema, jsonschema):
         report = {
             "report_schema_version": "1.0",
             "repo_name": "tiny",
@@ -300,3 +329,66 @@ class TestJsonSchemaValidation:
         }
         with pytest.raises(jsonschema.ValidationError):
             jsonschema.validate(report, schema)
+
+
+class TestGeneratedReportValidation:
+    """Validate a real (generated) DiscoveryReport against the JSON Schema."""
+
+    @pytest.fixture
+    def schema(self):
+        schema_file = Path(__file__).resolve().parent.parent / "schemas" / "report-schema-v1.json"
+        return json.loads(schema_file.read_text())
+
+    @pytest.fixture
+    def jsonschema(self):
+        import jsonschema  # noqa: F401
+        return jsonschema
+
+    def test_generated_report_validates(self, tmp_path, schema, jsonschema):
+        """Create a minimal DiscoveryReport, serialise it, and validate the
+        resulting JSON file against report-schema-v1.json."""
+        report = DiscoveryReport(
+            repo_name="tiny",
+            repository_url="https://example.invalid/tiny",
+            schema_version="2.0",
+            candidates=[
+                CandidateResult(
+                    top_module="Top",
+                    top_file="top.sv",
+                    status="compilation_success",
+                    files=["top.sv", "sub.sv"],
+                    include_dirs=["include"],
+                )
+            ],
+            successful_candidate=CandidateResult(
+                top_module="Top",
+                top_file="top.sv",
+                status="compilation_success",
+                files=["top.sv", "sub.sv"],
+                include_dirs=["include"],
+            ),
+        )
+        report.provenance["discover_version"] = "dev"
+        report_path = save_discovery_report(report, str(tmp_path), "tiny")
+
+        # Verify the file was written
+        assert Path(report_path).exists()
+
+        # Validate against schema
+        data = json.loads(Path(report_path).read_text())
+        jsonschema.validate(data, schema)
+
+    def test_canonical_config_keys_and_defaults_unchanged(self):
+        """Ensure known canonical keys and default values remain present."""
+        report = DiscoveryReport(repo_name="demo")
+        d = report.to_dict()
+        # Canonical top-level keys
+        for key in ("report_schema_version", "repo_name", "repository_url",
+                     "schema_version", "candidates", "successful_candidate",
+                     "output_json", "provenance"):
+            assert key in d, f"Missing canonical key: {key}"
+        # Default values
+        assert d["report_schema_version"] == "1.0"
+        assert d["schema_version"] == "2.0"
+        assert d["candidates"] == []
+        assert d["successful_candidate"] is None

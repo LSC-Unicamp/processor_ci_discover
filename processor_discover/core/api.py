@@ -12,19 +12,44 @@ def compute_candidate_id(
     extra_flags: List[str],
     parameters: Dict[str, Any],
     build_context: Dict[str, Any],
+    repo_root: Optional[str] = None,
 ) -> str:
     """Return a deterministic 64-char hex SHA-256 ID for a candidate.
 
-    The ID is stable across checkout roots and changes when the build context
-    changes.  ``top_file`` is treated as part of the identity
-    (``None`` is distinct from a value).
+    The ID is stable across checkout roots (when ``repo_root`` is provided)
+    and changes when the build context changes.  Source-file order is
+    preserved — two candidates with the same files in different order get
+    different IDs — while ``include_dirs`` are sorted so that include-order
+    does not affect identity.
+
+    When *repo_root* is provided, *files*, *include_dirs*, and *top_file* are
+    normalised to be relative to that root, making the ID portable across
+    different checkout locations.
     """
     import json
+    from pathlib import Path
+
+    if repo_root is not None:
+        root = Path(repo_root).resolve()
+
+        def _rel(p: str) -> str:
+            try:
+                full = Path(p)
+                if full.is_absolute():
+                    return str(full.relative_to(root))
+                return p
+            except ValueError:
+                return p
+
+        files = [_rel(f) for f in files]
+        include_dirs = [_rel(d) for d in include_dirs]
+        if top_file is not None:
+            top_file = _rel(top_file)
 
     payload = {
         "top_module": top_module,
         "top_file": top_file,
-        "files": sorted(files),
+        "files": files,
         "include_dirs": sorted(include_dirs),
         "extra_flags": extra_flags,
         "parameters": json.dumps(parameters, sort_keys=True, default=str),
