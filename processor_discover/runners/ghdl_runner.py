@@ -82,7 +82,7 @@ def _run(
 
             outcome = (
                 "timeout"
-                if (rc == 0 and "[TIMEOUT]" in raw_log)
+                if "[TIMEOUT]" in raw_log
                 else ("failure" if rc != 0 else "success")
             )
             input_files = [
