@@ -104,8 +104,9 @@ class CandidateInvocationRecord:
         Process exit code, or ``None`` when not available.
     outcome : str
         One of "success", "failure", "timeout", "skipped".
-    reason : str | None
-        Explicit reason when outcome is "skipped" (e.g. "Missing source file").
+    reason : str
+        Explanation for the outcome (empty string when not applicable).
+        Especially useful for "skipped" invocations.
     invocation_id : str
         Deterministic SHA-256 of the normalized invocation identity.
     """
@@ -116,7 +117,7 @@ class CandidateInvocationRecord:
     raw_log: str = ""
     exit_code: Optional[int] = None
     outcome: str = "skipped"
-    reason: Optional[str] = None
+    reason: str = ""
     invocation_id: str = ""
 
     def __post_init__(self) -> None:
