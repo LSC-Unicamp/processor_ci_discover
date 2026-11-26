@@ -25,4 +25,4 @@ No new Discover implementation worker was launched before consolidation and plan
 
 ## Active assignments
 
-None yet.
+- Active: `2C-OUTPUT-LIMIT-TEST`, worker `DIS-P2C-001`, ORCA task `task_ac564f421379`, dispatch `ctx_4fedcdaa2101`, model `ic-qwen/qwen3.6-35b-a3b-nvfp4` (verified installed with `opencode models`). Owns only `tests/test_subprocess_runner.py`; adds bounded output-flood regression for both HDL subprocess runners. Dependency: consolidated runner foundation at `3956529`. Review/test outcome and commit pending.
