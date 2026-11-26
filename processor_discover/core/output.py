@@ -44,13 +44,18 @@ def collect_provenance(repo_root: str) -> dict:
     except (OSError, ValueError, subprocess.TimeoutExpired):
         pass
     for tool in ("verilator", "ghdl"):
+        provenance["tool_versions"][tool] = "unavailable"
         if not shutil.which(tool):
             continue
         try:
             result = subprocess.run([tool, "--version"], capture_output=True, text=True, timeout=5)
             if result.returncode == 0:
-                provenance["tool_versions"][tool] = (result.stdout or result.stderr).splitlines()[0]
-        except (OSError, subprocess.TimeoutExpired, IndexError):
+                lines = [line.strip() for line in (result.stdout or "").splitlines() if line.strip()]
+                if not lines:
+                    lines = [line.strip() for line in (result.stderr or "").splitlines() if line.strip()]
+                if lines:
+                    provenance["tool_versions"][tool] = lines[0]
+        except (OSError, subprocess.TimeoutExpired):
             pass
     return provenance
 
