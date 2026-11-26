@@ -53,7 +53,7 @@ import shutil
 import subprocess
 import re
 from pathlib import Path
-from typing import List
+from typing import Any, Dict, List
 from .config import (
     save_config,
     save_failed_candidate_config,
@@ -2444,6 +2444,7 @@ def _handle_dependency_manager(
     repo_name: str,
     top_module_override: str | None = None,
     dependency_target: str | None = None,
+    invocation_evidence: List[Dict[str, Any]] | None = None,
 ) -> bool:
     """Detect and run dependency managers (Bender, FuseSoC) to fetch external dependencies."""
     import tempfile
@@ -2489,26 +2490,102 @@ def _handle_dependency_manager(
     if bender_found:
         print_yellow(f"[DEPS] Detected Bender.yml - fetching dependencies...")
 
+        bender_dir = os.path.dirname(bender_yml)
+        bender_rel_dir = os.path.relpath(bender_dir, destination_path)
+        bender_rel = os.path.relpath(bender_yml, destination_path)
+
+        def _append_evidence(
+            argv: List[str],
+            cwd: str | None,
+            raw_log: str,
+            exit_code: int | None,
+            outcome: str,
+            reason: str,
+        ) -> None:
+            if invocation_evidence is not None:
+                invocation_evidence.append(
+                    {
+                        "command": "bender",
+                        "argv": list(argv),
+                        "cwd": cwd,
+                        "input_files": [bender_rel],
+                        "raw_log": raw_log,
+                        "exit_code": exit_code,
+                        "outcome": outcome,
+                        "reason": reason,
+                    }
+                )
+
+        def _decode(val) -> str:
+            if isinstance(val, bytes):
+                return val.decode("utf-8", errors="replace")
+            return val if val else ""
+
+        # --- version probe ---
         try:
             result = subprocess.run(
                 ["bender", "--version"], capture_output=True, text=True, timeout=5
             )
             if result.returncode != 0:
+                log_out = _decode(result.stdout) + _decode(result.stderr)
+                _append_evidence(
+                    ["bender", "--version"],
+                    None,
+                    log_out,
+                    result.returncode,
+                    "failure",
+                    "bender returned non-zero exit code",
+                )
                 print_yellow(
                     f"[DEPS] Bender not installed. Install with: cargo install bender"
                 )
                 return False
-        except (FileNotFoundError, subprocess.TimeoutExpired):
+            else:
+                log_out = _decode(result.stdout) + _decode(result.stderr)
+                _append_evidence(
+                    ["bender", "--version"],
+                    None,
+                    log_out,
+                    0,
+                    "success",
+                    "",
+                )
+        except FileNotFoundError:
+            _append_evidence(
+                ["bender", "--version"],
+                None,
+                "",
+                None,
+                "unavailable",
+                "bender executable not found",
+            )
+            print_yellow(f"[DEPS] Bender not found. Install with: cargo install bender")
+            print_yellow(
+                f"[DEPS] Skipping dependency fetch - some modules may be missing"
+            )
+            return False
+        except subprocess.TimeoutExpired as exc:
+            raw_out = _decode(exc.output) + _decode(exc.stderr)
+            _append_evidence(
+                ["bender", "--version"],
+                None,
+                raw_out,
+                None,
+                "timeout",
+                "bender --version timed out",
+            )
             print_yellow(f"[DEPS] Bender not found. Install with: cargo install bender")
             print_yellow(
                 f"[DEPS] Skipping dependency fetch - some modules may be missing"
             )
             return False
 
-        bender_dir = os.path.dirname(bender_yml)
-        bender_rel_dir = os.path.relpath(bender_dir, destination_path)
+        # --- checkout ---
+        checkout_attempted = False
+        checkout_recorded = False
         try:
             print_yellow(f"[DEPS] Running 'bender checkout' for {bender_rel_dir}...")
+            checkout_attempted = True
             result = subprocess.run(
                 ["bender", "checkout", "--dir", bender_rel_dir],
                 cwd=destination_path,
@@ -2519,7 +2596,20 @@ def _handle_dependency_manager(
 
             if result.returncode == 0:
                 print_green(f"[DEPS] Successfully checked out dependencies with Bender")
+                log_out = _decode(result.stdout) + _decode(result.stderr)
+                _append_evidence(
+                    ["bender", "checkout", "--dir", bender_rel_dir],
+                    destination_path,
+                    log_out,
+                    0,
+                    "success",
+                    "",
+                )
+                checkout_recorded = True
 
+                # --- flist ---
+                flist_attempted = False
+                flist_recorded = False
                 try:
                     print_yellow(f"[DEPS] Generating file list with 'bender script flist'...")
                     flist_command = [
@@ -2531,6 +2621,7 @@ def _handle_dependency_manager(
                         flist_command.append("--relative-path")
                     if dependency_target:
                         flist_command.extend(["--target", dependency_target])
+                    flist_attempted = True
                     result_flist = subprocess.run(
                         flist_command,
                         cwd=destination_path,
@@ -2538,25 +2629,83 @@ def _handle_dependency_manager(
                         text=True,
                         timeout=30,
                     )
-                    if result_flist.returncode == 0 and result_flist.stdout:
+                    log_flist = _decode(result_flist.stdout) + _decode(result_flist.stderr)
+                    has_flist = result_flist.returncode == 0 and bool(result_flist.stdout)
+                    if has_flist:
+                        flist_reason = ""
+                    elif result_flist.returncode == 0:
+                        flist_reason = "bender script produced an empty file list"
+                    else:
+                        flist_reason = "bender script returned non-zero exit code"
+                    _append_evidence(
+                        flist_command,
+                        destination_path,
+                        log_flist,
+                        result_flist.returncode,
+                        "success" if has_flist else "failure",
+                        flist_reason,
+                    )
+                    flist_recorded = True
+                    if has_flist:
                         flist_path = os.path.join(destination_path, ".bender_flist")
                         with open(flist_path, "w") as f:
                             f.write(result_flist.stdout)
                         print_green(f"[DEPS] Saved Bender file list to .bender_flist")
-                except Exception as e:
-                    print_yellow(f"[DEPS] Could not generate flist: {e}")
 
-                return True
+                    return True
+                except subprocess.TimeoutExpired as exc:
+                    _append_evidence(
+                        flist_command, destination_path,
+                        _decode(exc.output) + _decode(exc.stderr), None, "timeout",
+                        "bender script timed out",
+                    )
+                    print_yellow(f"[DEPS] Could not generate flist: {exc}")
+                    return True
+                except Exception as e:
+                    if flist_attempted and not flist_recorded:
+                        _append_evidence(
+                            flist_command, destination_path, "", None,
+                            "unavailable" if isinstance(e, FileNotFoundError) else "failure",
+                            f"bender script failed: {e}",
+                        )
+                    print_yellow(f"[DEPS] Could not generate flist: {e}")
+                    return True
             else:
                 print_yellow(f"[DEPS] Bender checkout failed:")
                 if result.stderr:
                     print_yellow(f"[DEPS]   {result.stderr[:500]}")
+                log_out = _decode(result.stdout) + _decode(result.stderr)
+                _append_evidence(
+                    ["bender", "checkout", "--dir", bender_rel_dir],
+                    destination_path,
+                    log_out,
+                    result.returncode,
+                    "failure",
+                    "bender checkout returned non-zero exit code",
+                )
+                checkout_recorded = True
                 return False
 
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as exc:
             print_yellow(f"[DEPS] Bender checkout timed out")
+            raw_out = _decode(exc.output) + _decode(exc.stderr)
+            _append_evidence(
+                ["bender", "checkout", "--dir", bender_rel_dir],
+                destination_path,
+                raw_out,
+                None,
+                "timeout",
+                "bender checkout timed out",
+            )
             return False
         except Exception as e:
+            if checkout_attempted and not checkout_recorded:
+                _append_evidence(
+                    ["bender", "checkout", "--dir", bender_rel_dir],
+                    destination_path, "", None,
+                    "unavailable" if isinstance(e, FileNotFoundError) else "failure",
+                    f"bender checkout failed: {e}",
+                )
             print_yellow(f"[DEPS] Error running Bender: {e}")
             return False
 

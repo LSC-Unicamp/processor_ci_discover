@@ -77,3 +77,46 @@ def test_bender_checkout_timeout_keeps_partial_output(tmp_path):
     assert evidence[1]["input_files"] == ["Bender.yml"]
     assert evidence[1]["exit_code"] is None
     assert evidence[1]["raw_log"] == "progress\nfatal\n"
+
+
+def test_bender_flist_timeout_is_recorded_after_successful_checkout(tmp_path):
+    _manifest(tmp_path)
+    evidence = []
+
+    def run(argv, **kwargs):
+        if argv[1:] == ["--version"]:
+            return subprocess.CompletedProcess(argv, 0, "bender 0.29\n", "")
+        if argv[1:] == ["checkout", "--dir", "."]:
+            return subprocess.CompletedProcess(argv, 0, "checked out\n", "")
+        raise subprocess.TimeoutExpired(argv, timeout=30, output=b"partial\n", stderr=b"waited\n")
+
+    with patch("processor_discover.core.config_generator.subprocess.run", side_effect=run):
+        result = _handle_dependency_manager(str(tmp_path), "demo", invocation_evidence=evidence)
+
+    assert result is True  # Preserve the legacy checkout-success return.
+    assert not (tmp_path / ".bender_flist").exists()
+    assert [entry["outcome"] for entry in evidence] == ["success", "success", "timeout"]
+    assert evidence[2]["argv"] == ["bender", "script", "flist", "--dir", ".", "--relative-path"]
+    assert evidence[2]["exit_code"] is None
+    assert evidence[2]["raw_log"] == "partial\nwaited\n"
+
+
+def test_bender_empty_flist_is_explained_without_fake_artifact(tmp_path):
+    _manifest(tmp_path)
+    evidence = []
+
+    def run(argv, **kwargs):
+        if argv[1:] == ["--version"]:
+            return subprocess.CompletedProcess(argv, 0, "bender 0.29\n", "")
+        if argv[1:] == ["checkout", "--dir", "."]:
+            return subprocess.CompletedProcess(argv, 0, "checked out\n", "")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    with patch("processor_discover.core.config_generator.subprocess.run", side_effect=run):
+        result = _handle_dependency_manager(str(tmp_path), "demo", invocation_evidence=evidence)
+
+    assert result is True
+    assert not (tmp_path / ".bender_flist").exists()
+    assert [entry["outcome"] for entry in evidence] == ["success", "success", "failure"]
+    assert evidence[2]["exit_code"] == 0
+    assert "empty" in evidence[2]["reason"].lower()
