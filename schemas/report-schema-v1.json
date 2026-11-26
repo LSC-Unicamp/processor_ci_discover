@@ -183,12 +183,26 @@
         },
         "outcome": {
           "type": "string",
-          "enum": ["success", "failure", "timeout", "skipped", "unavailable", "interrupted"],
-          "description": "Outcome label for this invocation.  \"unavailable\" when the executable is not found; \"interrupted\" when the subprocess was killed by an external signal (e.g. Ctrl-C)."
+          "enum": ["success", "failure", "timeout", "skipped", "unavailable", "interrupted", "output_limit"],
+          "description": "Outcome label for this invocation.  \"unavailable\" when the executable is not found; \"interrupted\" when the subprocess was killed by an external signal (e.g. Ctrl-C).  \"output_limit\" when the tool output was truncated at a configured byte limit."
         },
         "reason": {
           "type": "string",
           "description": "Explanation, especially for skipped invocations."
+        },
+        "output_truncated": {
+          "type": "boolean",
+          "description": "Whether the tool output was truncated at the configured byte limit."
+        },
+        "output_bytes_seen": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "Total bytes read from the tool output before truncation (or full size when not truncated)."
+        },
+        "output_limit_bytes": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "The configured byte limit that triggered truncation."
         }
       }
     },

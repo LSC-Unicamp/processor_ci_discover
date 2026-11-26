@@ -179,6 +179,14 @@ class CandidateInvocationRecord:
         Guarantees every invocation record has a unique ``(candidate_id,
         invocation_index)`` pair even when content hashes collide on
         identical retries.
+    output_truncated : bool
+        Whether the tool output was truncated at the configured limit.
+    output_bytes_seen : int or None
+        Total bytes read from the tool output before truncation (or the full
+        size when not truncated).
+    output_limit_bytes : int or None
+        The configured byte limit that triggered *output_truncated* when
+        *output_bytes_seen* exceeds it.
     """
 
     command: str = ""
@@ -194,6 +202,9 @@ class CandidateInvocationRecord:
     invocation_id: str = ""
     replay_fingerprint: str = ""
     invocation_index: int = 0
+    output_truncated: bool = False
+    output_bytes_seen: Optional[int] = None
+    output_limit_bytes: Optional[int] = None
 
     def __post_init__(self) -> None:
         # When replay_argv is not supplied, derive it from the exact argv.
@@ -226,6 +237,9 @@ class CandidateInvocationRecord:
             "invocation_id": self.invocation_id,
             "replay_fingerprint": self.replay_fingerprint,
             "invocation_index": self.invocation_index,
+            "output_truncated": self.output_truncated,
+            "output_bytes_seen": self.output_bytes_seen,
+            "output_limit_bytes": self.output_limit_bytes,
         }
 
 
