@@ -89,6 +89,7 @@ from ..lang.bluespec_manager import (
 )
 from ..runners.verilator_runner import (
     compile_incremental as verilator_incremental,
+    build_verilator_diagnostics,
 )
 from ..runners.ghdl_runner import (
     incremental_compilation as ghdl_incremental,
@@ -697,6 +698,17 @@ def try_incremental_approach(
                             invocations=invocations,
                         )
                     )
+                    # Build structured diagnostics from the Verilator log.
+                    if log:
+                        last_inv_id = ""
+                        if invocations and len(invocations) > 0:
+                            last_inv_id = invocations[-1].invocation_id
+                        context.candidates[-1].diagnostics = build_verilator_diagnostics(
+                            log,
+                            candidate_id=context.candidates[-1].candidate_id,
+                            invocation_id=last_inv_id,
+                            repo_root=repo_root,
+                        )
 
             # Save the failed config to candidates/ directory
             if _existing_idx is None and context is not None and context.config_path is not None:

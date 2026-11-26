@@ -28,7 +28,7 @@ import shutil
 import time
 
 from ..utils.log import print_green, print_yellow, print_red, print_blue
-from ..core.api import RunContext, CandidateResult
+from ..core.api import RunContext, CandidateResult, DiagnosticRecord
 from ..core.candidate_export import candidate_identity
 
 # Pattern matching --workdir=/tmp/ghdl_work_… temp paths.
@@ -1227,6 +1227,156 @@ def compile_incremental(
             pass
 
 
+# ---------------------------------------------------------------------------
+# GHDL diagnostic adapter
+# ---------------------------------------------------------------------------
+
+_GHDL_ERROR_RE = re.compile(r"^(\S+\.vhd?):(\d+):(\d+):error:\s*(.*)$")
+
+
+def _classify_ghdl_category(message: str) -> str:
+    """Map a GHDL error message to a diagnostic category."""
+    lower = message.lower()
+    if "no declaration for" in lower or 'unit "' in lower and "not found in library" in lower or 'unit "' in lower and "not found" in lower:
+        return "missing_entity"
+    if "package" in lower and ("not found" in lower or "not declared" in lower or "missing" in lower):
+        return "missing_package"
+    if "syntax error" in lower or "unexpected" in lower or "expecting" in lower or "reserved keyword" in lower:
+        return "syntax_error"
+    if "missing or unreadable" in lower:
+        return "missing_include"
+    return "unknown"
+
+
+def _classify_ghdl_recovery(category: str) -> str:
+    """Map a GHDL category to a recovery class."""
+    if category in ("missing_entity", "missing_package"):
+        return "auto_add_file"
+    if category == "missing_include":
+        return "auto_add_include_dir"
+    if category == "syntax_error":
+        return "manual_edit"
+    return "none"
+
+
+def _parse_ghdl_error_location(line: str):
+    """Extract (file, line, col) from a GHDL error line.
+
+    Format: file.vhd:line:col:error: message
+    Returns (file, line, col) where line/col are ints or None.
+    """
+    m = _GHDL_ERROR_RE.match(line)
+    if m:
+        return m.group(1), int(m.group(2)), int(m.group(3))
+    return None, None, None
+
+
+def _extract_ghdl_source_context(log_text: str, file: Optional[str], line: Optional[int], repo_root: Optional[str] = None) -> Optional[str]:
+    """Extract a short source snippet around (file, line) from log text or actual file."""
+    if file is None or line is None:
+        return None
+    # Try reading from the actual file
+    if repo_root:
+        try:
+            full_path = os.path.join(repo_root, file)
+            if os.path.isfile(full_path):
+                with open(full_path, "r", encoding="utf-8", errors="ignore") as f:
+                    lines = f.readlines()
+                    if 1 <= line <= len(lines):
+                        ctx = lines[line - 1].rstrip("\n")
+                        return ctx
+        except Exception:
+            pass
+    return None
+
+
+def build_ghdl_diagnostics(
+    log_text: str,
+    candidate_id: str,
+    invocation_id: str,
+    repo_root: Optional[str] = None,
+) -> List["DiagnosticRecord"]:
+    """Parse a GHDL log and return structured DiagnosticRecords.
+
+    Handles GHDL error format: file:line:col:error: message
+    as well as plain "no declaration for" messages.
+
+    Args:
+        log_text: Full GHDL log output (stdout + stderr).
+        candidate_id: The candidate_id for all produced diagnostics.
+        invocation_id: The invocation_id that produced these diagnostics.
+        repo_root: Repository root for source context extraction.
+
+    Returns:
+        List of DiagnosticRecord instances.
+    """
+    diagnostics: List["DiagnosticRecord"] = []
+    seen: set = set()
+
+    # Check for tool failure indicators
+    lower_log = log_text.lower()
+    if any(kw in lower_log for kw in ["killed", "out of memory", "oom", "permission denied"]):
+        key = "tool_failure"
+        if key not in seen:
+            seen.add(key)
+            diagnostics.append(DiagnosticRecord(
+                category="tool_failure",
+                raw_message=log_text.strip()[:1024],
+                candidate_id=candidate_id,
+                invocation_id=invocation_id,
+                recovery_class="none",
+            ))
+        return diagnostics
+
+    for line in log_text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+
+        # Parse structured GHDL errors: file.vhd:line:col:error: message
+        file, line_num, col_num = _parse_ghdl_error_location(stripped)
+        if file and line_num is not None:
+            # Extract message after "error: "
+            msg_match = re.search(r"^\S+:\d+:\d+:error:\s*(.*)$", stripped)
+            raw_message = msg_match.group(1) if msg_match else stripped
+            category = _classify_ghdl_category(raw_message)
+            recovery = _classify_ghdl_recovery(category)
+            source_ctx = _extract_ghdl_source_context(log_text, file, line_num, repo_root)
+
+            key = (file, line_num, col_num, raw_message)
+            if key not in seen:
+                seen.add(key)
+                diagnostics.append(DiagnosticRecord(
+                    category=category,
+                    raw_message=raw_message,
+                    candidate_id=candidate_id,
+                    invocation_id=invocation_id,
+                    file=file,
+                    line=line_num,
+                    column=col_num,
+                    source_context=source_ctx,
+                    recovery_class=recovery,
+                ))
+            continue
+
+        # Fallback: plain error lines (e.g. "no declaration for ...")
+        if "error" in stripped.lower() and ("no declaration for" in stripped.lower() or 'unit "' in stripped.lower() or "missing or unreadable" in stripped.lower() or "syntax error" in stripped.lower()):
+            # Avoid duplicates from structured parsing above
+            if stripped not in seen:
+                seen.add(stripped)
+                category = _classify_ghdl_category(stripped)
+                recovery = _classify_ghdl_recovery(category)
+                diagnostics.append(DiagnosticRecord(
+                    category=category,
+                    raw_message=stripped,
+                    candidate_id=candidate_id,
+                    invocation_id=invocation_id,
+                    recovery_class=recovery,
+                ))
+
+    return diagnostics
+
+
 def incremental_compilation(
     repo_root: str,
     repo_name: str,
@@ -1496,6 +1646,17 @@ def incremental_compilation(
                     invocations=list(candidate_invocations),
                 )
             )
+            # Build structured diagnostics from the GHDL log.
+            if log:
+                last_inv_id = ""
+                if candidate_invocations and len(candidate_invocations) > 0:
+                    last_inv_id = candidate_invocations[-1].invocation_id
+                context.candidates[-1].diagnostics = build_ghdl_diagnostics(
+                    log,
+                    candidate_id=context.candidates[-1].candidate_id,
+                    invocation_id=last_inv_id,
+                    repo_root=repo_root,
+                )
             if context.config_path:
                 from ..core.config import save_failed_candidate_config
                 from ..core.output import create_output_json

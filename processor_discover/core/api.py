@@ -229,6 +229,78 @@ class CandidateInvocationRecord:
         }
 
 
+SOURCE_CONTEXT_MAX = 512
+
+
+@dataclass
+class DiagnosticRecord:
+    """A structured diagnostic extracted from a tool's error output.
+
+    Fields
+    ------
+    category : str
+        High-level classification of the diagnostic.  One of:
+        ``missing_module``, ``missing_entity``, ``missing_include``,
+        ``missing_package``, ``missing_port``, ``syntax_error``,
+        ``undefined_macro``, ``tool_failure``, ``unknown``.
+    raw_message : str
+        The original error / warning line emitted by the tool.
+    candidate_id : str
+        The ``candidate_id`` of the ``CandidateResult`` this diagnostic
+        belongs to.  Filled automatically in ``__post_init__`` when empty.
+    invocation_id : str
+        The invocation ID that produced this diagnostic.  Empty when the
+        diagnostic spans multiple invocations.
+    file : str | None
+        Source file path (relative to repo root) referenced by the
+        diagnostic, or ``None`` when not specified.
+    line : int | None
+        Line number within *file*, or ``None``.
+    column : int | None
+        Column number within *line*, or ``None``.
+    source_context : str | None
+        A short snippet of source code around the diagnostic location,
+        bounded to :data:`SOURCE_CONTEXT_MAX` characters.  Empty strings
+        are normalised to ``None``.
+    recovery_class : str
+        Heuristic recovery class.  One of:
+        ``auto_add_file``, ``auto_add_include_dir``, ``manual_edit``,
+        ``auto_define``, ``fallback``, ``none``.
+    """
+
+    category: str = "unknown"
+    raw_message: str = ""
+    candidate_id: str = ""
+    invocation_id: str = ""
+    file: Optional[str] = None
+    line: Optional[int] = None
+    column: Optional[int] = None
+    source_context: Optional[str] = None
+    recovery_class: str = "none"
+
+    def __post_init__(self) -> None:
+        if self.source_context and len(self.source_context) > SOURCE_CONTEXT_MAX:
+            self.source_context = self.source_context[:SOURCE_CONTEXT_MAX]
+        if self.source_context == "":
+            self.source_context = None
+        if not self.candidate_id:
+            # Will be set by the runner after the candidate_id is known.
+            pass
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "category": self.category,
+            "raw_message": self.raw_message,
+            "candidate_id": self.candidate_id,
+            "invocation_id": self.invocation_id,
+            "file": self.file,
+            "line": self.line,
+            "column": self.column,
+            "source_context": self.source_context,
+            "recovery_class": self.recovery_class,
+        }
+
+
 @dataclass
 class CandidateResult:
     """Captures the full result of attempting to build one candidate config.
@@ -272,6 +344,8 @@ class CandidateResult:
         Absolute path of the repository root at discovery time.  Used to
         normalise file paths so the same repository checked out at different
         locations produces one stable ``candidate_id``.
+    diagnostics : list[DiagnosticRecord]
+        Structured diagnostic records extracted from tool errors (Phase 2B).
     """
 
     top_module: Optional[str] = None
@@ -291,6 +365,7 @@ class CandidateResult:
     invocations: List[CandidateInvocationRecord] = field(default_factory=list)
     candidate_id: str = ""
     repo_root: Optional[str] = None
+    diagnostics: List[DiagnosticRecord] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not self.candidate_id:
@@ -329,6 +404,7 @@ class CandidateResult:
             "invocations": [i.to_dict() for i in self.invocations],
             "candidate_id": self.candidate_id,
             "repo_root": self.repo_root,
+            "diagnostics": [d.to_dict() for d in self.diagnostics],
         }
 
 

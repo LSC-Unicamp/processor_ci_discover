@@ -89,6 +89,11 @@
             "type": "array",
             "items": { "$ref": "#/definitions/candidate_invocation_record" },
             "description": "Ordered list of tool-invocation records for this candidate."
+          },
+          "diagnostics": {
+            "type": "array",
+            "items": { "$ref": "#/definitions/diagnostic_record" },
+            "description": "Structured diagnostic records extracted from tool errors."
           }
         }
       },
@@ -184,6 +189,51 @@
         "reason": {
           "type": "string",
           "description": "Explanation, especially for skipped invocations."
+        }
+      }
+    },
+    "diagnostic_record": {
+      "type": "object",
+      "required": ["category", "raw_message", "recovery_class"],
+      "properties": {
+        "category": {
+          "type": "string",
+          "description": "High-level classification of the diagnostic."
+        },
+        "raw_message": {
+          "type": "string",
+          "description": "Original error/warning line from the tool."
+        },
+        "candidate_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The candidate_id this diagnostic belongs to."
+        },
+        "invocation_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The invocation_id that produced this diagnostic."
+        },
+        "file": {
+          "type": ["string", "null"],
+          "description": "Source file path (repo-relative) referenced by the diagnostic."
+        },
+        "line": {
+          "type": ["integer", "null"],
+          "description": "Line number within file."
+        },
+        "column": {
+          "type": ["integer", "null"],
+          "description": "Column number within line."
+        },
+        "source_context": {
+          "type": ["string", "null"],
+          "maxLength": 512,
+          "description": "Short source snippet around the diagnostic."
+        },
+        "recovery_class": {
+          "type": "string",
+          "description": "Heuristic recovery class."
         }
       }
     }

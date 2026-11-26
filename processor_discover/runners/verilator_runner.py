@@ -23,7 +23,7 @@ import subprocess
 
 from ..utils.log import print_green, print_yellow, print_red, print_blue
 from ..core.file_manager import find_missing_modules, find_missing_module_files
-from ..core.api import RunContext
+from ..core.api import RunContext, DiagnosticRecord
 
 
 def _detect_systemverilog_keyword_conflict(log_text: str) -> bool:
@@ -1552,6 +1552,258 @@ def _try_module_candidates(
             break  # Found a good candidate, stop trying others
 
     return best_candidate, best_candidate_deps
+
+
+def _classify_verilator_category(message: str) -> str:
+    """Map a Verilator error message to a diagnostic category."""
+    lower = message.lower()
+    if "cannot find file containing module" in lower or "can't resolve module reference" in lower:
+        return "missing_module"
+    if "package/class" in lower or "importing from missing package" in lower or "import package not found" in lower:
+        return "missing_package"
+    if "include file" in lower or "included files with errors" in lower:
+        return "missing_include"
+    if "define or directive not defined" in lower or "macro" in lower or "undefined" in lower:
+        return "undefined_macro"
+    if "syntax error" in lower or "unexpected" in lower or "conflict" in lower or "reserved keyword" in lower:
+        return "syntax_error"
+    if "port" in lower and ("not found" in lower or "mismatch" in lower or "not found" in lower):
+        return "missing_port"
+    if "reference to" in lower and "before declaration" in lower:
+        return "forward_declaration"
+    return "unknown"
+
+
+def _classify_verilator_recovery(category: str) -> str:
+    """Map a Verilator category to a recovery class."""
+    if category in ("missing_module", "missing_package"):
+        return "auto_add_file"
+    if category == "missing_include":
+        return "auto_add_include_dir"
+    if category == "undefined_macro":
+        return "auto_define"
+    if category == "syntax_error":
+        return "manual_edit"
+    return "none"
+
+
+def _parse_verilator_error_location(message: str):
+    """Extract (file, line, col) from a Verilator %Error line.
+
+    Returns (file, line, col) where line/col are ints or None.
+    """
+    # Pattern: %Error: file.sv:23:14: error message
+    m = re.search(r"%Error:\s*(\S+):(\d+):(\d+):\s*", message)
+    if m:
+        return m.group(1), int(m.group(2)), int(m.group(3))
+    # Pattern: file.sv:23:14: error message (without %Error prefix)
+    m = re.search(r"(\S+\.[sv]+h?):(\d+):(\d+):\s*", message)
+    if m:
+        return m.group(1), int(m.group(2)), int(m.group(3))
+    return None, None, None
+
+
+def _extract_source_context(log_text: str, file: Optional[str], line: Optional[int], repo_root: Optional[str] = None) -> Optional[str]:
+    """Extract a short source snippet around (file, line) from the log text.
+
+    The log_text contains the full Verilator output which includes file
+    content in some error messages (e.g. the line with `^` markers).
+    """
+    if file is None or line is None:
+        return None
+    # Try to read from the actual file if we have repo_root
+    if repo_root:
+        try:
+            full_path = os.path.join(repo_root, file.replace("\\", "/"))
+            if os.path.isfile(full_path):
+                with open(full_path, "r", encoding="utf-8", errors="ignore") as f:
+                    lines = f.readlines()
+                    if 1 <= line <= len(lines):
+                        ctx = lines[line - 1].rstrip("\n")
+                        return ctx
+        except Exception:
+            pass
+    return None
+
+
+def build_verilator_diagnostics(
+    log_text: str,
+    candidate_id: str,
+    invocation_id: str,
+    repo_root: Optional[str] = None,
+) -> List["DiagnosticRecord"]:
+    """Parse a Verilator log and return structured DiagnosticRecords.
+
+    This function handles the full Verilator error output including:
+    - %Error lines with file:line:col locations
+    - Missing module/package/include messages
+    - Undefined macro/define messages
+    - Syntax errors and keyword conflicts
+    - Tool failure indicators (process killed, OOM, etc.)
+
+    Args:
+        log_text: Full Verilator log output (stdout + stderr).
+        candidate_id: The candidate_id for all produced diagnostics.
+        invocation_id: The invocation_id that produced these diagnostics.
+        repo_root: Repository root for source context extraction.
+
+    Returns:
+        List of DiagnosticRecord instances.
+    """
+    diagnostics: List["DiagnosticRecord"] = []
+    seen: set = set()
+
+    # Check for tool failure (process killed, OOM, missing executable)
+    # Only match tool-executable lookup failures, not module/file references
+    lower_log = log_text.lower()
+    if any(kw in lower_log for kw in ["killed", "out of memory", "oom", "permission denied"]):
+        # Single tool_failure diagnostic
+        key = "tool_failure"
+        if key not in seen:
+            seen.add(key)
+            diagnostics.append(DiagnosticRecord(
+                category="tool_failure",
+                raw_message=log_text.strip()[:1024],
+                candidate_id=candidate_id,
+                invocation_id=invocation_id,
+                recovery_class="none",
+            ))
+        return diagnostics
+
+    # Parse line-by-line for %Error and other Verilator error messages
+    for line in log_text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+
+        # Match %Error lines
+        if "%Error:" in stripped or ("%Warning:" in stripped and "error" in stripped.lower()):
+            if "Location of original declaration" in stripped:
+                continue  # Skip location reference lines
+
+            category = _classify_verilator_category(stripped)
+            recovery = _classify_verilator_recovery(category)
+            file, line_num, col_num = _parse_verilator_error_location(stripped)
+            source_ctx = _extract_source_context(log_text, file, line_num, repo_root)
+
+            key = (file, line_num, col_num, stripped)
+            if key not in seen:
+                seen.add(key)
+                diagnostics.append(DiagnosticRecord(
+                    category=category,
+                    raw_message=stripped,
+                    candidate_id=candidate_id,
+                    invocation_id=invocation_id,
+                    file=file,
+                    line=line_num,
+                    column=col_num,
+                    source_context=source_ctx,
+                    recovery_class=recovery,
+                ))
+
+            continue  # Prevent falling through to specific pattern blocks
+
+        # Match "Cannot find file containing module" messages
+        mod_match = re.search(
+            r"(Cannot find file containing module|Can't resolve module reference):\s*['\"]([^'\"]+)['\"]",
+            stripped,
+        )
+        if mod_match:
+            module_name = mod_match.group(2)
+            key = ("missing_module", module_name, None, None, stripped)
+            if key not in seen:
+                seen.add(key)
+                diagnostics.append(DiagnosticRecord(
+                    category="missing_module",
+                    raw_message=stripped,
+                    candidate_id=candidate_id,
+                    invocation_id=invocation_id,
+                    recovery_class="auto_add_file",
+                ))
+            continue
+
+        # Match package/class not found
+        pkg_match = re.search(
+            r"(Package/class|Importing from missing package|Import package not found):\s*['\"]([^'\"]+)['\"]",
+            stripped,
+        )
+        if pkg_match:
+            pkg_name = pkg_match.group(2)
+            key = ("missing_package", pkg_name, None, None, stripped)
+            if key not in seen:
+                seen.add(key)
+                diagnostics.append(DiagnosticRecord(
+                    category="missing_package",
+                    raw_message=stripped,
+                    candidate_id=candidate_id,
+                    invocation_id=invocation_id,
+                    recovery_class="auto_add_file",
+                ))
+            continue
+
+        # Match include file not found
+        inc_match = re.search(
+            r"(Include file|Cannot open include file)\s*['\"]([^'\"]+)['\"]",
+            stripped,
+        )
+        if inc_match:
+            inc_name = inc_match.group(2)
+            key = ("missing_include", inc_name, None, None, stripped)
+            if key not in seen:
+                seen.add(key)
+                diagnostics.append(DiagnosticRecord(
+                    category="missing_include",
+                    raw_message=stripped,
+                    candidate_id=candidate_id,
+                    invocation_id=invocation_id,
+                    recovery_class="auto_add_include_dir",
+                ))
+            continue
+
+        # Match undefined macro/define
+        define_match = re.search(
+            r"Define or directive not defined:\s*['\`]`([^'\`]+)",
+            stripped,
+        )
+        if define_match:
+            def_name = define_match.group(1)
+            key = ("undefined_macro", def_name, None, None, stripped)
+            if key not in seen:
+                seen.add(key)
+                diagnostics.append(DiagnosticRecord(
+                    category="undefined_macro",
+                    raw_message=stripped,
+                    candidate_id=candidate_id,
+                    invocation_id=invocation_id,
+                    recovery_class="auto_define",
+                ))
+            continue
+
+        # Match syntax errors / keyword conflicts
+        if "syntax error" in stripped.lower() or ("unexpected" in stripped.lower() and "expecting" in stripped.lower()):
+            cat = _classify_verilator_category(stripped)
+            if cat == "unknown":
+                cat = "syntax_error"
+            file, line_num, col_num = _parse_verilator_error_location(stripped)
+            source_ctx = _extract_source_context(log_text, file, line_num, repo_root)
+
+            key = ("syntax_error", file, line_num, col_num, stripped)
+            if key not in seen:
+                seen.add(key)
+                diagnostics.append(DiagnosticRecord(
+                    category=cat,
+                    raw_message=stripped,
+                    candidate_id=candidate_id,
+                    invocation_id=invocation_id,
+                    file=file,
+                    line=line_num,
+                    column=col_num,
+                    source_context=source_ctx,
+                    recovery_class="manual_edit",
+                ))
+            continue
+
+    return diagnostics
 
 
 def compile_incremental(
