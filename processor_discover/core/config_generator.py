@@ -1475,6 +1475,7 @@ def generate_processor_config(
                 outcome=evid.get("outcome", "failure"),
                 reason=evid.get("reason", ""),
                 cwd=evid.get("cwd"),
+                elapsed_seconds=evid.get("elapsed_seconds"),
             )
         )
 
@@ -2787,20 +2788,22 @@ def _handle_dependency_manager(
             exit_code: int | None,
             outcome: str,
             reason: str,
+            elapsed_seconds: float | None = None,
         ) -> None:
+            entry: Dict[str, Any] = {
+                "command": "fusesoc",
+                "argv": list(argv),
+                "cwd": None,
+                "input_files": [fusesoc_core],
+                "raw_log": raw_log,
+                "exit_code": exit_code,
+                "outcome": outcome,
+                "reason": reason,
+            }
+            if elapsed_seconds is not None:
+                entry["elapsed_seconds"] = elapsed_seconds
             if invocation_evidence is not None:
-                invocation_evidence.append(
-                    {
-                        "command": "fusesoc",
-                        "argv": list(argv),
-                        "cwd": None,
-                        "input_files": [fusesoc_core],
-                        "raw_log": raw_log,
-                        "exit_code": exit_code,
-                        "outcome": outcome,
-                        "reason": reason,
-                    }
-                )
+                invocation_evidence.append(entry)
 
         def _decode(val) -> str:
             if isinstance(val, bytes):
@@ -2868,6 +2871,7 @@ def _handle_dependency_manager(
                 fusesoc_argv[7] = work
                 env = os.environ.copy()
                 env["XDG_CACHE_HOME"] = os.path.join(work, "cache")
+                started = time.monotonic()
                 try:
                     result = subprocess.run(
                         fusesoc_argv,
@@ -2876,37 +2880,46 @@ def _handle_dependency_manager(
                         timeout=120,
                         env=env,
                     )
+                    elapsed = max(0.0, time.monotonic() - started)
                     log_out = _decode(result.stdout) + _decode(result.stderr)
                     if result.returncode == 0:
                         _append_evidence(
                             fusesoc_argv, log_out, 0, "success", "",
+                            elapsed_seconds=elapsed,
                         )
                     else:
                         _append_evidence(
                             fusesoc_argv, log_out, result.returncode, "failure",
                             "fusesoc setup returned non-zero exit code",
+                            elapsed_seconds=elapsed,
                         )
                         print_yellow(f"[DEPS] FuseSoC setup failed: {result.stderr[-500:]}")
                         return False
                 except subprocess.TimeoutExpired as exc:
+                    elapsed = max(0.0, time.monotonic() - started)
                     raw_out = _decode(exc.output) + _decode(exc.stderr)
                     _append_evidence(
                         fusesoc_argv, raw_out, None, "timeout",
                         "fusesoc setup timed out",
+                        elapsed_seconds=elapsed,
                     )
                     print_yellow(f"[DEPS] FuseSoC setup timed out")
                     return False
                 except FileNotFoundError:
+                    elapsed = max(0.0, time.monotonic() - started)
                     _append_evidence(
                         fusesoc_argv, "", None, "unavailable",
                         "fusesoc executable not found at expected path",
+                        elapsed_seconds=elapsed,
                     )
                     print_yellow("[DEPS] FuseSoC executable disappeared")
                     return False
                 except OSError as exc:
+                    elapsed = max(0.0, time.monotonic() - started)
                     _append_evidence(
                         fusesoc_argv, "", None, "failure",
                         f"fusesoc setup failed: {exc}",
+                        elapsed_seconds=elapsed,
                     )
                     print_yellow(f"[DEPS] FuseSoC setup error: {exc}")
                     return False

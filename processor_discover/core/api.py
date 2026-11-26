@@ -191,6 +191,13 @@ class CandidateInvocationRecord:
         Working directory at the time the invocation was executed.  Used by
         the Bluespec report adapter to preserve the ``bsc`` working directory
         so that replay can be performed in the correct context.
+    elapsed_seconds : float or None
+        Monotonic duration in seconds of the attempted tool command,
+        measured from ``time.monotonic()``.  Non-negative when present;
+        omitted (``None``) when the command was never executed (e.g. the
+        executable or core name was missing before the subprocess call).
+        Not included in the invocation identity or replay fingerprint
+        because runtime duration is volatile.
     """
 
     command: str = ""
@@ -210,6 +217,7 @@ class CandidateInvocationRecord:
     output_bytes_seen: Optional[int] = None
     output_limit_bytes: Optional[int] = None
     cwd: Optional[str] = None
+    elapsed_seconds: Optional[float] = None
 
     def __post_init__(self) -> None:
         # When replay_argv is not supplied, derive it from the exact argv.
@@ -228,7 +236,7 @@ class CandidateInvocationRecord:
             self.invocation_id = self.replay_fingerprint
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        payload: Dict[str, Any] = {
             "command": self.command,
             "argv": self.argv,
             "replay_argv": self.replay_argv,
@@ -247,6 +255,9 @@ class CandidateInvocationRecord:
             "output_limit_bytes": self.output_limit_bytes,
             "cwd": self.cwd,
         }
+        if self.elapsed_seconds is not None:
+            payload["elapsed_seconds"] = self.elapsed_seconds
+        return payload
 
 
 SOURCE_CONTEXT_MAX = 512

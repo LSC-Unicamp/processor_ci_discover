@@ -222,6 +222,11 @@
         "cwd": {
           "type": ["string", "null"],
           "description": "Working directory at the time the invocation was executed."
+        },
+        "elapsed_seconds": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Monotonic duration in seconds of the attempted tool command.  Omitted when the command was never executed."
         }
       }
     },

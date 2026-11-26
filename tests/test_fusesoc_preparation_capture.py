@@ -97,6 +97,7 @@ def test_fusesoc_success_captures_exact_argv_target_core_and_preserves_flist(tmp
     assert "--target" in rec["argv"]
     assert "default" in rec["argv"]
     assert rec["raw_log"] == "fusesoc setup complete\n"
+    assert rec["elapsed_seconds"] >= 0
     assert (tmp_path / ".fusesoc_flist").exists()
     flist_content = (tmp_path / ".fusesoc_flist").read_text()
     assert "alu.sv" in flist_content
@@ -159,6 +160,7 @@ def test_fusesoc_timeout_records_timeout_with_partial_bytes(tmp_path):
     assert "timed out" in rec["reason"].lower()
     assert "progressing" in rec["raw_log"]
     assert "stalled" in rec["raw_log"]
+    assert rec["elapsed_seconds"] >= 0
     assert not (tmp_path / ".fusesoc_flist").exists()
 
 
@@ -184,3 +186,4 @@ def test_fusesoc_unavailable_core_name_records_unavailable(tmp_path):
     assert rec["exit_code"] is None
     assert rec["outcome"] == "unavailable"
     assert "core VLNV name" in rec["reason"]
+    assert "elapsed_seconds" not in rec
