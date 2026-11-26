@@ -36,7 +36,7 @@ Updated: 2026-11-26. Assigned ORCA worktree `/home/gabcro/orca/workspaces/proces
 
 ## Verified foundation
 
-- Latest accepted slice: `DIS-P2A-020` captures ordered Bender version, checkout and flist attempts in an optional producer sink, including unavailable/timeout/empty output evidence while preserving the legacy return and artifact behavior. Red fixture `67f2520`, ticket/gate `b612874`, assignment `53d5f24` and corrected implementation `23c3c4b` are committed. Producer-to-report handoff and full Phase 2A remain open.
+- Active assignment: `DIS-P2A-021`, ORCA task `task_d08b3b2c0ab1`, dispatch `ctx_c906d6c0f7f8`, OpenCode model `ic-qwen/qwen3.6-35b-a3b-nvfp4` with verified explicit thinking. Scope: optional report-level preparation invocation contract in `core/api.py` and `schemas/report-schema-v1.json`; dependencies red fixture `0fbf5be` and ticket/gate `ee1232e`. Supervisor diff review, focused/full tests, outcome and implementation commit pending. Bender producer wiring and full Phase 2A remain open.
 
 - Consolidation commit `7cbc713` includes main `e8e480f`, the Phase 2 report branch `ac167b4`, the formerly dirty Verilator timeout fix, a matching GHDL fix and a focused inherited-stdout regression. Independent full suite: 205 passed in 20.69 s.
 - Dirty old Phase 1 work was preserved in stash `stash@{0}` and `/home/gabcro/Code/Processor_CI/coordination/discover-preservation/`. It is superseded by merged Phase 1 implementation and must not be blindly applied. Original nested worktrees remain intact.
