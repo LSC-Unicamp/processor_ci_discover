@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 from hashlib import sha256
+import re
 from pathlib import Path
 from typing import List, Optional, Dict, Any
 
@@ -71,12 +72,19 @@ def compute_invocation_id(
 
     The ID is based on the full set of invocation data, so that
     identical invocations across runs produce the same ID.
+
+    GHDL ``--workdir=/tmp/ghdl_work_…*`` paths are stripped from *argv*
+    before hashing so that transient temp directories do not break
+    invocation-id stability across runs.
     """
     import json
 
+    _WORKDIR_RE = re.compile(r"^--workdir=.*?ghdl_work_.+")
+    normalized_argv = [a for a in argv if not _WORKDIR_RE.match(a)]
+
     payload = {
         "command": command,
-        "argv": argv,
+        "argv": normalized_argv,
         "input_files": input_files,
         "raw_log": raw_log,
         "exit_code": exit_code,

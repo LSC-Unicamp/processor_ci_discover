@@ -31,6 +31,19 @@ from ..utils.log import print_green, print_yellow, print_red, print_blue
 from ..core.api import RunContext, CandidateResult
 from ..core.candidate_export import candidate_identity
 
+# Pattern matching --workdir=/tmp/ghdl_work_… temp paths.
+_WORKDIR_RE = re.compile(r"^--workdir=.*?ghdl_work_.+")
+
+
+def _strip_workdir(argv: List[str]) -> List[str]:
+    """Return *argv* with any ``--workdir=<temp_path>`` argument removed.
+
+    Temp work directories are created, used for compilation, then deleted.
+    Including them in the recorded argv makes replay records refer to
+    non-existent paths and breaks *invocation_id* stability across runs.
+    """
+    return [a for a in argv if not _WORKDIR_RE.match(a)]
+
 
 def _run(
     cmd: List[str],
@@ -98,7 +111,7 @@ def _run(
             invocations.append(
                 CandidateInvocationRecord(
                     command=cmd[0] if cmd else "",
-                    argv=list(cmd),
+                    argv=_strip_workdir(cmd),
                     input_files=input_files,
                     raw_log=raw_log,
                     exit_code=rc,
@@ -116,7 +129,7 @@ def _run(
             invocations.append(
                 CandidateInvocationRecord(
                     command=cmd[0] if cmd else "",
-                    argv=list(cmd),
+                    argv=_strip_workdir(cmd),
                     input_files = [
                 a for a in cmd if a.endswith((".vhd", ".vhdl"))
             ],
