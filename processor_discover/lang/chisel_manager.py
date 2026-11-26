@@ -28,7 +28,7 @@ import os
 import re
 import glob
 import json
-from typing import List, Tuple, Dict, Set, Optional
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from ..core.heuristics import (
     HDL_EXTRA_FUNCTIONAL_UNIT_TERMS,
@@ -1696,6 +1696,8 @@ def emit_verilog(
     timeout: int = 300,
     main_class_override: str = None,
     build_tool: str = "sbt",
+    invocation_evidence: List[Dict[str, Any]] | None = None,
+    repo_root: str | None = None,
 ) -> Tuple[bool, str, str]:
     """Run SBT or Mill to emit Verilog from the main App.
 
@@ -1705,11 +1707,14 @@ def emit_verilog(
         timeout (int): Timeout in seconds for build tool execution
         main_class_override (str): Optional main class name (package.ClassName)
         build_tool (str): Build tool to use ('sbt' or 'mill')
+        invocation_evidence: Optional list to append one evidence dict per attempt.
+        repo_root: Optional repository root for relative input-file paths.
 
     Returns:
         Tuple[bool, str, str]: (success, verilog_file_path, log_output)
     """
     import subprocess
+    import time
 
     # Use override if provided, otherwise extract from file
     if main_class_override:
@@ -1770,26 +1775,51 @@ def emit_verilog(
             except Exception as e:
                 print(f"[WARNING] Could not parse build.sc: {e}")
 
-        command = f"mill {mill_module}.runMain {main_class}"
+        command_name = "mill"
+        argv = [f"{mill_module}.runMain", main_class]
         print(f"[INFO] Running Mill to generate Verilog (main class: {main_class})...")
     else:
         # SBT command: sbt "runMain package.ClassName"
-        command = f'sbt "runMain {main_class}"'
+        command_name = "sbt"
+        argv = [f"runMain {main_class}"]
         print(f"[INFO] Running SBT to generate Verilog (main class: {main_class})...")
 
+    def _record(evidence_list, command_name, argv, cwd, raw_log, exit_code, outcome, reason, input_rel):
+        """Append one evidence dict to the optional sink."""
+        evidence_list.append({
+            "command": command_name,
+            "argv": argv,
+            "cwd": cwd,
+            "input_files": [input_rel],
+            "raw_log": raw_log,
+            "exit_code": exit_code,
+            "outcome": outcome,
+            "reason": reason,
+        })
+
+    # Determine input file path relative to repo_root or directory
+    main_app_path = main_app if os.path.isabs(main_app) else os.path.join(directory, main_app)
+    input_rel = os.path.relpath(main_app_path, repo_root or directory).replace(os.sep, "/")
+
     try:
-        # Run build tool using shell to properly handle the command
-        # We need shell=True to pass the quoted command correctly
+        full_argv = [command_name] + argv
         result = subprocess.run(
-            command,
+            full_argv,
             cwd=directory,
             capture_output=True,
             text=True,
             timeout=timeout,
-            shell=True,
         )
 
-        log_output = result.stdout + result.stderr
+        log_output = (result.stdout or "") + (result.stderr or "")
+        if invocation_evidence is not None:
+            _record(
+                invocation_evidence, command_name, full_argv, directory,
+                log_output, result.returncode,
+                "success" if result.returncode == 0 else "failure",
+                "generation command completed" if result.returncode == 0 else f"{command_name} exited with code {result.returncode}",
+                input_rel,
+            )
 
         if result.returncode == 0:
             # Look for generated Verilog files in multiple locations
@@ -1809,8 +1839,6 @@ def emit_verilog(
                 if os.path.exists(location):
                     found_files = glob.glob(f"{location}/*.v")
                     # Filter by modification time (must be very recent, within last 2 minutes)
-                    import time
-
                     current_time = time.time()
                     recent_files = [
                         f
@@ -1830,23 +1858,45 @@ def emit_verilog(
             print(f"[DEBUG] Searched locations: {search_locations}")
             return False, "", log_output
         else:
-            print(f"[ERROR] SBT failed with return code {result.returncode}")
+            print(f"[ERROR] {command_name} failed with return code {result.returncode}")
             return False, "", log_output
 
-    except subprocess.TimeoutExpired:
-        print(f"[ERROR] SBT execution timed out after {timeout} seconds")
+    except subprocess.TimeoutExpired as exc:
+        print(f"[ERROR] {command_name} execution timed out after {timeout} seconds")
+        if invocation_evidence is not None:
+            def _text(value):
+                return value.decode("utf-8", errors="replace") if isinstance(value, bytes) else (value or "")
+
+            partial_log = _text(exc.stdout) + _text(exc.stderr)
+            _record(invocation_evidence, command_name, full_argv, directory,
+                    partial_log, None, "timeout",
+                    f"execution timed out after {timeout} seconds", input_rel)
         return False, "", "Timeout"
+    except FileNotFoundError as e:
+        print(f"[ERROR] {command_name} not found: {e}")
+        if invocation_evidence is not None:
+            _record(invocation_evidence, command_name, full_argv, directory,
+                    "", None, "unavailable", str(e), input_rel)
+        return False, "", str(e)
     except Exception as e:
-        print(f"[ERROR] SBT execution failed: {e}")
+        print(f"[ERROR] {command_name} execution failed: {e}")
+        if invocation_evidence is not None:
+            _record(invocation_evidence, command_name, full_argv, directory,
+                    "", None, "failure", str(e), input_rel)
         return False, "", str(e)
 
 
-def process_chisel_project(directory: str, repo_name: str = None) -> Dict:
+def process_chisel_project(
+    directory: str,
+    repo_name: str = None,
+    invocation_evidence: List[Dict[str, Any]] | None = None,
+) -> Dict:
     """Process a Chisel/SpinalHDL project end-to-end.
 
     Args:
         directory (str): Root directory of the Chisel/SpinalHDL project
         repo_name (str): Repository name for heuristics
+        invocation_evidence: Optional list to append one evidence dict per attempt.
 
     Returns:
         Dict: Configuration dictionary with project information
@@ -1923,6 +1973,8 @@ def process_chisel_project(directory: str, repo_name: str = None) -> Dict:
                 app_path,
                 main_class_override=main_class,
                 build_tool=build_tool,
+                invocation_evidence=invocation_evidence,
+                repo_root=directory,
             )
 
             if success:
@@ -1952,7 +2004,9 @@ def process_chisel_project(directory: str, repo_name: str = None) -> Dict:
         print(f"[INFO] Generating new main App for {top_module}")
         main_app = generate_main_app(directory, top_module, modules, hdl_type)
         success, verilog_file, log = emit_verilog(
-            build_directory, main_app, build_tool=build_tool
+            build_directory, main_app, build_tool=build_tool,
+            invocation_evidence=invocation_evidence,
+            repo_root=directory,
         )
 
         if not success:

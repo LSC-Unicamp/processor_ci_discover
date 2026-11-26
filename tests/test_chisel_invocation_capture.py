@@ -78,3 +78,26 @@ def test_missing_sbt_records_unavailable_without_fabricated_exit(tmp_path):
     assert evidence[0]["exit_code"] is None
     assert evidence[0]["outcome"] == "unavailable"
     assert evidence[0]["reason"]
+
+
+def test_timeout_records_decoded_partial_output_and_null_exit(tmp_path):
+    main_app = tmp_path / "Main.scala"
+    main_app.write_text("object Main extends App\n")
+    evidence = []
+
+    def run(argv, **_kwargs):
+        raise subprocess.TimeoutExpired(argv, 3, output=b"partial \xff", stderr=b"error\n")
+
+    with patch("subprocess.run", side_effect=run):
+        result = emit_verilog(
+            str(tmp_path), str(main_app), timeout=3,
+            main_class_override="pkg.Main", invocation_evidence=evidence,
+            repo_root=str(tmp_path),
+        )
+
+    assert result == (False, "", "Timeout")
+    assert len(evidence) == 1
+    assert evidence[0]["outcome"] == "timeout"
+    assert evidence[0]["exit_code"] is None
+    assert evidence[0]["raw_log"] == "partial �error\n"
+    assert "3" in evidence[0]["reason"]
