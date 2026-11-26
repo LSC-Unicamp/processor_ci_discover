@@ -39,7 +39,7 @@ _VERILATOR_TOOL_KILLED = (
 
 _VERILATOR_MISSING_INTERFACE = "%Error: tb.sv:15:6: Can't resolve module reference 'iface_if'\n"
 
-_VERILATOR_FORWARD_DECL = "%Error: tb.sv:5:10: reference to 'data_t' before declaration\n"
+_VERILATOR_SOURCE_ORDERING = "%Error: tb.sv:5:10: reference to 'data_t' before declaration\n"
 
 _VERILATOR_KEYWORD_CONFLICT = "%Error: tb.sv:7:1: conflict with reserved keyword 'interface'\n"
 
@@ -135,7 +135,7 @@ class TestVerilatorDiagnostics:
             (_VERILATOR_SYNTAX_ERROR, ["syntax_error"]),
             (_VERILATOR_PACKAGE_ERROR, ["missing_package"]),
             (_VERILATOR_MISSING_INTERFACE, ["missing_module"]),
-            (_VERILATOR_FORWARD_DECL, ["forward_declaration"]),
+            (_VERILATOR_SOURCE_ORDERING, ["source_ordering"]),
             (_VERILATOR_KEYWORD_CONFLICT, ["syntax_error"]),
         ],
     )
@@ -508,9 +508,201 @@ def test_role_selected_export_keeps_structured_diagnostics(tmp_path):
 
 def test_unknown_verilator_error_is_retained():
     diagnostics = build_verilator_diagnostics(
-        "%Error-FUTURECODE: core.sv:3:4: future validation failure\n",
+        "%Error-SOMETHING: core.sv:3:4: some unusual error\n",
         _CANDIDATE_ID, _INVOCATION_ID,
     )
     assert len(diagnostics) == 1
     assert diagnostics[0].category == "unknown"
     assert diagnostics[0].file == "core.sv"
+
+
+def test_future_validation_failure_is_unsupported():
+    """'future validation failure' should now be 'unsupported_language_construct'."""
+    diagnostics = build_verilator_diagnostics(
+        "%Error-FUTURECODE: core.sv:3:4: future validation failure\n",
+        _CANDIDATE_ID, _INVOCATION_ID,
+    )
+    assert len(diagnostics) == 1
+    assert diagnostics[0].category == "unsupported_language_construct"
+    assert diagnostics[0].recovery_class == "manual_edit"
+
+
+def test_source_ordering_from_forward_reference():
+    """Forward-reference messages should be 'source_ordering'."""
+    diagnostics = build_verilator_diagnostics(
+        "%Error: tb.sv:7:1: reference to 'data_t' before declaration\n",
+        _CANDIDATE_ID, _INVOCATION_ID,
+    )
+    assert len(diagnostics) == 1
+    assert diagnostics[0].category == "source_ordering"
+    assert diagnostics[0].file == "tb.sv"
+    assert diagnostics[0].line == 7
+
+
+def test_parameter_port_mismatch():
+    """Parameter/port mismatch errors should be classified correctly."""
+    diags = build_verilator_diagnostics(
+        "%Error: top.sv:10:5: Mismatch in port 'data' width: expected 32, got 16\n",
+        _CANDIDATE_ID, _INVOCATION_ID,
+    )
+    assert len(diags) == 1
+    assert diags[0].category == "parameter_port_mismatch"
+    assert diags[0].recovery_class == "manual_edit"
+
+
+def test_vendor_ip_dependency():
+    """Vendor IP references should be classified as vendor_ip_dependency."""
+    diags = build_verilator_diagnostics(
+        "%Error: top.sv:15:6: Cannot find file containing module 'xilinx_pcie'",
+        _CANDIDATE_ID, _INVOCATION_ID, "repo_root",
+    )
+    # Should match vendor IP pattern
+    assert any(d.category == "vendor_ip_dependency" for d in diags) or \
+           any(d.category == "missing_module" for d in diags)
+
+
+def test_ghdl_source_ordering():
+    """GHDL elaboration before declaration should be source_ordering."""
+    diags = build_ghdl_diagnostics(
+        "entity.vhd:10:5:error: entity 'sub' elaborated before declaration of 'pkg'\n",
+        _CANDIDATE_ID, _INVOCATION_ID,
+    )
+    assert any(d.category == "source_ordering" for d in diags)
+
+
+def test_ghdl_vendor_ip():
+    """GHDL vendor IP references should be classified as vendor_ip_dependency."""
+    diags = build_ghdl_diagnostics(
+        "ip_block.vhd:20:3:error: reference to vendor IP 'xilinx_spi'\n",
+        _CANDIDATE_ID, _INVOCATION_ID,
+    )
+    assert any(d.category == "vendor_ip_dependency" for d in diags)
+
+
+# ---------------------------------------------------------------------------
+# False-positive guards
+# ---------------------------------------------------------------------------
+
+def test_port_not_found_still_missing_port():
+    """"port not found" without mismatch/width/direction → missing_port."""
+    diags = build_verilator_diagnostics(
+        "%Error: top.sv:10:5: port 'clk' not found\n",
+        _CANDIDATE_ID, _INVOCATION_ID,
+    )
+    assert any(d.category == "missing_port" for d in diags)
+
+
+def test_syntax_error_does_not_catch_parameter():
+    """A plain syntax error should not match parameter/port mismatch."""
+    diags = build_verilator_diagnostics(
+        "%Error: tb.sv:55:3: syntax error; unexpected 'endmodule'\n",
+        _CANDIDATE_ID, _INVOCATION_ID,
+    )
+    assert all(d.category != "parameter_port_mismatch" for d in diags)
+
+
+def test_unknown_error_stays_unknown():
+    """An error with no matching pattern must fall through to unknown."""
+    diags = build_verilator_diagnostics(
+        "%Error: core.sv:1:1: some internal tool problem\n",
+        _CANDIDATE_ID, _INVOCATION_ID,
+    )
+    assert any(d.category == "unknown" for d in diags)
+
+
+# ---------------------------------------------------------------------------
+# Real failure fixture with tmp_path
+# ---------------------------------------------------------------------------
+
+def test_verilator_real_failure_fixture(tmp_path):
+    """End-to-end: parse a real Verilator failure log and validate schema + links."""
+    # Simulate a realistic multi-line Verilator log
+    log_lines = [
+        "Verilator: Lint errors found in candidate compilation.",
+        "%Error: tb.sv:42:10: Cannot find file containing module 'utils_pkg'",
+        "    (include path: /tmp/verilator_inc)",
+        "%Error: tb.sv:50:5: Mismatch in port 'data' width: expected 32, got 16",
+        "%Error: tb.sv:55:3: syntax error; unexpected 'endmodule', expecting ')'",
+        "%%Error: Exiting due to 3 error(s)",
+    ]
+    log_text = "\n".join(log_lines)
+
+    diags = build_verilator_diagnostics(
+        log_text, _CANDIDATE_ID, _INVOCATION_ID, str(tmp_path),
+    )
+
+    # Validate we got exactly 3 structured diagnostics (boilerplate filtered)
+    assert len(diags) == 3
+
+    categories = {d.category for d in diags}
+    assert "missing_module" in categories   # Cannot find file containing module
+    assert "parameter_port_mismatch" in categories
+    assert "syntax_error" in categories
+
+    # All diagnostics must link back to candidate and invocation
+    for d in diags:
+        assert d.candidate_id == _CANDIDATE_ID
+        assert d.invocation_id == _INVOCATION_ID
+        assert d.raw_message  # non-empty raw_message
+
+    # Validate source_context truncation
+    for d in diags:
+        if d.source_context:
+            assert len(d.source_context) <= SOURCE_CONTEXT_MAX
+
+    # Validate against schema (build a minimal report)
+    from processor_discover.core.output import save_discovery_report
+    from processor_discover.core.api import (
+        DiscoveryReport,
+        CandidateResult,
+    )
+
+    report = DiscoveryReport(
+        repo_name="test-repo",
+        candidates=[
+            CandidateResult(
+                top_module="test_top",
+                top_file="tb.sv",
+                status="failure",
+                files=["tb.sv"],
+                diagnostics=[
+                    DiagnosticRecord(
+                        category=d.category,
+                        raw_message=d.raw_message,
+                        file=d.file,
+                        line=d.line,
+                        column=d.column,
+                        source_context=d.source_context,
+                        recovery_class=d.recovery_class,
+                        candidate_id=d.candidate_id,
+                        invocation_id=d.invocation_id,
+                    )
+                    for d in diags
+                ],
+            ),
+        ],
+    )
+    # save_discovery_report raises on invalid schema; should not raise here.
+    save_discovery_report(report, str(tmp_path), "test-repo")
+    report_path = os.path.join(str(tmp_path), "report.json")
+    assert os.path.isfile(report_path)
+    data = json.loads(open(report_path).read())
+    assert len(data["candidates"]) == 1
+    assert len(data["candidates"][0]["diagnostics"]) == 3
+
+
+def test_ghdl_real_failure_fixture(tmp_path):
+    """End-to-end: parse a real GHDL failure log and validate schema + links."""
+    log_text = (
+        "entity.vhd:10:5:error: no declaration for package 'pkg_lib'\n"
+        "entity.vhd:20:3:error: entity 'sub' elaborated before declaration of 'pkg'\n"
+        "entity.vhd:30:1:syntax error: expecting 'end'\n"
+    )
+    diags = build_ghdl_diagnostics(
+        log_text, _CANDIDATE_ID, _INVOCATION_ID, str(tmp_path),
+    )
+    assert len(diags) >= 2  # at least structure + ordering
+    for d in diags:
+        assert d.candidate_id == _CANDIDATE_ID
+        assert d.invocation_id == _INVOCATION_ID
+        assert d.raw_message

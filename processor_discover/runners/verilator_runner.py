@@ -1572,6 +1572,14 @@ def _classify_verilator_category(message: str, repo_root: Optional[str] = None) 
             return "missing_include"
         if code in ("SYNTAX", "EXPR"):
             return "syntax_error"
+        if code in ("UNDEF",):
+            return "source_ordering"
+        if code in ("PARAMETER", "PARAM"):
+            return "parameter_port_mismatch"
+        if code in ("PORTMISMATCH",):
+            return "parameter_port_mismatch"
+        if code in ("UNSUPPORTED",):
+            return "unsupported_language_construct"
 
     # 2. Boilerplate / summary lines are NOT structured diagnostics
     boilerplate = (
@@ -1588,7 +1596,19 @@ def _classify_verilator_category(message: str, repo_root: Optional[str] = None) 
         return "unknown"
 
     lower = message.lower()
+
+    # Check vendor IP dependency before generic missing-module
+    # Vendor IP files are typically in vendor/ or similar paths
+    if repo_root:
+        vendor_m = re.search(r"(?:file|module|reference|instance)\s+(?:contains|for|in)?\s*['\"]?(\S*(?:vendor|ip|intel|xilinx|altera|amd|nvidia|quartus|vivado|ip_core)\S*)['\"]?", lower)
+        if vendor_m:
+            return "vendor_ip_dependency"
+
     if "cannot find file containing module" in lower or "can't resolve module reference" in lower:
+        # Vendor IP files without repo_root should fall through
+        mod_m = re.search(r"(?:module|file|reference)\s+['\"]?(\S*(?:vendor|ip|intel|xilinx|altera|amd|nvidia|quartus|vivado|ip_core)\S*)['\"]?", lower)
+        if mod_m:
+            return "vendor_ip_dependency"
         return "missing_module"
     if "package/class" in lower or "importing from missing package" in lower or "import package not found" in lower:
         return "missing_package"
@@ -1598,10 +1618,36 @@ def _classify_verilator_category(message: str, repo_root: Optional[str] = None) 
         return "undefined_macro"
     if "syntax error" in lower or "unexpected" in lower or "conflict" in lower or "reserved keyword" in lower:
         return "syntax_error"
-    if "port" in lower and ("not found" in lower or "mismatch" in lower or "not found" in lower):
+
+    # New categories checked before generic fallbacks
+    # Source ordering: forward references / usage before definition
+    if "reference to" in lower and ("before" in lower or "unresolved" in lower):
+        return "source_ordering"
+    if "can't resolve" in lower and "reference" in lower:
+        # Distinguish from vendor IP
+        if not re.search(r"(?:vendor|ip|intel|xilinx|altera|amd|nvidia|quartus|vivado|ip_core)", lower):
+            return "source_ordering"
+
+    # Parameter / port mismatch — checked before generic missing_port
+    if "parameter" in lower and ("mismatch" in lower or "not found" in lower or "can't resolve" in lower):
+        return "parameter_port_mismatch"
+    if "port" in lower and ("mismatch" in lower or "width" in lower or "direction" in lower):
+        return "parameter_port_mismatch"
+
+    # Generic port missing / forward declaration (less specific)
+    if "port" in lower and "not found" in lower:
         return "missing_port"
     if "reference to" in lower and "before declaration" in lower:
         return "forward_declaration"
+
+    # Unsupported language construct
+    if "future validation" in lower or "future validation failure" in lower:
+        return "unsupported_language_construct"
+    if "unhandled" in lower and ("feature" in lower or "construct" in lower or "sv" in lower):
+        return "unsupported_language_construct"
+    if "sv_2012" in lower or "sv_2017" in lower or "sv_2005" in lower:
+        return "unsupported_language_construct"
+
     return "unknown"
 
 
@@ -1609,12 +1655,20 @@ def _classify_verilator_recovery(category: str) -> str:
     """Map a Verilator category to a recovery class."""
     if category in ("missing_module", "missing_package"):
         return "auto_add_file"
+    if category in ("source_ordering",):
+        return "auto_add_file"
     if category == "missing_include":
         return "auto_add_include_dir"
-    if category == "undefined_macro":
+    if category in ("undefined_macro",):
         return "auto_define"
-    if category == "syntax_error":
+    if category in ("syntax_error",):
         return "manual_edit"
+    if category in ("parameter_port_mismatch",):
+        return "manual_edit"
+    if category in ("unsupported_language_construct",):
+        return "manual_edit"
+    if category in ("vendor_ip_dependency",):
+        return "fallback"
     return "none"
 
 
@@ -1865,6 +1919,89 @@ def build_verilator_diagnostics(
                     column=col_num,
                     source_context=source_ctx,
                     recovery_class="manual_edit",
+                ))
+            continue
+
+        # Match source ordering / forward-reference errors
+        if ("reference to" in stripped.lower() and ("before" in stripped.lower() or "unresolved" in stripped.lower())):
+            file, line_num, col_num = _parse_verilator_error_location(stripped, repo_root)
+            source_ctx = _extract_source_context(log_text, file, line_num, repo_root)
+            key = ("source_ordering", file, line_num, col_num, stripped)
+            if key not in seen:
+                seen.add(key)
+                diagnostics.append(DiagnosticRecord(
+                    category="source_ordering",
+                    raw_message=stripped,
+                    candidate_id=candidate_id,
+                    invocation_id=invocation_id,
+                    file=file,
+                    line=line_num,
+                    column=col_num,
+                    source_context=source_ctx,
+                    recovery_class="auto_add_file",
+                ))
+            continue
+
+        # Match parameter / port mismatch errors
+        if ("parameter" in stripped.lower() and ("mismatch" in stripped.lower() or "not found" in stripped.lower() or "can't resolve" in stripped.lower())) or \
+           ("port" in stripped.lower() and ("mismatch" in stripped.lower() or "width" in stripped.lower() or "direction" in stripped.lower())):
+            file, line_num, col_num = _parse_verilator_error_location(stripped, repo_root)
+            source_ctx = _extract_source_context(log_text, file, line_num, repo_root)
+            key = ("parameter_port_mismatch", file, line_num, col_num, stripped)
+            if key not in seen:
+                seen.add(key)
+                diagnostics.append(DiagnosticRecord(
+                    category="parameter_port_mismatch",
+                    raw_message=stripped,
+                    candidate_id=candidate_id,
+                    invocation_id=invocation_id,
+                    file=file,
+                    line=line_num,
+                    column=col_num,
+                    source_context=source_ctx,
+                    recovery_class="manual_edit",
+                ))
+            continue
+
+        # Match unsupported language construct / future validation failures
+        if ("future validation" in stripped.lower() or ("unhandled" in stripped.lower() and ("feature" in stripped.lower() or "construct" in stripped.lower() or "sv" in stripped.lower())) or ("sv_2012" in stripped.lower() or "sv_2017" in stripped.lower() or "sv_2005" in stripped.lower())):
+            cat = _classify_verilator_category(stripped, repo_root)
+            if cat == "unknown":
+                cat = "unsupported_language_construct"
+            file, line_num, col_num = _parse_verilator_error_location(stripped, repo_root)
+            source_ctx = _extract_source_context(log_text, file, line_num, repo_root)
+            key = ("unsupported_language_construct", file, line_num, col_num, stripped)
+            if key not in seen:
+                seen.add(key)
+                diagnostics.append(DiagnosticRecord(
+                    category=cat,
+                    raw_message=stripped,
+                    candidate_id=candidate_id,
+                    invocation_id=invocation_id,
+                    file=file,
+                    line=line_num,
+                    column=col_num,
+                    source_context=source_ctx,
+                    recovery_class="manual_edit",
+                ))
+            continue
+
+        # Match vendor IP dependency errors
+        vendor_m = re.search(
+            r"(?:file|module|reference|instance)\s+(?:contains|for|in)?\s*['\"]?(\S*(?:vendor|ip|intel|xilinx|altera|amd|nvidia|quartus|vivado|ip_core)\S*)['\"]?",
+            stripped.lower(),
+        )
+        if vendor_m:
+            vendor_name = vendor_m.group(1)
+            key = ("vendor_ip_dependency", vendor_name, None, None, stripped)
+            if key not in seen:
+                seen.add(key)
+                diagnostics.append(DiagnosticRecord(
+                    category="vendor_ip_dependency",
+                    raw_message=stripped,
+                    candidate_id=candidate_id,
+                    invocation_id=invocation_id,
+                    recovery_class="fallback",
                 ))
             continue
 

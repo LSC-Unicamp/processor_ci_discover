@@ -242,7 +242,9 @@ class DiagnosticRecord:
         High-level classification of the diagnostic.  One of:
         ``missing_module``, ``missing_entity``, ``missing_include``,
         ``missing_package``, ``missing_port``, ``syntax_error``,
-        ``undefined_macro``, ``tool_failure``, ``unknown``.
+        ``undefined_macro``, ``tool_failure``, ``unknown``,
+        ``source_ordering``, ``parameter_port_mismatch``,
+        ``unsupported_language_construct``, ``vendor_ip_dependency``.
     raw_message : str
         The original error / warning line emitted by the tool.
     candidate_id : str

@@ -1245,6 +1245,14 @@ def _classify_ghdl_category(message: str) -> str:
         return "syntax_error"
     if "missing or unreadable" in lower:
         return "missing_include"
+    # Source ordering: elaboration before declaration, body mismatch, etc.
+    if "elaborated before" in lower or "body" in lower and ("elaborat" in lower or "mismatch" in lower or "incomple" in lower):
+        return "source_ordering"
+    if "not found" in lower and "unit" in lower:
+        return "source_ordering"
+    # Vendor IP dependency
+    if re.search(r"(?:vendor|ip|intel|xilinx|altera|amd|nvidia|quartus|vivado|ip_core)", lower):
+        return "vendor_ip_dependency"
     return "unknown"
 
 
@@ -1252,10 +1260,18 @@ def _classify_ghdl_recovery(category: str) -> str:
     """Map a GHDL category to a recovery class."""
     if category in ("missing_entity", "missing_package"):
         return "auto_add_file"
+    if category == "source_ordering":
+        return "auto_add_file"
     if category == "missing_include":
         return "auto_add_include_dir"
     if category == "syntax_error":
         return "manual_edit"
+    if category == "parameter_port_mismatch":
+        return "manual_edit"
+    if category == "unsupported_language_construct":
+        return "manual_edit"
+    if category == "vendor_ip_dependency":
+        return "fallback"
     return "none"
 
 
@@ -1356,6 +1372,44 @@ def build_ghdl_diagnostics(
                     column=col_num,
                     source_context=source_ctx,
                     recovery_class=recovery,
+                ))
+            continue
+
+        # Source ordering: elaboration before declaration, body mismatch, etc.
+        lower_stripped = stripped.lower()
+        is_source_ordering = ("elaborated before" in lower_stripped or
+                ("body" in lower_stripped and
+                 ("elaborat" in lower_stripped or "mismatch" in lower_stripped or "incomple" in lower_stripped)))
+        if is_source_ordering:
+            file, line_num, col_num = _parse_ghdl_error_location(stripped)
+            source_ctx = _extract_ghdl_source_context(log_text, file, line_num, repo_root)
+            key = ("source_ordering", file, line_num, col_num, stripped)
+            if key not in seen:
+                seen.add(key)
+                diagnostics.append(DiagnosticRecord(
+                    category="source_ordering",
+                    raw_message=stripped,
+                    candidate_id=candidate_id,
+                    invocation_id=invocation_id,
+                    file=file,
+                    line=line_num,
+                    column=col_num,
+                    source_context=source_ctx,
+                    recovery_class="auto_add_file",
+                ))
+            continue
+
+        # Vendor IP dependency
+        if re.search(r"(?:vendor|ip|intel|xilinx|altera|amd|nvidia|quartus|vivado|ip_core)", lower_stripped):
+            key = ("vendor_ip_dependency", None, None, None, stripped)
+            if key not in seen:
+                seen.add(key)
+                diagnostics.append(DiagnosticRecord(
+                    category="vendor_ip_dependency",
+                    raw_message=stripped,
+                    candidate_id=candidate_id,
+                    invocation_id=invocation_id,
+                    recovery_class="fallback",
                 ))
             continue
 
