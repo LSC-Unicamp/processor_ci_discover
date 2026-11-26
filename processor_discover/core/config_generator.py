@@ -1524,6 +1524,76 @@ def generate_processor_config(
 
         if not config:
             print_red("[ERROR] Failed to process Chisel project")
+
+            # Build a failed CandidateResult from invocation evidence
+            invocations: List[CandidateInvocationRecord] = []
+            for evid in invocation_evidence:
+                invocations.append(
+                    CandidateInvocationRecord(
+                        command=evid.get("command", "sbt"),
+                        argv=evid.get("argv", []),
+                        input_files=evid.get("input_files", []),
+                        source_files=list(evid.get("input_files", [])),
+                        include_dirs=list(evid.get("include_dirs", [])),
+                        raw_log=evid.get("raw_log", ""),
+                        exit_code=evid.get("exit_code"),
+                        outcome=evid.get("outcome", "failure"),
+                        reason=evid.get("reason", ""),
+                        cwd=evid.get("cwd"),
+                    )
+                )
+
+            # An incomplete attempt leaves the search inconclusive even if a
+            # later generator command failed in the ordinary way.
+            inconclusive_outcomes = {"timeout", "unavailable", "interrupted", "output_limit"}
+            status = (
+                "inconclusive"
+                if any(e.get("outcome") in inconclusive_outcomes for e in invocation_evidence)
+                else "failure"
+            )
+
+            errors: List[str] = [
+                e["reason"] for e in invocation_evidence
+                if e.get("reason") and e.get("outcome") != "success"
+            ]
+            if not errors:
+                errors = ["Chisel generation produced no RTL configuration"]
+
+            # Save discovery report before cleanup
+            candidate_result = CandidateResult(
+                top_module=None,
+                top_file=None,
+                roles=[],
+                heuristic_rank=0,
+                status=status,
+                files=[],
+                include_dirs=[],
+                extra_flags=[],
+                parameters={},
+                build_context={
+                    "generator_commands": [list(e.get("argv", [])) for e in invocation_evidence],
+                    "generator_inputs": [list(e.get("input_files", [])) for e in invocation_evidence],
+                },
+                compile_command=[],
+                exit_code=None,
+                errors=errors,
+                log_path=None,
+                invocations=invocations,
+                repo_root=destination_path,
+            )
+            report = build_discovery_report(
+                repo_name=repo_name,
+                repository_url=url,
+                candidates=[candidate_result],
+                successful_candidate=None,
+                output_json=None,
+                repo_root=destination_path,
+            )
+            try:
+                save_discovery_report(report, os.path.join(config_path, "discovery", repo_name), repo_name)
+            except Exception as exc:
+                print(f"[ERROR] Failed to save discovery report: {exc}", file=sys.stderr)
+
             if not local_repo:
                 remove_repo(repo_name)
             return {}
