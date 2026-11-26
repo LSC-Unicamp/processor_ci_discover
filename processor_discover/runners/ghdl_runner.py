@@ -35,6 +35,9 @@ from ..utils.log import print_green, print_yellow, print_red, print_blue
 from ..core.api import RunContext, CandidateResult, DiagnosticRecord
 from ..core.candidate_export import candidate_identity
 
+_MAX_OUTPUT_BYTES = 1024 * 1024
+_OUTPUT_LIMIT_MARKER = b"[OUTPUT_LIMIT]\n"
+
 # Pattern matching --workdir=/tmp/ghdl_work_… temp paths.
 # The full-line match regex for this file.  The companion regex in
 # ``api._WORKDIR_PATTERNS`` carries the same pattern as its first element.
@@ -108,14 +111,16 @@ def _run(
     output: str = ""
     timed_out = False
     interrupted = False
+    output_limited = False
 
     # --- manual read loop so partial output is captured even on timeout ---
     try:
-        output = _read_with_timeout(proc, timeout, start)
+        output, output_limited = _read_with_timeout(proc, timeout, start)
     except subprocess.TimeoutExpired as exc:
         timed_out = True
         # Grab the partial output that _read_with_timeout captured before timing out.
         output = getattr(exc, "partial_output", "") or ""
+        output_limited = getattr(exc, "output_limited", False)
         # Kill the child's process group so no orphan processes remain.
         _kill_process_group(proc, pgid)
         try:
@@ -123,7 +128,10 @@ def _run(
         except subprocess.TimeoutExpired:
             pass
         # Capture remaining output after kill.
-        output += _drain_stdout(proc)
+        if not output_limited:
+            output += _drain_stdout(proc, _MAX_OUTPUT_BYTES - len(output.encode("utf-8")))
+        else:
+            _drain_stdout(proc, 0)
     except KeyboardInterrupt:
         interrupted = True
         timed_out = False
@@ -134,7 +142,7 @@ def _run(
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             pass
-        output += _drain_stdout(proc)
+        output += _drain_stdout(proc, _MAX_OUTPUT_BYTES - len(output.encode("utf-8")))
     except Exception as exc:
         err_msg = f"[EXCEPTION] {exc}"
         _kill_process_group(proc, pgid)
@@ -161,6 +169,11 @@ def _run(
     elif interrupted:
         outcome = "interrupted"
         reason = f"Subprocess interrupted after {elapsed:.1f}s"
+        if rc <= 0:
+            rc = 1
+    elif output_limited:
+        outcome = "output_limit"
+        reason = f"GHDL output exceeded {_MAX_OUTPUT_BYTES} bytes"
         if rc <= 0:
             rc = 1
     elif rc != 0:
@@ -245,18 +258,22 @@ def _record_invocation_for_run(
     )
 
 
-def _drain_stdout(proc: "subprocess.Popen") -> str:
+def _drain_stdout(proc: "subprocess.Popen", max_bytes: int = _MAX_OUTPUT_BYTES) -> str:
     """Drain bytes currently available without waiting on an inherited pipe."""
     if proc.stdout is None:
         return ""
     chunks = []
+    retained = 0
     try:
         fd = proc.stdout.fileno()
         while select.select([fd], [], [], 0)[0]:
             raw = os.read(fd, 4096)
             if not raw:
                 break
-            chunks.append(raw)
+            if retained < max_bytes:
+                piece = raw[:max_bytes - retained]
+                chunks.append(piece)
+                retained += len(piece)
     except (OSError, ValueError):
         pass
     finally:
@@ -266,7 +283,7 @@ def _drain_stdout(proc: "subprocess.Popen") -> str:
 
 def _read_with_timeout(
     proc: "subprocess.Popen", timeout: int, start: float
-) -> str:
+) -> Tuple[str, bool]:
     """Read from *proc*'s stdout until it closes or *timeout* elapses.
 
     Reads **raw bytes** via ``os.read`` on the underlying fd so that
@@ -279,15 +296,29 @@ def _read_with_timeout(
     retrieve it when handling ``TimeoutExpired``.
     """
     if proc.stdout is None:  # pragma: no cover – shouldn't happen
-        return ""
-    chunks = []
+        return "", False
+    budget = _MAX_OUTPUT_BYTES - len(_OUTPUT_LIMIT_MARKER)
+    prefix_budget = budget * 9 // 10
+    tail_budget = _MAX_OUTPUT_BYTES - prefix_budget
+    prefix = bytearray()
+    tail = bytearray()
+    total_seen = 0
+
+    def retained_output() -> str:
+        limited = total_seen > _MAX_OUTPUT_BYTES
+        marker = _OUTPUT_LIMIT_MARKER if limited else b""
+        retained_tail = tail[len(_OUTPUT_LIMIT_MARKER):] if limited else tail
+        # Ignore an incomplete multibyte character at a retention boundary.
+        return (prefix + marker + retained_tail).decode("utf-8", errors="ignore")
+
     fd = proc.stdout.fileno()
 
     while True:
         now = time.monotonic()
         if now - start >= timeout:
             exc = subprocess.TimeoutExpired(proc.args, timeout)  # type: ignore[arg-type]
-            exc.partial_output = b"".join(chunks).decode("utf-8", errors="replace")  # type: ignore[attr-defined]
+            exc.partial_output = retained_output()  # type: ignore[attr-defined]
+            exc.output_limited = total_seen > _MAX_OUTPUT_BYTES  # type: ignore[attr-defined]
             raise exc
 
         try:
@@ -304,14 +335,19 @@ def _read_with_timeout(
             break
 
         if raw:
-            chunks.append(raw)
+            total_seen += len(raw)
+            head_count = min(len(raw), prefix_budget - len(prefix))
+            prefix.extend(raw[:head_count])
+            tail.extend(raw[head_count:])
+            if len(tail) > tail_budget:
+                del tail[:-tail_budget]
         else:
             if proc.poll() is not None:
                 break
             time.sleep(0.02)
 
     proc.wait(timeout=max(0.01, timeout - (time.monotonic() - start)))
-    return b"".join(chunks).decode("utf-8", errors="replace")
+    return retained_output(), total_seen > _MAX_OUTPUT_BYTES
 
 
 def _normalize_path(path: str, repo_root: str) -> str:
