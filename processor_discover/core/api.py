@@ -60,6 +60,44 @@ def compute_candidate_id(
     return sha256(canonical.encode("utf-8")).hexdigest()
 
 
+# Patterns that match transient tool workdir arguments that must be
+# normalised (replaced with a placeholder) for replay and invocation-id
+# stability.  Kept here so both the dataclass and the hashing code share
+# one source of truth.  Each entry is a 3-tuple:
+#   (full-line-match-regex, replacement-string, short-match-regex)
+# The third element mirrors the ``_WORKDIR_RE`` compiled pattern in
+# ``ghdl_runner.py`` so that both modules stay in sync.
+_WORKDIR_PATTERNS: list[tuple[str, str, str]] = [
+    (r"^--workdir=.*?ghdl_work_.+", "--workdir=__WORKDIR__", r"^--workdir=.*?ghdl_work_.+"),
+]
+
+
+def _normalize_argv(argv: List[str]) -> List[str]:
+    """Return *argv* with transient workdir arguments replaced by their replay form.
+
+    Each entry in ``_WORKDIR_PATTERNS`` is a 3-tuple::
+
+        (full-line-match, replacement, short-match)
+
+    where *full-line-match* is the primary regex used to test whether an argument
+    is a transient workdir argument, and *replacement* is the string that replaces
+    it.  The third element (a short match pattern) is for the benefit of runners
+    that need a lightweight regex (see ``ghdl_runner._WORKDIR_RE``).
+
+    This produces a *replay argv* — stable across runs — while the original
+    argv (evidence of the exact command executed) is kept in the ``argv`` field.
+    """
+    normalized: List[str] = []
+    for arg in argv:
+        for pattern, replacement, _short in _WORKDIR_PATTERNS:
+            if re.match(pattern, arg):
+                normalized.append(replacement)
+                break
+        else:
+            normalized.append(arg)
+    return normalized
+
+
 def compute_invocation_id(
     command: str,
     argv: List[str],
@@ -73,14 +111,14 @@ def compute_invocation_id(
     The ID is based on the full set of invocation data, so that
     identical invocations across runs produce the same ID.
 
-    GHDL ``--workdir=/tmp/ghdl_work_…*`` paths are stripped from *argv*
-    before hashing so that transient temp directories do not break
-    invocation-id stability across runs.
+    Transient workdir paths (e.g. ``--workdir=/tmp/ghdl_work_…``) in
+    *argv* are replaced by ``__WORKDIR__`` before hashing, so the ID
+    remains stable across different temp roots.  The original argv is
+    preserved in the record and used as-is for evidence.
     """
     import json
 
-    _WORKDIR_RE = re.compile(r"^--workdir=.*?ghdl_work_.+")
-    normalized_argv = [a for a in argv if not _WORKDIR_RE.match(a)]
+    normalized_argv = _normalize_argv(argv)
 
     payload = {
         "command": command,
@@ -103,9 +141,25 @@ class CandidateInvocationRecord:
     command : str
         Human-readable command name (e.g. "verilator", "ghdl analyze").
     argv : list[str]
-        Full argument vector passed to the subprocess.
+        **Exact** argument vector passed to the subprocess (evidence of
+        what was actually run — unmodified, including transient workdir
+        paths).
+    replay_argv : list[str]
+        Normalised argv with transient workdir paths replaced by their
+        replay form (e.g. ``--workdir=__WORKDIR__``).  Suitable for replay
+        on a different machine because it does not refer to deleted temp
+        directories.  The user must substitute a writable temp directory
+        and set CWD to the repo root before replaying.
     input_files : list[str]
-        Repo-relative input file paths (source files, include dirs, etc.).
+        Repo-relative input file paths extracted from argv (source files, etc.).
+    source_files : list[str]
+        Full snapshot of source files used for this invocation, recorded
+        at the time of execution.  For analyze, this is the same as
+        ``input_files``; for elaborate, this captures all previously
+        analyzed files plus the top entity.
+    include_dirs : list[str]
+        Include directories passed to the tool for this invocation,
+        recorded at the time of execution.
     raw_log : str
         Captured stdout/stderr from the subprocess.
     exit_code : int | None
@@ -116,39 +170,62 @@ class CandidateInvocationRecord:
         Explanation for the outcome (empty string when not applicable).
         Especially useful for "skipped" invocations.
     invocation_id : str
-        Deterministic SHA-256 of the normalized invocation identity.
+        Within a CandidateResult, deterministic SHA-256 of candidate_id and
+        invocation_index; identical retries remain individually addressable.
+    replay_fingerprint : str
+        Content fingerprint of the normalized replay command and result.
+    invocation_index : int
+        One-based, per-candidate index assigned during CandidateResult creation.
+        Guarantees every invocation record has a unique ``(candidate_id,
+        invocation_index)`` pair even when content hashes collide on
+        identical retries.
     """
 
     command: str = ""
     argv: List[str] = field(default_factory=list)
+    replay_argv: List[str] = field(default_factory=list)
     input_files: List[str] = field(default_factory=list)
+    source_files: List[str] = field(default_factory=list)
+    include_dirs: List[str] = field(default_factory=list)
     raw_log: str = ""
     exit_code: Optional[int] = None
     outcome: str = "skipped"
     reason: str = ""
     invocation_id: str = ""
+    replay_fingerprint: str = ""
+    invocation_index: int = 0
 
     def __post_init__(self) -> None:
-        if not self.invocation_id:
-            self.invocation_id = compute_invocation_id(
+        # When replay_argv is not supplied, derive it from the exact argv.
+        if not self.replay_argv and self.argv:
+            self.replay_argv = _normalize_argv(self.argv)
+        if not self.replay_fingerprint:
+            self.replay_fingerprint = compute_invocation_id(
                 self.command,
-                self.argv,
+                self.replay_argv,  # use normalised argv for stable ID
                 self.input_files,
                 self.raw_log,
                 self.exit_code,
                 self.outcome,
             )
+        if not self.invocation_id:
+            self.invocation_id = self.replay_fingerprint
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "command": self.command,
             "argv": self.argv,
+            "replay_argv": self.replay_argv,
             "input_files": self.input_files,
+            "source_files": self.source_files,
+            "include_dirs": self.include_dirs,
             "raw_log": self.raw_log,
             "exit_code": self.exit_code,
             "outcome": self.outcome,
             "reason": self.reason,
             "invocation_id": self.invocation_id,
+            "replay_fingerprint": self.replay_fingerprint,
+            "invocation_index": self.invocation_index,
         }
 
 
@@ -227,6 +304,11 @@ class CandidateResult:
                 self.build_context,
                 repo_root=self.repo_root,
             )
+        for index, invocation in enumerate(self.invocations, 1):
+            invocation.invocation_index = index
+            invocation.invocation_id = sha256(
+                f"{self.candidate_id}:{index}".encode("utf-8")
+            ).hexdigest()
 
     def to_dict(self) -> Dict[str, Any]:
         return {

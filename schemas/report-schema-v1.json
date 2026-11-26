@@ -139,12 +139,35 @@
         "argv": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Full argument vector passed to the tool."
+          "description": "Exact argument vector passed to the tool (evidence of what was run)."
+        },
+        "replay_argv": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Normalized argv with transient workdir paths replaced by __WORKDIR__. Suitable for replay."
         },
         "input_files": {
           "type": "array",
           "items": { "type": "string" },
           "description": "Repo-relative input file paths."
+        },
+        "source_files": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Ordered source snapshot used by this invocation, including elaboration."
+        },
+        "include_dirs": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "invocation_index": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "One-based order within a candidate; zero only for standalone records."
+        },
+        "replay_fingerprint": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
         },
         "raw_log": {
           "type": "string",

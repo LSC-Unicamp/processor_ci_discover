@@ -476,3 +476,100 @@ class TestGeneratedReportValidation:
         assert d["schema_version"] == "2.0"
         assert d["candidates"] == []
         assert d["successful_candidate"] is None
+
+
+class TestReplayArgv:
+    """Tests for the new replay_argv field and _normalize_argv helper."""
+
+    def test_exact_argv_preserved_for_ghdl(self, tmp_path):
+        """The exact argv must include the --workdir path — evidence of what
+        was actually run."""
+        from processor_discover.core.api import CandidateInvocationRecord
+
+        workdir_path = "/tmp/ghdl_work_abc123"
+        cmd = ["ghdl", "-a", "--std=08", f"--workdir={workdir_path}", "top.vhd"]
+        rec = CandidateInvocationRecord(
+            command="ghdl",
+            argv=list(cmd),
+            input_files=["top.vhd"],
+            raw_log="analysis succeeded",
+            exit_code=0,
+            outcome="success",
+        )
+        assert f"--workdir={workdir_path}" in rec.argv
+
+    def test_replay_argv_has_placeholder(self):
+        """replay_argv must replace the real workdir path with __WORKDIR__."""
+        from processor_discover.core.api import CandidateInvocationRecord
+
+        rec = CandidateInvocationRecord(
+            command="ghdl",
+            argv=["ghdl", "--workdir=/tmp/ghdl_work_x", "top.vhd"],
+            input_files=["top.vhd"],
+            raw_log="",
+            exit_code=0,
+            outcome="success",
+        )
+        assert rec.replay_argv == ["ghdl", "--workdir=__WORKDIR__", "top.vhd"]
+
+    def test_replay_argv_auto_derived_when_empty(self):
+        """When replay_argv is not supplied, __post_init__ derives it."""
+        from processor_discover.core.api import CandidateInvocationRecord
+
+        rec = CandidateInvocationRecord(
+            command="ghdl",
+            argv=["ghdl", "--workdir=/tmp/ghdl_work_x", "top.vhd"],
+            input_files=["top.vhd"],
+        )
+        assert rec.replay_argv == ["ghdl", "--workdir=__WORKDIR__", "top.vhd"]
+
+    def test_replay_argv_noop_for_verilator(self):
+        """Verilator does not use --workdir so replay_argv == argv."""
+        from processor_discover.core.api import CandidateInvocationRecord
+
+        cmd = ["verilator", "--lint-only", "--top-module", "Top", "top.sv"]
+        rec = CandidateInvocationRecord(
+            command="verilator",
+            argv=list(cmd),
+            input_files=["top.sv"],
+        )
+        assert rec.replay_argv == list(cmd)
+
+    def test_replay_argv_in_to_dict(self):
+        """replay_argv must be present in the serialised dict."""
+        from processor_discover.core.api import CandidateInvocationRecord
+
+        rec = CandidateInvocationRecord(
+            command="ghdl",
+            argv=["ghdl", "--workdir=/tmp/ghdl_work_x", "top.vhd"],
+            input_files=["top.vhd"],
+        )
+        d = rec.to_dict()
+        assert "replay_argv" in d
+        assert d["replay_argv"] == ["ghdl", "--workdir=__WORKDIR__", "top.vhd"]
+
+    def test_invocation_id_uses_replay_argv(self):
+        """invocation_id is based on replay_argv so different temp paths
+        with the same logical command produce the same ID."""
+        from processor_discover.core.api import CandidateInvocationRecord
+
+        rec_a = CandidateInvocationRecord(
+            command="ghdl",
+            argv=["ghdl", "--workdir=/tmp/ghdl_work_aaa", "top.vhd"],
+            input_files=["top.vhd"],
+            raw_log="ok",
+            exit_code=0,
+            outcome="success",
+        )
+        rec_b = CandidateInvocationRecord(
+            command="ghdl",
+            argv=["ghdl", "--workdir=/tmp/ghdl_work_bbb", "top.vhd"],
+            input_files=["top.vhd"],
+            raw_log="ok",
+            exit_code=0,
+            outcome="success",
+        )
+        # Same logical command → same ID
+        assert rec_a.invocation_id == rec_b.invocation_id
+        # Different exact argv
+        assert rec_a.argv != rec_b.argv

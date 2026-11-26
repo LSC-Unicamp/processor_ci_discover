@@ -32,17 +32,17 @@ from ..core.api import RunContext, CandidateResult
 from ..core.candidate_export import candidate_identity
 
 # Pattern matching --workdir=/tmp/ghdl_work_… temp paths.
+# The full-line match regex for this file.  The companion regex in
+# ``api._WORKDIR_PATTERNS`` carries the same pattern as its first element.
 _WORKDIR_RE = re.compile(r"^--workdir=.*?ghdl_work_.+")
 
 
-def _strip_workdir(argv: List[str]) -> List[str]:
-    """Return *argv* with any ``--workdir=<temp_path>`` argument removed.
-
-    Temp work directories are created, used for compilation, then deleted.
-    Including them in the recorded argv makes replay records refer to
-    non-existent paths and breaks *invocation_id* stability across runs.
-    """
-    return [a for a in argv if not _WORKDIR_RE.match(a)]
+def _make_replay_argv(cmd: List[str]) -> List[str]:
+    """Return *cmd* with transient ``--workdir=<temp>`` replaced by ``--workdir=__WORKDIR__``."""
+    return [
+        "--workdir=__WORKDIR__" if _WORKDIR_RE.match(a) else a
+        for a in cmd
+    ]
 
 
 def _run(
@@ -50,6 +50,8 @@ def _run(
     cwd: str,
     timeout: int,
     invocations: Optional[List["CandidateInvocationRecord"]] = None,
+    source_files: Optional[List[str]] = None,
+    include_dirs: Optional[List[str]] = None,
 ) -> Tuple[int, str]:
     """Run a command and stream output to terminal in real-time."""
     try:
@@ -101,6 +103,8 @@ def _run(
             input_files = [
                 a for a in cmd if a.endswith((".vhd", ".vhdl"))
             ]
+            if not input_files and source_files:
+                input_files = list(source_files)
             reason_text = ""
             if outcome == "timeout":
                 reason_text = f"GHDL exceeded {timeout}s timeout"
@@ -111,8 +115,11 @@ def _run(
             invocations.append(
                 CandidateInvocationRecord(
                     command=cmd[0] if cmd else "",
-                    argv=_strip_workdir(cmd),
+                    argv=list(cmd),
+                    replay_argv=_make_replay_argv(cmd),
                     input_files=input_files,
+                    source_files=list(source_files) if source_files else [],
+                    include_dirs=list(include_dirs) if include_dirs else [],
                     raw_log=raw_log,
                     exit_code=rc,
                     outcome=outcome,
@@ -129,10 +136,12 @@ def _run(
             invocations.append(
                 CandidateInvocationRecord(
                     command=cmd[0] if cmd else "",
-                    argv=_strip_workdir(cmd),
-                    input_files = [
-                a for a in cmd if a.endswith((".vhd", ".vhdl"))
-            ],
+                    argv=list(cmd),
+                    replay_argv=_make_replay_argv(cmd),
+                    input_files=[a for a in cmd if a.endswith((".vhd", ".vhdl"))]
+                    or list(source_files or []),
+                    source_files=list(source_files) if source_files else [],
+                    include_dirs=list(include_dirs) if include_dirs else [],
                     raw_log=error_msg,
                     exit_code=1,
                     outcome="failure",
@@ -957,7 +966,7 @@ def compile_incremental(
 
             print_blue(f"[GHDL-INCREMENTAL] Files: {', '.join(ordered_files)}")
 
-            rc, output = _run(cmd, repo_root, timeout, invocations=invocations)
+            rc, output = _run(cmd, repo_root, timeout, invocations=invocations, source_files=ordered_files)
 
             if rc == 0:
                 # Analysis successful, now try elaboration to catch missing entity instantiations
@@ -973,7 +982,7 @@ def compile_incremental(
                     repo_root,
                 )
                 last_cmd = elab_cmd
-                rc_elab, output_elab = _run(elab_cmd, repo_root, timeout, invocations=invocations)
+                rc_elab, output_elab = _run(elab_cmd, repo_root, timeout, invocations=invocations, source_files=ordered_files)
 
                 if rc_elab == 0:
                     print_green(
@@ -1000,7 +1009,7 @@ def compile_incremental(
                     reordered_files, top_entity, workdir, ghdl_extra_flags, work_library
                 )
                 last_cmd = cmd
-                rc, output = _run(cmd, repo_root, timeout, invocations=invocations)
+                rc, output = _run(cmd, repo_root, timeout, invocations=invocations, source_files=reordered_files)
 
                 # Mark files as dependency-ordered so we preserve this order in next iteration
                 files_are_dependency_ordered = True
@@ -1014,7 +1023,7 @@ def compile_incremental(
                         top_entity, workdir, ghdl_extra_flags, work_library
                     )
                     last_cmd = elab_cmd
-                    rc_elab, output_elab = _run(elab_cmd, repo_root, timeout, invocations=invocations)
+                    rc_elab, output_elab = _run(elab_cmd, repo_root, timeout, invocations=invocations, source_files=reordered_files)
 
                     if rc_elab == 0:
                         print_green(

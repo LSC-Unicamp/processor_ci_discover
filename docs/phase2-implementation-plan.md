@@ -19,6 +19,12 @@ Phase 2 makes failed configurations reproducible and useful for repair. The vali
 
 Add stable candidate and invocation IDs, a versioned report schema, generator/tool/source provenance, and per-command records for Verilator and GHDL. Retain raw logs and existing canonical config fields. Start with the HDL paths; generator paths can follow as an explicit extension. Verify analyze and elaborate are separate GHDL invocations, retries remain ordered, no-command failures explain why, and reports serialize identically for pinned inputs except documented runtime fields.
 
+**Invocation record contract** — each `CandidateInvocationRecord` carries two argv fields:
+* `argv` — exact argument vector passed to the subprocess (evidence of what was actually run, including transient workdir paths).
+* `replay_argv` — normalised argv with transient workdir paths replaced by ``--workdir=__WORKDIR__``. Substitute a writable work directory before replay and execute from the repository root.
+
+Within a candidate, `invocation_index` is one-based and `invocation_id` derives from the stable candidate ID plus that index. Identical retries therefore have distinct IDs. `replay_fingerprint` hashes the normalized command and result; it may differ when logs differ. The ``report_schema_version`` field is independent of the canonical config ``schema_version`` (report ``1.0`` ↔ config ``2.0``).
+
 ### 2B. Structured diagnostics
 
 Normalize missing module/entity, include/package, macro, file order, parameter mismatch, unsupported construct, vendor IP, and tool failure. Each diagnostic should carry category, raw message, candidate/invocation ID, source location when available, nearby source context, and a recovery class. Preserve the original log verbatim. Add table-driven Verilator and GHDL fixtures, including unknown-error fallback.

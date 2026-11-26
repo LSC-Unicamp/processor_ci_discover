@@ -297,26 +297,78 @@ def test_invocation_id_strips_workdir_paths():
     assert id_a == id_b
 
 
-def test_invocation_id_strips_workdir_even_with_leaked_argv():
-    """Even if a caller passes raw argv containing a workdir, the ID stays
-    stable — defence-in-depth for defect (3)."""
-    id_stripped = compute_invocation_id(
+def test_replay_argv_replaces_workdir_placeholder(tmp_path):
+    """replay_argv must contain ``__WORKDIR__`` instead of the real path,
+    while the exact ``argv`` is preserved."""
+    rec = CandidateInvocationRecord(
         command="ghdl",
-        argv=["ghdl", "--workdir=/tmp/ghdl_work_fake", "top.vhd"],
+        argv=["ghdl", "-a", "--std=08", "--workdir=/tmp/ghdl_work_abc123", "top.vhd"],
+        input_files=["top.vhd"],
+        raw_log="analysis succeeded",
+        exit_code=0,
+        outcome="success",
+    )
+    # Exact argv preserved (evidence of what was run)
+    assert "--workdir=/tmp/ghdl_work_abc123" in rec.argv
+    # replay_argv has placeholder
+    assert "--workdir=/tmp/ghdl_work_abc123" not in rec.replay_argv
+    assert "--workdir=__WORKDIR__" in rec.replay_argv
+
+
+@pytest.mark.skipif(shutil.which("ghdl") is None, reason="GHDL is unavailable")
+def test_real_ghdl_replay_and_ordered_invocations_across_roots(tmp_path):
+    reports = []
+    for name in ("first", "second"):
+        repo = tmp_path / name / "repo"
+        repo.mkdir(parents=True)
+        (repo / "CpuCore.vhd").write_text(
+            "entity CpuCore is end entity; architecture rtl of CpuCore is begin end architecture;\n"
+        )
+        output = tmp_path / name / "out"
+        generate_processor_config(
+            "https://example.invalid/demo.git", str(output),
+            local_repo=str(repo), top_module_override="CpuCore", max_candidates=2,
+        )
+        reports.append(json.loads((output / "discovery/demo/report.json").read_text()))
+
+    for report in reports:
+        candidate = report["candidates"][0]
+        invocations = candidate["invocations"]
+        assert [entry["invocation_index"] for entry in invocations] == [1, 2]
+        assert [entry["argv"][1] for entry in invocations] == ["-a", "-e"]
+        assert len({entry["invocation_id"] for entry in invocations}) == 2
+        for entry in invocations:
+            assert "CpuCore.vhd" in entry["input_files"]
+            assert "CpuCore.vhd" in entry["source_files"]
+            assert any(arg.startswith("--workdir=") and "ghdl_work_" in arg for arg in entry["argv"])
+            assert "--workdir=__WORKDIR__" in entry["replay_argv"]
+    assert [entry["invocation_id"] for entry in reports[0]["candidates"][0]["invocations"]] == [
+        entry["invocation_id"] for entry in reports[1]["candidates"][0]["invocations"]
+    ]
+
+
+def test_invocation_id_stable_for_same_replay_argv():
+    """The ID is stable when the *normalized* (replay) argv is the same —
+    verification of defect (3) fix via the new replay_argv field."""
+    # Two records with the *same* replay_argv must get the same ID
+    id_a = compute_invocation_id(
+        command="ghdl",
+        argv=["ghdl", "--workdir=/tmp/ghdl_work_aaa", "top.vhd"],
         input_files=["top.vhd"],
         raw_log="",
         exit_code=0,
         outcome="success",
     )
-    id_clean = compute_invocation_id(
+    id_b = compute_invocation_id(
         command="ghdl",
-        argv=["ghdl", "top.vhd"],
+        argv=["ghdl", "--workdir=/tmp/ghdl_work_bbb", "top.vhd"],
         input_files=["top.vhd"],
         raw_log="",
         exit_code=0,
         outcome="success",
     )
-    assert id_stripped == id_clean
+    # Same normalized form → same ID
+    assert id_a == id_b
 
 
 def test_invocation_id_different_outcome_different_id():
