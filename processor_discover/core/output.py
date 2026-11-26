@@ -129,15 +129,40 @@ def save_discovery_report(
 ) -> str:
     """Write the full ``DiscoveryReport`` to ``<output_dir>/report.json``.
 
+    Validates the report dict against the canonical JSON schema before writing.
+    Raises ``ValueError`` if validation fails.
+
     Returns the path to the written report file.
     """
     import json
     import os
 
+    try:
+        import jsonschema
+    except ImportError:
+        jsonschema = None  # optional – only needed for validation
+
+    data = report.to_dict()
+
+    if jsonschema is not None:
+        schema_path = os.path.join(
+            os.path.dirname(__file__),
+            "..",
+            "..",
+            "schemas",
+            "report-schema-v1.json",
+        )
+        try:
+            with open(schema_path, encoding="utf-8") as fh:
+                schema = json.load(fh)
+            jsonschema.validate(data, schema)
+        except Exception as exc:
+            raise ValueError(f"Could not save discovery report: {exc}") from exc
+
     os.makedirs(output_dir, exist_ok=True)
     report_path = os.path.join(output_dir, "report.json")
     with open(report_path, "w", encoding="utf-8") as fh:
-        json.dump(report.to_dict(), fh, indent=4, default=str)
+        json.dump(data, fh, indent=4, default=str)
     return report_path
 
 

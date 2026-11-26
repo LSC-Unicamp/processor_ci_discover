@@ -59,6 +59,90 @@ def compute_candidate_id(
     return sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def compute_invocation_id(
+    command: str,
+    argv: List[str],
+    input_files: List[str],
+    raw_log: str,
+    exit_code: Optional[int],
+    outcome: str,
+) -> str:
+    """Return a deterministic 64-char hex SHA-256 ID for an invocation.
+
+    The ID is based on the full set of invocation data, so that
+    identical invocations across runs produce the same ID.
+    """
+    import json
+
+    payload = {
+        "command": command,
+        "argv": argv,
+        "input_files": input_files,
+        "raw_log": raw_log,
+        "exit_code": exit_code,
+        "outcome": outcome,
+    }
+    canonical = json.dumps(payload, sort_keys=True, default=str)
+    return sha256(canonical.encode("utf-8")).hexdigest()
+
+
+@dataclass
+class CandidateInvocationRecord:
+    """Captures a single tool invocation for one candidate.
+
+    Fields
+    ------
+    command : str
+        Human-readable command name (e.g. "verilator", "ghdl analyze").
+    argv : list[str]
+        Full argument vector passed to the subprocess.
+    input_files : list[str]
+        Repo-relative input file paths (source files, include dirs, etc.).
+    raw_log : str
+        Captured stdout/stderr from the subprocess.
+    exit_code : int | None
+        Process exit code, or ``None`` when not available.
+    outcome : str
+        One of "success", "failure", "timeout", "skipped".
+    reason : str | None
+        Explicit reason when outcome is "skipped" (e.g. "Missing source file").
+    invocation_id : str
+        Deterministic SHA-256 of the normalized invocation identity.
+    """
+
+    command: str = ""
+    argv: List[str] = field(default_factory=list)
+    input_files: List[str] = field(default_factory=list)
+    raw_log: str = ""
+    exit_code: Optional[int] = None
+    outcome: str = "skipped"
+    reason: Optional[str] = None
+    invocation_id: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.invocation_id:
+            self.invocation_id = compute_invocation_id(
+                self.command,
+                self.argv,
+                self.input_files,
+                self.raw_log,
+                self.exit_code,
+                self.outcome,
+            )
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "command": self.command,
+            "argv": self.argv,
+            "input_files": self.input_files,
+            "raw_log": self.raw_log,
+            "exit_code": self.exit_code,
+            "outcome": self.outcome,
+            "reason": self.reason,
+            "invocation_id": self.invocation_id,
+        }
+
+
 @dataclass
 class CandidateResult:
     """Captures the full result of attempting to build one candidate config.
@@ -93,6 +177,8 @@ class CandidateResult:
         Raw error / diagnostic strings extracted from the simulator log.
     log_path : str | None
         Path to the full log file written to disk (``None`` when not saved).
+    invocations : list[CandidateInvocationRecord]
+        Ordered tool-invocation records (one per subprocess call or early-failure).
     candidate_id : str
         Deterministic SHA-256 of the normalized candidate identity (Phase 2A).
         Computed automatically on construction when empty.
@@ -116,6 +202,7 @@ class CandidateResult:
     exit_code: Optional[int] = None
     errors: List[str] = field(default_factory=list)
     log_path: Optional[str] = None
+    invocations: List[CandidateInvocationRecord] = field(default_factory=list)
     candidate_id: str = ""
     repo_root: Optional[str] = None
 
@@ -148,6 +235,7 @@ class CandidateResult:
             "exit_code": self.exit_code,
             "errors": self.errors,
             "log_file": self.log_path,
+            "invocations": [i.to_dict() for i in self.invocations],
             "candidate_id": self.candidate_id,
             "repo_root": self.repo_root,
         }
@@ -270,4 +358,11 @@ class RunContext:
         }
 
 
-__all__ = ["CandidateResult", "DiscoveryReport", "RunContext", "compute_candidate_id"]
+__all__ = [
+    "CandidateInvocationRecord",
+    "CandidateResult",
+    "DiscoveryReport",
+    "RunContext",
+    "compute_candidate_id",
+    "compute_invocation_id",
+]

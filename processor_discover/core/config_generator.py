@@ -71,7 +71,7 @@ from .candidate_export import candidate_identity, export_candidates
 from ..lang.bluespec_manager import find_bsv_files
 from ..lang.chisel_manager import find_scala_files
 from ..utils.log import print_green, print_red, print_yellow
-from .api import RunContext, CandidateResult
+from .api import RunContext, CandidateResult, CandidateInvocationRecord
 from ..utils.runtime import build_run_context
 from .top_selection import (
     _find_cpu_core_in_soc,
@@ -456,6 +456,17 @@ def try_incremental_approach(
                         errors=[message],
                         log_path=missing_log,
                         repo_root=repo_root,
+                        invocations=[
+                            CandidateInvocationRecord(
+                                command="verilator",
+                                argv=[],
+                                input_files=[],
+                                raw_log=message,
+                                exit_code=-1,
+                                outcome="skipped",
+                                reason=message,
+                            )
+                        ],
                     )
                 )
                 if context.config_path is None:
@@ -522,14 +533,27 @@ def try_incremental_approach(
                     log_path = os.path.join(log_dir, f"missing-source-{idx}.log")
                     with open(log_path, "w", encoding="utf-8") as log_file:
                         log_file.write(message + "\n")
-                context.candidates.append(CandidateResult(
+            context.candidates.append(CandidateResult(
                     top_module=top_module, top_file=top_module_file, roles=roles,
                     status="failure", files=[top_module_file], errors=[message], log_path=log_path,
                     repo_root=repo_root,
+                    invocations=[
+                        CandidateInvocationRecord(
+                            command="verilator",
+                            argv=[],
+                            input_files=[],
+                            raw_log=message,
+                            exit_code=-1,
+                            outcome="skipped",
+                            reason=message,
+                        )
+                    ],
                 ))
             continue
         else:
             print_green(f"[INCREMENTAL] ✓ File exists: {full_path}")
+
+        invocations: list = []
 
         rc, log, final_files, final_includes, _verilator_last_cmd = verilator_incremental(
             repo_root=repo_root,
@@ -548,6 +572,7 @@ def try_incremental_approach(
             max_iterations=context.maximize_attempts if context is not None else 20,
             timeout=timeout,
             context=context,
+            invocations=invocations,
         )
 
         build_context = {
@@ -609,6 +634,7 @@ def try_incremental_approach(
                             errors=[],
                             log_path=success_log_path,
                             repo_root=repo_root,
+                            invocations=invocations,
                         )
                     )
             # Record the first successful candidate and continue trying
@@ -668,6 +694,7 @@ def try_incremental_approach(
                             errors=error_lines,
                             log_path=failure_log_path,
                             repo_root=repo_root,
+                            invocations=invocations,
                         )
                     )
 
@@ -994,6 +1021,7 @@ def interactive_simulate_and_minimize(
         )
 
         print_green(f"[CORE] Trying incremental bottom-up GHDL approach first...")
+        ghdl_invocations: list = []
         is_simulable, last_log, final_files, top_module, _ghdl_last_cmd = ghdl_incremental(
             repo_root=repo_root,
             repo_name=repo_name,
@@ -1003,6 +1031,7 @@ def interactive_simulate_and_minimize(
             timeout=240,
             top_module_override=top_module_override,
             context=context,
+            invocations=ghdl_invocations,
         )
         if is_simulable:
             print_green(f"[CORE] ✓ Incremental GHDL approach succeeded!")
@@ -1087,6 +1116,7 @@ def interactive_simulate_and_minimize(
         )
 
         print_green(f"[CORE] Trying fallback incremental GHDL approach...")
+        ghdl_invocations: list = []
         is_simulable, last_log, final_files, top_module, _ghdl_last_cmd = ghdl_incremental(
             repo_root=repo_root,
             repo_name=repo_name,
@@ -1096,6 +1126,7 @@ def interactive_simulate_and_minimize(
             timeout=240,
             top_module_override=top_module_override,
             context=context,
+            invocations=ghdl_invocations,
         )
         return final_files, set(), last_log, top_module, is_simulable
 

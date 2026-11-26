@@ -32,7 +32,12 @@ from ..core.api import RunContext, CandidateResult
 from ..core.candidate_export import candidate_identity
 
 
-def _run(cmd: List[str], cwd: str, timeout: int) -> Tuple[int, str]:
+def _run(
+    cmd: List[str],
+    cwd: str,
+    timeout: int,
+    invocations: Optional[List["CandidateInvocationRecord"]] = None,
+) -> Tuple[int, str]:
     """Run a command and stream output to terminal in real-time."""
     try:
         proc = subprocess.Popen(
@@ -69,9 +74,58 @@ def _run(cmd: List[str], cwd: str, timeout: int) -> Tuple[int, str]:
                 print(f"\n[TIMEOUT] GHDL command killed after {timeout}s\n")
                 break
 
-        return proc.returncode or 0, "".join(output_lines)
+        rc = proc.returncode or 0
+        raw_log = "".join(output_lines)
+
+        if invocations is not None:
+            from ..core.api import CandidateInvocationRecord
+
+            outcome = (
+                "timeout"
+                if (rc == 0 and "[TIMEOUT]" in raw_log)
+                else ("failure" if rc != 0 else "success")
+            )
+            input_files = [
+                a for a in cmd if a.endswith((".vhd", ".vhdl"))
+            ]
+            reason_text = ""
+            if outcome == "timeout":
+                reason_text = f"GHDL exceeded {timeout}s timeout"
+            elif outcome == "failure":
+                reason_text = f"GHDL exited with code {rc}"
+            elif outcome == "success":
+                reason_text = "GHDL operation succeeded"
+            invocations.append(
+                CandidateInvocationRecord(
+                    command=cmd[0] if cmd else "",
+                    argv=list(cmd),
+                    input_files=input_files,
+                    raw_log=raw_log,
+                    exit_code=rc,
+                    outcome=outcome,
+                    reason=reason_text,
+                )
+            )
+
+        return rc, raw_log
     except Exception as e:
         error_msg = f"[EXCEPTION] {e}"
+        if invocations is not None:
+            from ..core.api import CandidateInvocationRecord
+
+            invocations.append(
+                CandidateInvocationRecord(
+                    command=cmd[0] if cmd else "",
+                    argv=list(cmd),
+                    input_files = [
+                a for a in cmd if a.endswith((".vhd", ".vhdl"))
+            ],
+                    raw_log=error_msg,
+                    exit_code=1,
+                    outcome="failure",
+                    reason=str(e),
+                )
+            )
         print(error_msg)
         return 1, error_msg
 
@@ -793,6 +847,7 @@ def compile_incremental(
     max_iterations: int = 20,
     timeout: int = 300,
     context: RunContext | None = None,
+    invocations: Optional[List["CandidateInvocationRecord"]] = None,
 ) -> Tuple[int, str, List[str], List[str], str]:
     """
     Incrementally compile VHDL starting from the top entity.
@@ -832,6 +887,20 @@ def compile_incremental(
             print_red(
                 f"[GHDL-INCREMENTAL] ✗ Top entity file uses vendor-specific libraries, cannot compile with GHDL"
             )
+            if invocations is not None:
+                from ..core.api import CandidateInvocationRecord
+
+                invocations.append(
+                    CandidateInvocationRecord(
+                        command="ghdl",
+                        argv=[],
+                        input_files=[],
+                        raw_log="",
+                        exit_code=-1,
+                        outcome="skipped",
+                        reason="Top entity file uses vendor-specific libraries incompatible with GHDL",
+                    )
+                )
             return (
                 1,
                 "Top entity file contains vendor-specific libraries incompatible with GHDL",
@@ -875,7 +944,7 @@ def compile_incremental(
 
             print_blue(f"[GHDL-INCREMENTAL] Files: {', '.join(ordered_files)}")
 
-            rc, output = _run(cmd, repo_root, timeout)
+            rc, output = _run(cmd, repo_root, timeout, invocations=invocations)
 
             if rc == 0:
                 # Analysis successful, now try elaboration to catch missing entity instantiations
@@ -891,7 +960,7 @@ def compile_incremental(
                     repo_root,
                 )
                 last_cmd = elab_cmd
-                rc_elab, output_elab = _run(elab_cmd, repo_root, timeout)
+                rc_elab, output_elab = _run(elab_cmd, repo_root, timeout, invocations=invocations)
 
                 if rc_elab == 0:
                     print_green(
@@ -918,7 +987,7 @@ def compile_incremental(
                     reordered_files, top_entity, workdir, ghdl_extra_flags, work_library
                 )
                 last_cmd = cmd
-                rc, output = _run(cmd, repo_root, timeout)
+                rc, output = _run(cmd, repo_root, timeout, invocations=invocations)
 
                 # Mark files as dependency-ordered so we preserve this order in next iteration
                 files_are_dependency_ordered = True
@@ -932,7 +1001,7 @@ def compile_incremental(
                         top_entity, workdir, ghdl_extra_flags, work_library
                     )
                     last_cmd = elab_cmd
-                    rc_elab, output_elab = _run(elab_cmd, repo_root, timeout)
+                    rc_elab, output_elab = _run(elab_cmd, repo_root, timeout, invocations=invocations)
 
                     if rc_elab == 0:
                         print_green(
@@ -1145,6 +1214,7 @@ def incremental_compilation(
     timeout: int = 300,
     top_module_override: Optional[str] = None,
     context: RunContext | None = None,
+    invocations: Optional[List["CandidateInvocationRecord"]] = None,
 ) -> Tuple[bool, str, List[str], str, str]:
     """
     Try incremental compilation with multiple top entity candidates.
@@ -1168,6 +1238,10 @@ def incremental_compilation(
     print_blue(
         f"[GHDL-INCREMENTAL] Candidates to try: {', '.join(top_candidates[:10])}"
     )
+
+    # Ensure invocations is always a list (never None)
+    if invocations is None:
+        invocations = []
 
     # Limit candidates for performance
     MAX_CANDIDATES = context.max_candidates if context else 10
@@ -1193,6 +1267,20 @@ def incremental_compilation(
             print_yellow(
                 f"[GHDL-INCREMENTAL] Could not find file for entity '{candidate}'"
             )
+            if invocations is not None:
+                from ..core.api import CandidateInvocationRecord
+
+                invocations.append(
+                    CandidateInvocationRecord(
+                        command="ghdl",
+                        argv=[],
+                        input_files=[],
+                        raw_log="",
+                        exit_code=-1,
+                        outcome="skipped",
+                        reason=f"Entity '{candidate}' was not found in the source list",
+                    )
+                )
             if context is not None:
                 roles = ["requested"] if candidate == context.top_module_override else ["first_heuristic" if idx == 1 else "fallback"]
                 message = f"Entity '{candidate}' was not found in the source list"
@@ -1207,6 +1295,7 @@ def incremental_compilation(
                     top_module=candidate, roles=roles, status="failure",
                     errors=[message], log_path=log_path,
                     repo_root=repo_root,
+                    invocations=invocations if invocations else [],
                 ))
                 if context.config_path:
                     from ..core.config import save_failed_candidate_config
@@ -1241,6 +1330,20 @@ def incremental_compilation(
         )
         if not os.path.exists(full_path):
             print_yellow(f"[GHDL-INCREMENTAL] ✗ File does not exist: {full_path}")
+            if invocations is not None:
+                from ..core.api import CandidateInvocationRecord
+
+                invocations.append(
+                    CandidateInvocationRecord(
+                        command="ghdl",
+                        argv=[],
+                        input_files=[],
+                        raw_log="",
+                        exit_code=-1,
+                        outcome="skipped",
+                        reason=f"Missing source file: {top_entity_file}",
+                    )
+                )
             if context is not None:
                 roles = ["requested"] if candidate == context.top_module_override else ["first_heuristic" if candidate == context.cache.get("heuristic_first_top") else "fallback"]
                 message = f"Missing source file: {top_entity_file}"
@@ -1255,6 +1358,7 @@ def incremental_compilation(
                     top_module=candidate, top_file=top_entity_file, roles=roles,
                     status="failure", files=[top_entity_file], errors=[message], log_path=log_path,
                     repo_root=repo_root,
+                    invocations=invocations if invocations else [],
                 ))
             continue
 
@@ -1270,6 +1374,7 @@ def incremental_compilation(
             ghdl_extra_flags=ghdl_extra_flags,
             timeout=timeout,
             context=context,
+            invocations=invocations,
         )
         normalized_files = [
             os.path.relpath(path, repo_root) if os.path.isabs(path) else path
@@ -1341,6 +1446,7 @@ def incremental_compilation(
                         errors=[],
                         log_path=log_path,
                         repo_root=repo_root,
+                        invocations=invocations,
                     )
                 )
             if first_success is None:

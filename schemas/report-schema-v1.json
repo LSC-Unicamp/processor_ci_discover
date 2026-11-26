@@ -84,6 +84,11 @@
             "type": "string",
             "pattern": "^[0-9a-f]{64}$",
             "description": "Deterministic SHA-256 of the normalized candidate identity."
+          },
+          "invocations": {
+            "type": "array",
+            "items": { "$ref": "#/definitions/candidate_invocation_record" },
+            "description": "Ordered list of tool-invocation records for this candidate."
           }
         }
       },
@@ -114,6 +119,49 @@
           "type": ["boolean", "null"]
         },
         "tool_versions": { "type": "object" }
+      }
+    }
+  },
+  "definitions": {
+    "candidate_invocation_record": {
+      "type": "object",
+      "required": ["command", "invocation_id", "exit_code", "outcome", "reason"],
+      "properties": {
+        "command": {
+          "type": "string",
+          "description": "Tool command name (e.g. \"verilator\", \"ghdl\")."
+        },
+        "invocation_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Deterministic SHA-256 of the normalized invocation."
+        },
+        "argv": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Full argument vector passed to the tool."
+        },
+        "input_files": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Repo-relative input file paths."
+        },
+        "raw_log": {
+          "type": "string",
+          "description": "Captured stdout/stderr from the tool invocation."
+        },
+        "exit_code": {
+          "type": ["integer", "null"]
+        },
+        "outcome": {
+          "type": "string",
+          "enum": ["success", "failure", "timeout", "skipped"],
+          "description": "Outcome label for this invocation."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Explanation, especially for skipped invocations."
+        }
       }
     }
   }

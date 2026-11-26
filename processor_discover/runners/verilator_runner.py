@@ -79,8 +79,14 @@ def _normalize_path(path: str, repo_root: str) -> str:
         return path.replace("\\", "/")
 
 
-def _run(cmd: List[str], cwd: str, timeout: int = 300) -> Tuple[int, str]:
+def _run(
+    cmd: List[str],
+    cwd: str,
+    timeout: int = 300,
+    invocations: Optional[List["CandidateInvocationRecord"]] = None,
+) -> Tuple[int, str]:
     """Run a command and capture output."""
+
     try:
         proc = subprocess.Popen(
             cmd,
@@ -112,9 +118,60 @@ def _run(cmd: List[str], cwd: str, timeout: int = 300) -> Tuple[int, str]:
                 output_lines.append(f"\n[TIMEOUT] Process killed after {timeout}s\n")
                 break
 
-        return proc.returncode or 0, "".join(output_lines)
+        rc = proc.returncode or 0
+        raw_log = "".join(output_lines)
+
+        # Record this invocation
+        if invocations is not None:
+            from ..core.api import CandidateInvocationRecord
+
+            outcome = (
+                "timeout"
+                if (rc == 0 and "[TIMEOUT]" in raw_log)
+                else ("failure" if rc != 0 else "success")
+            )
+            input_files = [
+                a for a in cmd if a.endswith((".v", ".sv", ".svh", ".vhd", ".vhdl", ".h"))
+            ]
+            reason_text = ""
+            if outcome == "timeout":
+                reason_text = f"Verilator exceeded {timeout}s timeout"
+            elif outcome == "failure":
+                reason_text = f"Verilator exited with code {rc}"
+            elif outcome == "success":
+                reason_text = "Compilation succeeded"
+            invocations.append(
+                CandidateInvocationRecord(
+                    command=cmd[0] if cmd else "",
+                    argv=list(cmd),
+                    input_files=input_files,
+                    raw_log=raw_log,
+                    exit_code=rc,
+                    outcome=outcome,
+                    reason=reason_text,
+                )
+            )
+
+        return rc, raw_log
     except Exception as e:
-        return 1, f"[EXCEPTION] {e}"
+        error_msg = f"[EXCEPTION] {e}"
+        if invocations is not None:
+            from ..core.api import CandidateInvocationRecord
+
+            invocations.append(
+                CandidateInvocationRecord(
+                    command=cmd[0] if cmd else "",
+                    argv=list(cmd),
+                    input_files=[
+                        a for a in cmd if a.endswith((".v", ".sv", ".svh", ".vhd", ".vhdl", ".h"))
+                    ],
+                    raw_log=error_msg,
+                    exit_code=1,
+                    outcome="failure",
+                    reason=str(e),
+                )
+            )
+        return 1, error_msg
 
 
 def _parse_missing_modules(log_text: str) -> List[str]:
@@ -1507,6 +1564,7 @@ def compile_incremental(
     max_iterations: int = 20,
     timeout: int = 300,
     context: RunContext | None = None,
+    invocations: Optional[List["CandidateInvocationRecord"]] = None,
 ) -> Tuple[int, str, List[str], Set[str], List[str]]:
     """
     Incrementally build the file list by starting with the top module
@@ -1605,7 +1663,7 @@ def compile_incremental(
 
         print_blue(f"[INCREMENTAL] Files: {', '.join(current_files)}")
 
-        rc, output = _run(cmd, repo_root, timeout)
+        rc, output = _run(cmd, repo_root, timeout, invocations=invocations)
         last_log = output
 
         # Check for SystemVerilog keyword conflicts on first iteration
@@ -1630,7 +1688,7 @@ def compile_incremental(
                         module_graph,
                     )
                     print_blue(f"[INCREMENTAL] Retrying with Verilog mode")
-                    rc, output = _run(cmd, repo_root, timeout)
+                    rc, output = _run(cmd, repo_root, timeout, invocations=invocations)
                     last_log = output
 
         # Check if compilation is actually successful (rc==0 AND no errors in output)
