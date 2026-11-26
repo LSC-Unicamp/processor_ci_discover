@@ -30,6 +30,8 @@ Updated: 2026-11-26. Assigned ORCA worktree `/home/gabcro/orca/workspaces/proces
 
 ## Verified foundation
 
+- Active assignment: `DIS-P2A-018`, ORCA task `task_ba4025b573f8`, dispatch `ctx_779bc168e894`, OpenCode model `ic-qwen/qwen3.6-35b-a3b-nvfp4` with verified explicit thinking. Scope: only `.bsv` no-config report branch in `processor_discover/core/config_generator.py`; dependencies red fixture `99c4a08` and ticket/gate commit `299c633`. Supervisor review, focused/full tests, outcome and implementation commit pending. No other Phase 2A criteria are closed by this assignment.
+
 - Consolidation commit `7cbc713` includes main `e8e480f`, the Phase 2 report branch `ac167b4`, the formerly dirty Verilator timeout fix, a matching GHDL fix and a focused inherited-stdout regression. Independent full suite: 205 passed in 20.69 s.
 - Dirty old Phase 1 work was preserved in stash `stash@{0}` and `/home/gabcro/Code/Processor_CI/coordination/discover-preservation/`. It is superseded by merged Phase 1 implementation and must not be blindly applied. Original nested worktrees remain intact.
 - Phase 1 checked tasks in `Roadmap.md` are backed by code and regression tests. Phase 2A/B/C have partial HDL implementations but remain open; 2D/2E remain open. The latest status is `docs/phase2-readiness.md` and consolidation rationale is `docs/consolidation-review-2026-11-26.md`.
