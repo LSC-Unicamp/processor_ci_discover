@@ -45,6 +45,7 @@ python discover_config_generator.py -u <repo_url> -l /path/to/local/repo -p conf
 python discover_config_generator.py -u <repo_url> -p config/ -t <top_module_name>
 """
 
+import hashlib
 import os
 import sys
 import time
@@ -1476,6 +1477,7 @@ def generate_processor_config(
                 reason=evid.get("reason", ""),
                 cwd=evid.get("cwd"),
                 elapsed_seconds=evid.get("elapsed_seconds"),
+                artifact_digests=dict(evid.get("artifact_digests", {})),
             )
         )
 
@@ -2789,7 +2791,7 @@ def _handle_dependency_manager(
             outcome: str,
             reason: str,
             elapsed_seconds: float | None = None,
-        ) -> None:
+        ) -> Dict[str, Any]:
             entry: Dict[str, Any] = {
                 "command": "fusesoc",
                 "argv": list(argv),
@@ -2804,6 +2806,7 @@ def _handle_dependency_manager(
                 entry["elapsed_seconds"] = elapsed_seconds
             if invocation_evidence is not None:
                 invocation_evidence.append(entry)
+            return entry
 
         def _decode(val) -> str:
             if isinstance(val, bytes):
@@ -2883,7 +2886,7 @@ def _handle_dependency_manager(
                     elapsed = max(0.0, time.monotonic() - started)
                     log_out = _decode(result.stdout) + _decode(result.stderr)
                     if result.returncode == 0:
-                        _append_evidence(
+                        setup_record = _append_evidence(
                             fusesoc_argv, log_out, 0, "success", "",
                             elapsed_seconds=elapsed,
                         )
@@ -2946,12 +2949,18 @@ def _handle_dependency_manager(
                     if os.path.exists(path):
                         source_files.append(path)
                 if source_files:
+                    flist_text = "\n".join(source_files) + "\n"
                     with open(
                         generated_flist,
                         "w",
                         encoding="utf-8",
                     ) as flist:
-                        flist.write("\n".join(source_files) + "\n")
+                        flist.write(flist_text)
+                    setup_record["artifact_digests"] = {
+                        ".fusesoc_flist": hashlib.sha256(
+                            flist_text.encode("utf-8")
+                        ).hexdigest()
+                    }
                     print_green(
                         f"[DEPS] FuseSoC resolved {len(source_files)} HDL files (target={target})"
                     )

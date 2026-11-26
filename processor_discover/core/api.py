@@ -198,6 +198,9 @@ class CandidateInvocationRecord:
         executable or core name was missing before the subprocess call).
         Not included in the invocation identity or replay fingerprint
         because runtime duration is volatile.
+    artifact_digests : dict[str, str]
+        Repository-relative emitted artifact path to exact lowercase SHA-256
+        of bytes written. Not included in invocation identity or fingerprint.
     """
 
     command: str = ""
@@ -218,6 +221,7 @@ class CandidateInvocationRecord:
     output_limit_bytes: Optional[int] = None
     cwd: Optional[str] = None
     elapsed_seconds: Optional[float] = None
+    artifact_digests: Dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         # When replay_argv is not supplied, derive it from the exact argv.
@@ -257,6 +261,8 @@ class CandidateInvocationRecord:
         }
         if self.elapsed_seconds is not None:
             payload["elapsed_seconds"] = self.elapsed_seconds
+        if self.artifact_digests:
+            payload["artifact_digests"] = self.artifact_digests
         return payload
 
 

@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+import jsonschema
 
 from processor_discover.core.config_generator import generate_processor_config
 
@@ -104,6 +105,8 @@ def test_fusesoc_real_replay_across_two_roots():
             data_a = json.load(fh)
         with open(report_path_b, encoding="utf-8") as fh:
             data_b = json.load(fh)
+        schema_path = Path(__file__).resolve().parents[1] / "schemas" / "report-schema-v1.json"
+        jsonschema.validate(data_b, json.loads(schema_path.read_text()))
 
         # No canonical demo.json (failing Top produces no usable config).
         assert not (out_a / "demo.json").exists()

@@ -227,6 +227,14 @@
           "type": "number",
           "minimum": 0,
           "description": "Monotonic duration in seconds of the attempted tool command.  Omitted when the command was never executed."
+        },
+        "artifact_digests": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "description": "Repository-relative emitted artifact path to exact lowercase SHA-256 of bytes written."
         }
       }
     },
