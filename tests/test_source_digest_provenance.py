@@ -1,0 +1,65 @@
+"""Phase 2A report provenance for authored and generated source bytes."""
+
+from hashlib import sha256
+
+import pytest
+
+from processor_discover.core.api import CandidateInvocationRecord, CandidateResult
+from processor_discover.core.output import build_discovery_report, save_discovery_report
+
+
+def _report(root, candidate_files, authored_files):
+    invocation = CandidateInvocationRecord(
+        command="bsc", source_files=authored_files, outcome="success", exit_code=0,
+    )
+    candidate = CandidateResult(
+        top_module="CpuCore", files=candidate_files, invocations=[invocation],
+        repo_root=str(root),
+    )
+    return build_discovery_report(
+        repo_name="demo", repository_url="https://example.invalid/demo",
+        candidates=[candidate], repo_root=str(root),
+    )
+
+
+def test_source_digests_stable_across_roots_and_sensitive_to_bytes(tmp_path):
+    roots = [tmp_path / "first", tmp_path / "second"]
+    for root in roots:
+        (root / "rtl").mkdir(parents=True)
+        (root / "src").mkdir()
+        (root / "rtl" / "CpuCore.v").write_bytes(b"module CpuCore; endmodule\n")
+        (root / "src" / "CpuCore.bsv").write_bytes(b"module mkCpuCore(); endmodule\n")
+
+    reports = [_report(root, ["rtl/CpuCore.v"], ["src/CpuCore.bsv"]) for root in roots]
+    expected = {
+        "rtl/CpuCore.v": sha256(b"module CpuCore; endmodule\n").hexdigest(),
+        "src/CpuCore.bsv": sha256(b"module mkCpuCore(); endmodule\n").hexdigest(),
+    }
+    assert reports[0].provenance["source_digests"] == expected
+    assert reports[1].provenance["source_digests"] == expected
+
+    (roots[1] / "src" / "CpuCore.bsv").write_bytes(b"module mkChanged(); endmodule\n")
+    changed = _report(roots[1], ["rtl/CpuCore.v"], ["src/CpuCore.bsv"])
+    assert changed.provenance["source_digests"]["rtl/CpuCore.v"] == expected["rtl/CpuCore.v"]
+    assert changed.provenance["source_digests"]["src/CpuCore.bsv"] != expected["src/CpuCore.bsv"]
+
+
+def test_missing_and_escaping_sources_are_not_hashed(tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    outside = tmp_path / "outside.sv"
+    outside.write_text("private outside source\n")
+    (root / "escape.sv").symlink_to(outside)
+
+    report = _report(root, ["missing.sv", "escape.sv"], [str(outside)])
+    assert report.provenance["source_digests"] == {
+        "escape.sv": "unavailable",
+        "missing.sv": "unavailable",
+    }
+
+
+def test_source_digest_schema_rejects_invalid_value(tmp_path):
+    report = _report(tmp_path, [], [])
+    report.provenance["source_digests"] = {"rtl/CpuCore.sv": "not-a-digest"}
+    with pytest.raises(ValueError, match="Could not save discovery report"):
+        save_discovery_report(report, str(tmp_path / "out"), "demo")
