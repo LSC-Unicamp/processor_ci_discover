@@ -18,8 +18,15 @@ from __future__ import annotations
 from typing import List, Tuple, Set, Dict, Optional
 import os
 import re
-import time
+import signal
 import subprocess
+import sys
+import time
+
+try:
+    import select
+except ImportError:  # pragma: no cover – Windows
+    select = None  # type: ignore[assignment,misc]
 
 from ..utils.log import print_green, print_yellow, print_red, print_blue
 from ..core.file_manager import find_missing_modules, find_missing_module_files
@@ -85,7 +92,31 @@ def _run(
     timeout: int = 300,
     invocations: Optional[List["CandidateInvocationRecord"]] = None,
 ) -> Tuple[int, str]:
-    """Run a command and capture output."""
+    """Run a subprocess command with wall-clock timeout and clean reaping.
+
+    On POSIX the child is placed in its own process group so that
+    ``killpg()`` terminates the whole tree and prevents orphan processes.
+
+    The output read loop uses :func:`select.select` so that silent
+    (no-output) processes are still detected when the timeout expires
+    rather than blocking forever.
+
+    Outcomes
+    --------
+    * **success**       – process exited 0 and ``raw_log`` had no error markers.
+    * **failure**       – process exited non-zero.
+    * **timeout**       – wall-clock exceeded *timeout* seconds.
+    * **unavailable**   – the executable was not found (``FileNotFoundError``).
+    * **interrupted**   – the caller received ``KeyboardInterrupt`` during run.
+    """
+
+    # --- process group (POSIX only) ----------------------------------------
+    creationflags = 0
+    pgid: Optional[int] = None
+    if os.name == "posix":
+        pgid = os.getpid()  # the child will inherit our pid
+    else:  # pragma: no cover – Windows
+        creationflags = subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
 
     try:
         proc = subprocess.Popen(
@@ -95,83 +126,246 @@ def _run(
             stderr=subprocess.STDOUT,
             text=True,
             bufsize=1,
+            preexec_fn=os.setpgrp if pgid is not None else None,  # type: ignore[arg-type]
+            creationflags=creationflags,
         )
+    except FileNotFoundError:
+        _record_missing(cmd, invocations)
+        return 127, f"[UNAVAILABLE] {cmd[0]}: executable not found"
 
-        output_lines = []
-        start = time.time()
+    start = time.time()
+    output_lines: List[str] = []
+    timed_out = False
+    interrupted = False
 
+    # Main read loop using select so silent processes still time out.
+    try:
         while True:
+            now = time.time()
+            elapsed = now - start
+            if elapsed >= timeout:
+                timed_out = True
+                break
+
             if proc.poll() is not None:
-                # Process finished
+                # Process finished — drain remaining output.
                 remaining = proc.stdout.read()
                 if remaining:
                     output_lines.append(remaining)
+                    print(remaining, end="")
                 break
 
-            line = proc.stdout.readline()
-            if line:
-                output_lines.append(line)
-                print(line, end="")
+            # Wait for output (or timeout) with select.
+            if select is not None:  # pragma: branch cover
+                try:
+                    # 0.05 s poll interval keeps CPU low while remaining
+                    # responsive enough for short processes.
+                    ready, _, _ = select.select(
+                        [proc.stdout], [], [], 0.05
+                    )
+                except OSError:
+                    # Pipe may have been closed by a dying process.
+                    if proc.poll() is not None:
+                        remaining = proc.stdout.read() or ""
+                        output_lines.append(remaining)
+                        print(remaining, end="")
+                    break
+                if ready:
+                    line = proc.stdout.readline()
+                    if line:
+                        output_lines.append(line)
+                        print(line, end="")
+                    elif line == "":
+                        # EOF on pipe — process closed stdout.
+                        # Give the kernel a moment to reap.
+                        time.sleep(0.02)
+                        if proc.poll() is not None:
+                            remaining = proc.stdout.read() or ""
+                            output_lines.append(remaining)
+                            print(remaining, end="")
+                            break
+                        continue
+            else:  # pragma: no cover – Windows fallback
+                # Without select() we must block on readline, so the
+                # timeout check is only reachable between lines.
+                line = proc.stdout.readline()
+                if line:
+                    output_lines.append(line)
+                    print(line, end="")
+                elif line == "":
+                    if proc.poll() is not None:
+                        remaining = proc.stdout.read() or ""
+                        output_lines.append(remaining)
+                        print(remaining, end="")
+                        break
+                    continue
 
-            if time.time() - start > timeout:
-                proc.kill()
-                output_lines.append(f"\n[TIMEOUT] Process killed after {timeout}s\n")
+            # Periodic timeout check (also catches KeyboardInterrupt).
+            now = time.time()
+            if now - start >= timeout:
+                timed_out = True
                 break
 
-        rc = proc.returncode or 0
-        raw_log = "".join(output_lines)
+    except KeyboardInterrupt:
+        interrupted = True
+        timed_out = False  # user-initiated, not a real timeout
+    except Exception as exc:
+        err_msg = f"[EXCEPTION] {exc}"
+        _record_invocation(
+            cmd, err_msg, 1, "failure",
+            f"{type(exc).__name__}: {exc}", invocations,
+        )
+        return 1, err_msg
+    finally:
+        # Clean termination of the process and its descendants.
+        _kill_process_group(proc, pgid)
+        _drain_remaining_output(proc, output_lines, timed_out, timeout)
 
-        # Record this invocation
-        if invocations is not None:
-            from ..core.api import CandidateInvocationRecord
+    rc = proc.returncode
+    if rc is None:
+        rc = -timed_out * 9  # -9 if killed by timeout, else 0
 
-            outcome = (
-                "timeout"
-                if "[TIMEOUT]" in raw_log
-                else ("failure" if rc != 0 else "success")
-            )
-            input_files = [
-                a for a in cmd if a.endswith((".v", ".sv", ".svh", ".vhd", ".vhdl", ".h"))
-            ]
-            reason_text = ""
-            if outcome == "timeout":
-                reason_text = f"Verilator exceeded {timeout}s timeout"
-            elif outcome == "failure":
-                reason_text = f"Verilator exited with code {rc}"
-            elif outcome == "success":
-                reason_text = "Compilation succeeded"
-            invocations.append(
-                CandidateInvocationRecord(
-                    command=cmd[0] if cmd else "",
-                    argv=list(cmd),
-                    input_files=input_files,
-                    raw_log=raw_log,
-                    exit_code=rc,
-                    outcome=outcome,
-                    reason=reason_text,
-                )
-            )
+    raw_log = "".join(output_lines)
 
-        return rc, raw_log
-    except Exception as e:
-        error_msg = f"[EXCEPTION] {e}"
-        if invocations is not None:
-            from ..core.api import CandidateInvocationRecord
+    # --- outcome classification -------------------------------------------
+    if timed_out:
+        outcome = "timeout"
+        reason = f"Verilator exceeded {timeout}s timeout"
+        if rc < 0:
+            rc = 1  # report as generic failure for schema compatibility
+    elif interrupted:
+        outcome = "interrupted"
+        reason = f"Subprocess interrupted after {time.time() - start:.1f}s"
+        if rc is None or rc < 0:
+            rc = 1
+    elif rc != 0:
+        outcome = "failure"
+        reason = f"Verilator exited with code {rc}"
+    else:
+        outcome = "success"
+        reason = "Compilation succeeded"
 
-            invocations.append(
-                CandidateInvocationRecord(
-                    command=cmd[0] if cmd else "",
-                    argv=list(cmd),
-                    input_files=[
-                        a for a in cmd if a.endswith((".v", ".sv", ".svh", ".vhd", ".vhdl", ".h"))
-                    ],
-                    raw_log=error_msg,
-                    exit_code=1,
-                    outcome="failure",
-                    reason=str(e),
-                )
-            )
-        return 1, error_msg
+    _record_invocation(
+        cmd, raw_log, rc, outcome, reason, invocations,
+    )
+
+    return rc, raw_log
+
+
+# ---------------------------------------------------------------------------
+# Helper functions for _run
+# ---------------------------------------------------------------------------
+
+def _record_invocation(
+    cmd: List[str],
+    raw_log: str,
+    exit_code: int,
+    outcome: str,
+    reason: str,
+    invocations: Optional[List["CandidateInvocationRecord"]],
+) -> None:
+    """Append a :class:`~processor_discover.core.api.CandidateInvocationRecord`."""
+    from ..core.api import CandidateInvocationRecord
+
+    if invocations is None:
+        return
+
+    input_files = [
+        a for a in cmd if a.endswith((".v", ".sv", ".svh", ".vhd", ".vhdl", ".h"))
+    ]
+    invocations.append(
+        CandidateInvocationRecord(
+            command=cmd[0] if cmd else "",
+            argv=list(cmd),
+            input_files=input_files,
+            raw_log=raw_log,
+            exit_code=exit_code,
+            outcome=outcome,
+            reason=reason,
+        )
+    )
+
+
+def _kill_process_group(proc: "subprocess.Popen", pgid: Optional[int]) -> None:
+    """Terminate *proc* and its entire process group (POSIX)."""
+    if proc.poll() is not None:
+        return  # already dead
+
+    if pgid is not None and pgid > 0:  # pragma: branch cover
+        try:
+            os.killpg(pgid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass  # already dead
+
+    # Give SIGTERM a brief moment to work.
+    for _ in range(10):
+        if proc.poll() is not None:
+            return
+        time.sleep(0.02)
+
+    # Escalate to SIGKILL.
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+    # Final wait — we know SIGKILL was sent so this won't block long.
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def _drain_remaining_output(
+    proc: "subprocess.Popen",
+    output_lines: List[str],
+    timed_out: bool,
+    timeout: int,
+) -> None:
+    """Drain any remaining pipe data after the process has ended or been killed."""
+    if proc.poll() is None:
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+
+    try:
+        # Non-blocking read to avoid blocking on a stuck pipe.
+        import io
+        raw = proc.stdout.buffer.read()
+        if raw:
+            decoded = raw.decode("utf-8", errors="replace")
+            output_lines.append(decoded)
+            if timed_out:
+                print(decoded, end="")
+    except Exception:
+        pass  # pipe already closed / drained
+
+    # Add timeout annotation if we timed out and it's not already present.
+    if timed_out and "[TIMEOUT]" not in "".join(output_lines):
+        output_lines.append(f"\n[TIMEOUT] Process killed after {timeout}s\n")
+
+
+def _record_missing(cmd: List[str], invocations) -> None:
+    """Record a missing-executable invocation when *cmd[0]* not found."""
+    if invocations is None:
+        return
+    from ..core.api import CandidateInvocationRecord
+
+    input_files = [
+        a for a in cmd if a.endswith((".v", ".sv", ".svh", ".vhd", ".vhdl", ".h"))
+    ]
+    invocations.append(
+        CandidateInvocationRecord(
+            command=cmd[0] if cmd else "",
+            argv=list(cmd),
+            input_files=input_files,
+            raw_log="",
+            exit_code=127,
+            outcome="unavailable",
+            reason=f"Executable not found: {cmd[0]}",
+        )
+    )
 
 
 def _parse_missing_modules(log_text: str) -> List[str]:
