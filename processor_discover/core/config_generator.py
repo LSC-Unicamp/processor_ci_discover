@@ -1439,6 +1439,24 @@ def generate_processor_config(
     if deps_fetched:
         print_green(f"[DEPS] Dependencies fetched - rescanning files and includes...")
 
+    # Convert Bender preparation evidence to report-level records.
+    preparation_invocations: List[CandidateInvocationRecord] = []
+    for evid in preparation_evidence:
+        preparation_invocations.append(
+            CandidateInvocationRecord(
+                command=evid.get("command", "bender"),
+                argv=list(evid.get("argv", [])),
+                input_files=list(evid.get("input_files", [])),
+                source_files=list(evid.get("input_files", [])),
+                include_dirs=list(evid.get("include_dirs", [])),
+                raw_log=evid.get("raw_log", ""),
+                exit_code=evid.get("exit_code"),
+                outcome=evid.get("outcome", "failure"),
+                reason=evid.get("reason", ""),
+                cwd=evid.get("cwd"),
+            )
+        )
+
     files, extension = _find_and_log_files(destination_path)
     run_context.repo_root = Path(destination_path)
 
@@ -1482,6 +1500,7 @@ def generate_processor_config(
                     successful_candidate=None,
                     output_json=None,
                     repo_root=destination_path,
+                    preparation_invocations=preparation_invocations,
                 )
                 try:
                     save_discovery_report(
@@ -1576,6 +1595,7 @@ def generate_processor_config(
                 successful_candidate=candidate_result if config["discovery"]["has_successful_candidate"] else None,
                 output_json=config,
                 repo_root=destination_path,
+                preparation_invocations=preparation_invocations,
             )
             save_discovery_report(report, os.path.join(config_path, "discovery", repo_name), repo_name)
         except Exception as exc:
@@ -2206,23 +2226,6 @@ def generate_processor_config(
     # Save full discovery report
     try:
         export_candidates(config_path, repo_name, url, language_version_out, run_context.candidates)
-        # Convert Bender preparation evidence to report-level records.
-        preparation_invocations: List[CandidateInvocationRecord] = []
-        for evid in preparation_evidence:
-            preparation_invocations.append(
-                CandidateInvocationRecord(
-                    command=evid.get("command", "bender"),
-                    argv=list(evid.get("argv", [])),
-                    input_files=list(evid.get("input_files", [])),
-                    source_files=list(evid.get("input_files", [])),
-                    include_dirs=list(evid.get("include_dirs", [])),
-                    raw_log=evid.get("raw_log", ""),
-                    exit_code=evid.get("exit_code"),
-                    outcome=evid.get("outcome", "failure"),
-                    reason=evid.get("reason", ""),
-                    cwd=evid.get("cwd"),
-                )
-            )
         report = build_discovery_report(
             repo_name=repo_name,
             repository_url=url,
