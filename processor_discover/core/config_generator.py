@@ -168,53 +168,14 @@ def normalize_generated_config(
         missing = [path for path in config["sim_files"] if not os.path.isfile(os.path.join(repo_root, path))]
         if missing:
             evidence = f"missing generated source: {missing[0]}"
-        elif not shutil.which("verilator"):
-            status = "inconclusive"
-            evidence = "Verilator is unavailable for generated RTL validation"
         else:
             command = ["verilator", "--lint-only", "--no-timing", "-Wno-fatal", "--top-module", config["top_module"]]
             command += [f"-I{path}" for path in config.get("include_dirs", [])]
             command += list(config.get("extra_flags", []))
             command += list(config["sim_files"])
-            try:
-                result = subprocess.run(command, cwd=repo_root, capture_output=True, text=True, timeout=240)
-                success = result.returncode == 0
-                status = "compilation_success" if success else "failure"
-                raw_log = (result.stdout or "") + (result.stderr or "")
-                evidence = raw_log.strip() or "Verilator lint completed"
-                if invocation_sink is not None:
-                    invocation_sink.append({
-                        "command": "verilator",
-                        "argv": list(command),
-                        "input_files": list(config["sim_files"]),
-                        "include_dirs": list(config.get("include_dirs", [])),
-                        "raw_log": raw_log,
-                        "exit_code": result.returncode,
-                        "outcome": "success" if success else "failure",
-                        "reason": "" if success else evidence,
-                        "cwd": repo_root,
-                    })
-            except subprocess.TimeoutExpired as exc:
+            if not shutil.which("verilator"):
                 status = "inconclusive"
-                evidence = "Verilator lint timed out after 240 seconds"
-                if invocation_sink is not None:
-                    def _decode(value):
-                        return value.decode("utf-8", errors="replace") if isinstance(value, bytes) else (value or "")
-
-                    invocation_sink.append({
-                        "command": "verilator",
-                        "argv": list(command),
-                        "input_files": list(config["sim_files"]),
-                        "include_dirs": list(config.get("include_dirs", [])),
-                        "raw_log": _decode(exc.stdout) + _decode(exc.stderr),
-                        "exit_code": None,
-                        "outcome": "timeout",
-                        "reason": evidence,
-                        "cwd": repo_root,
-                    })
-            except FileNotFoundError as exc:
-                status = "inconclusive"
-                evidence = f"Verilator is unavailable: {exc}"
+                evidence = "Verilator is unavailable for generated RTL validation"
                 if invocation_sink is not None:
                     invocation_sink.append({
                         "command": "verilator",
@@ -227,6 +188,58 @@ def normalize_generated_config(
                         "reason": evidence,
                         "cwd": repo_root,
                     })
+            else:
+                try:
+                    result = subprocess.run(command, cwd=repo_root, capture_output=True, text=True, timeout=240)
+                    success = result.returncode == 0
+                    status = "compilation_success" if success else "failure"
+                    raw_log = (result.stdout or "") + (result.stderr or "")
+                    evidence = raw_log.strip() or "Verilator lint completed"
+                    if invocation_sink is not None:
+                        invocation_sink.append({
+                            "command": "verilator",
+                            "argv": list(command),
+                            "input_files": list(config["sim_files"]),
+                            "include_dirs": list(config.get("include_dirs", [])),
+                            "raw_log": raw_log,
+                            "exit_code": result.returncode,
+                            "outcome": "success" if success else "failure",
+                            "reason": "" if success else evidence,
+                            "cwd": repo_root,
+                        })
+                except subprocess.TimeoutExpired as exc:
+                    status = "inconclusive"
+                    evidence = "Verilator lint timed out after 240 seconds"
+                    if invocation_sink is not None:
+                        def _decode(value):
+                            return value.decode("utf-8", errors="replace") if isinstance(value, bytes) else (value or "")
+
+                        invocation_sink.append({
+                            "command": "verilator",
+                            "argv": list(command),
+                            "input_files": list(config["sim_files"]),
+                            "include_dirs": list(config.get("include_dirs", [])),
+                            "raw_log": _decode(exc.stdout) + _decode(exc.stderr),
+                            "exit_code": None,
+                            "outcome": "timeout",
+                            "reason": evidence,
+                            "cwd": repo_root,
+                        })
+                except FileNotFoundError as exc:
+                    status = "inconclusive"
+                    evidence = f"Verilator is unavailable: {exc}"
+                    if invocation_sink is not None:
+                        invocation_sink.append({
+                            "command": "verilator",
+                            "argv": list(command),
+                            "input_files": list(config["sim_files"]),
+                            "include_dirs": list(config.get("include_dirs", [])),
+                            "raw_log": "",
+                            "exit_code": None,
+                            "outcome": "unavailable",
+                            "reason": evidence,
+                            "cwd": repo_root,
+                        })
     config["is_simulable"] = success
     config["discovery"] = {
         "schema_version": "2.0",
