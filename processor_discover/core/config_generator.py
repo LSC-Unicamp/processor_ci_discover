@@ -96,6 +96,56 @@ from ..runners.ghdl_runner import (
 )
 
 
+def _build_bluespec_candidate_result(
+    invocation_evidence: "List[Dict[str, Any]]",
+    top_module: str,
+    files: List[str],
+    exit_code: int | None,
+    errors: "List[str]",
+    status: str,
+    log_path: str,
+    extra_flags: "List[str]",
+) -> CandidateResult:
+    """Build a CandidateResult from Bluespec invocation evidence.
+
+    This is extracted from the .bsv branch of ``generate_processor_config``
+    so that the report-building logic can be tested in isolation.
+    """
+    invocations: List[CandidateInvocationRecord] = []
+    for evid in invocation_evidence:
+        invocations.append(
+            CandidateInvocationRecord(
+                command="bsc",
+                argv=evid.get("argv", []),
+                input_files=evid.get("input_files", []),
+                source_files=list(evid.get("input_files", [])),
+                include_dirs=[],
+                raw_log=evid.get("raw_log", ""),
+                exit_code=evid.get("exit_code"),
+                outcome=evid.get("outcome", "failure"),
+                reason=evid.get("reason", ""),
+                cwd=evid.get("cwd"),
+            )
+        )
+
+    return CandidateResult(
+        top_module=top_module,
+        top_file="",
+        roles=["first_heuristic"],
+        heuristic_rank=1,
+        status=status,
+        files=files,
+        include_dirs=[],
+        extra_flags=extra_flags,
+        parameters={},
+        compile_command="",
+        exit_code=exit_code,
+        errors=errors,
+        log_path=log_path,
+        invocations=invocations,
+    )
+
+
 def normalize_generated_config(config: dict, repo_root: str | None = None) -> dict:
     """Apply the shared contract and validate generated RTL when a checkout is available."""
     config["schema_version"] = "2.0"
@@ -1298,7 +1348,8 @@ def generate_processor_config(
     # Check if this is a Bluespec project
     if extension == ".bsv":
         print_green("[LOG] Processando projeto Bluespec\n")
-        config = process_bluespec_project(destination_path, repo_name)
+        invocation_evidence: List[Dict[str, Any]] = []
+        config = process_bluespec_project(destination_path, repo_name, invocation_evidence=invocation_evidence)
 
         if not config or "error" in config:
             print_yellow(
@@ -1355,20 +1406,28 @@ def generate_processor_config(
 
         # Discovery report
         try:
-            candidate_result = CandidateResult(
+            last_invocation = invocation_evidence[-1] if invocation_evidence else None
+            exit_code = last_invocation.get("exit_code") if last_invocation else None
+            discovery = config["discovery"]
+            status = discovery["candidate_status"]
+            if last_invocation and last_invocation.get("outcome") in {"timeout", "unavailable"}:
+                status = "inconclusive"
+            errors: List[str] = []
+            if not discovery["has_successful_candidate"]:
+                errors = [e["reason"] for e in invocation_evidence if e.get("reason") and e.get("outcome") != "success"]
+                gate_reason = discovery["validation_gate"].get("evidence")
+                if gate_reason and gate_reason not in errors:
+                    errors.append(gate_reason)
+
+            candidate_result = _build_bluespec_candidate_result(
+                invocation_evidence=invocation_evidence,
                 top_module=config.get("top_module", ""),
-                top_file="",
-                roles=["first_heuristic"],
-                heuristic_rank=1,
-                status="compilation_success" if config["discovery"]["has_successful_candidate"] else "failure",
                 files=config.get("sim_files", []),
-                include_dirs=[],
-                extra_flags=config.get("extra_flags", []),
-                parameters={},
-                compile_command="",
-                exit_code=0,
-                errors=[],
+                exit_code=exit_code,
+                errors=errors,
+                status=status,
                 log_path=log_path,
+                extra_flags=config.get("extra_flags", []),
             )
             report = build_discovery_report(
                 repo_name=repo_name,

@@ -1943,12 +1943,17 @@ def compile_to_verilog(
     )
 
 
-def process_bluespec_project(directory: str, repo_name: str = None) -> Dict:
+def process_bluespec_project(
+    directory: str,
+    repo_name: str = None,
+    invocation_evidence: Optional[List[Dict[str, Any]]] = None,
+) -> Dict:
     """Process a Bluespec project end-to-end.
 
     Args:
         directory (str): Root directory of the Bluespec project
         repo_name (str): Repository name for heuristics
+        invocation_evidence: Optional list to populate with bsc invocation dicts
 
     Returns:
         Dict: Configuration dictionary with project information
@@ -1986,7 +1991,7 @@ def process_bluespec_project(directory: str, repo_name: str = None) -> Dict:
 
     # Step 6: Compile to Verilog
     success, verilog_file, log, final_cmd, defines, search_paths, top_module_rel_dir = (
-        compile_to_verilog(directory, top_module, bsv_files)
+        compile_to_verilog(directory, top_module, bsv_files, invocation_evidence=invocation_evidence)
     )
 
     # Use the actual command that successfully compiled (includes all defines and search paths)
