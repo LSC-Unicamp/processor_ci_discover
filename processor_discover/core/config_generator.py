@@ -115,11 +115,11 @@ def _build_bluespec_candidate_result(
     for evid in invocation_evidence:
         invocations.append(
             CandidateInvocationRecord(
-                command="bsc",
+                command=evid.get("command", "bsc"),
                 argv=evid.get("argv", []),
                 input_files=evid.get("input_files", []),
                 source_files=list(evid.get("input_files", [])),
-                include_dirs=[],
+                include_dirs=list(evid.get("include_dirs", [])),
                 raw_log=evid.get("raw_log", ""),
                 exit_code=evid.get("exit_code"),
                 outcome=evid.get("outcome", "failure"),
@@ -146,8 +146,15 @@ def _build_bluespec_candidate_result(
     )
 
 
-def normalize_generated_config(config: dict, repo_root: str | None = None) -> dict:
-    """Apply the shared contract and validate generated RTL when a checkout is available."""
+def normalize_generated_config(
+    config: dict,
+    repo_root: str | None = None,
+    invocation_sink: list | None = None,
+) -> dict:
+    """Apply the shared contract and validate generated RTL when a checkout is available.
+
+    Record each executed Verilator lint call in *invocation_sink* when supplied.
+    """
     config["schema_version"] = "2.0"
     config["sim_files"] = list(config.get("sim_files") or config.get("files") or [])
     config.setdefault("march", "rv32i")
@@ -173,10 +180,53 @@ def normalize_generated_config(config: dict, repo_root: str | None = None) -> di
                 result = subprocess.run(command, cwd=repo_root, capture_output=True, text=True, timeout=240)
                 success = result.returncode == 0
                 status = "compilation_success" if success else "failure"
-                evidence = (result.stderr or result.stdout or "Verilator lint completed").strip()
-            except subprocess.TimeoutExpired:
+                raw_log = (result.stdout or "") + (result.stderr or "")
+                evidence = raw_log.strip() or "Verilator lint completed"
+                if invocation_sink is not None:
+                    invocation_sink.append({
+                        "command": "verilator",
+                        "argv": list(command),
+                        "input_files": list(config["sim_files"]),
+                        "include_dirs": list(config.get("include_dirs", [])),
+                        "raw_log": raw_log,
+                        "exit_code": result.returncode,
+                        "outcome": "success" if success else "failure",
+                        "reason": "" if success else evidence,
+                        "cwd": repo_root,
+                    })
+            except subprocess.TimeoutExpired as exc:
                 status = "inconclusive"
                 evidence = "Verilator lint timed out after 240 seconds"
+                if invocation_sink is not None:
+                    def _decode(value):
+                        return value.decode("utf-8", errors="replace") if isinstance(value, bytes) else (value or "")
+
+                    invocation_sink.append({
+                        "command": "verilator",
+                        "argv": list(command),
+                        "input_files": list(config["sim_files"]),
+                        "include_dirs": list(config.get("include_dirs", [])),
+                        "raw_log": _decode(exc.stdout) + _decode(exc.stderr),
+                        "exit_code": None,
+                        "outcome": "timeout",
+                        "reason": evidence,
+                        "cwd": repo_root,
+                    })
+            except FileNotFoundError as exc:
+                status = "inconclusive"
+                evidence = f"Verilator is unavailable: {exc}"
+                if invocation_sink is not None:
+                    invocation_sink.append({
+                        "command": "verilator",
+                        "argv": list(command),
+                        "input_files": list(config["sim_files"]),
+                        "include_dirs": list(config.get("include_dirs", [])),
+                        "raw_log": "",
+                        "exit_code": None,
+                        "outcome": "unavailable",
+                        "reason": evidence,
+                        "cwd": repo_root,
+                    })
     config["is_simulable"] = success
     config["discovery"] = {
         "schema_version": "2.0",
@@ -1366,7 +1416,7 @@ def generate_processor_config(
 
         # Add repository URL
         config["repository"] = url
-        normalize_generated_config(config, destination_path)
+        normalize_generated_config(config, destination_path, invocation_sink=invocation_evidence)
 
         # Save configuration
         print_green("[LOG] Salvando configuração\n")
@@ -1407,7 +1457,11 @@ def generate_processor_config(
         # Discovery report
         try:
             last_invocation = invocation_evidence[-1] if invocation_evidence else None
+            # A successful BSC exit is not the final validation result when no
+            # generated RTL lint ran (for example, when output files are absent).
             exit_code = last_invocation.get("exit_code") if last_invocation else None
+            if last_invocation and last_invocation.get("command", "bsc") == "bsc" and last_invocation.get("outcome") == "success":
+                exit_code = None
             discovery = config["discovery"]
             status = discovery["candidate_status"]
             if last_invocation and last_invocation.get("outcome") in {"timeout", "unavailable"}:
@@ -1438,8 +1492,8 @@ def generate_processor_config(
                 repo_root=destination_path,
             )
             save_discovery_report(report, os.path.join(config_path, "discovery", repo_name), repo_name)
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[ERROR] Failed to save discovery report: {exc}", file=sys.stderr)
 
         if not local_repo:
             remove_repo(repo_name)

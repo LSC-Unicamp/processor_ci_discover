@@ -100,12 +100,14 @@ def test_e2e_bluespec_branch_saved_report(tmp_path: Path):
     candidates = data["candidates"]
     assert len(candidates) >= 1
 
-    # Two invocations recorded (failure → success)
-    assert len(candidates[0]["invocations"]) == 2
+    # Failed BSC attempt, successful BSC retry, then generated RTL lint.
+    assert len(candidates[0]["invocations"]) == 3
 
     # First invocation is a failure, second is success
     assert candidates[0]["invocations"][0]["outcome"] == "failure"
     assert candidates[0]["invocations"][1]["outcome"] == "success"
+    assert candidates[0]["invocations"][2]["command"] == "verilator"
+    assert candidates[0]["invocations"][2]["outcome"] == "success"
 
     # exit_code in the second (successful) invocation is 0
     assert candidates[0]["invocations"][1]["exit_code"] == 0
@@ -120,7 +122,7 @@ def test_e2e_bluespec_branch_saved_report(tmp_path: Path):
     assert candidates[0]["errors"] == []
 
     # Every invocation has the required bsc fields
-    for inv in candidates[0]["invocations"]:
+    for inv in candidates[0]["invocations"][:2]:
         assert inv["command"] == "bsc"
         assert inv["argv"]
         assert "exit_code" in inv
