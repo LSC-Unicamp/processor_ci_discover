@@ -736,3 +736,138 @@ def test_verilator_output_flood(verilator_run, tmp_path):
     assert out.startswith("A" * 120)
     assert "TAIL_SENTINEL" in out
     assert "[OUTPUT_LIMIT]" in out
+
+
+# ---------------------------------------------------------------------------
+# 16. Output-limit boundary — precise byte-threshold tests
+# ---------------------------------------------------------------------------
+
+# The output-limit cap (1 MiB).  Same cap that flood tests above target.
+_OUTPUT_LIMIT_CAP: int = 1 * 1024 * 1024  # 1,048,576
+
+# Below-cap payloads — must classify as **success** (current runner has no cap).
+# 950,000 bytes guards DIS-P2C-003: previously 950,000 bytes was classified
+# as output_limit prematurely.
+_EXACTLY_950K: int = 950_000
+# Exactly at the cap boundary — 1 MiB must succeed, not truncate.
+_EXACTLY_CAP: int = 1 * 1024 * 1024  # 1,048,576
+# Just over the cap — currently unimplemented output_limit → expected RED.
+_OVER_CAP: int = 1 * 1024 * 1024 + 1  # 1,048,577
+
+
+def _write_exact_bytes(n: int) -> str:
+    """Return Python source that writes exactly *n* ASCII bytes to stdout and exits 0.
+
+    Uses ``sys.stdout.buffer.write`` so every ``b'X'`` maps to 1 byte on
+    all platforms (no newline translation).
+    """
+    return (
+        f"import sys\n"
+        f'sys.stdout.buffer.write(b"X" * {n})\n'
+        f"sys.stdout.buffer.flush()\n"
+        f"sys.exit(0)\n"
+    )
+
+
+# -- below-cap: 950,000 bytes (DIS-P2C-003 guard) ---------------------------
+
+@pytest.mark.parametrize("runner_fixture", ["ghdl_run", "verilator_run"])
+def test_output_limit_boundary_950k_below_cap_passes(request, tmp_path, runner_fixture):
+    """950,000 bytes < 1 MiB cap — must classify as **success**.
+
+    Guards DIS-P2C-003: the runner previously classified 950,000-byte
+    outputs as output_limit prematurely.
+    """
+    from processor_discover.core.api import CandidateInvocationRecord
+
+    runner = request.getfixturevalue(runner_fixture)
+    script = _python_script(tmp_path, "n950k.py", _write_exact_bytes(_EXACTLY_950K))
+    invocations: List[CandidateInvocationRecord] = []
+
+    rc, out = runner(
+        [sys.executable, str(script)],
+        cwd=str(tmp_path),
+        timeout=30,
+        invocations=invocations,
+    )
+
+    assert rc == 0
+    assert len(invocations) == 1
+    assert invocations[0].outcome == "success"
+    actual_bytes = len(out.encode("utf-8"))
+    assert actual_bytes == _EXACTLY_950K, (
+        f"Expected exactly {_EXACTLY_950K} bytes but got {actual_bytes}"
+    )
+
+
+# -- exactly at cap: 1,048,576 bytes ========================================
+
+@pytest.mark.parametrize("runner_fixture", ["ghdl_run", "verilator_run"])
+def test_output_limit_boundary_at_cap_passes(request, tmp_path, runner_fixture):
+    """Exactly 1 MiB (1,048,576 bytes) = cap boundary — must classify as **success**.
+
+    The runner must not classify output that is exactly at the cap as
+    output_limit; truncation only happens when the cap is *exceeded*.
+    """
+    from processor_discover.core.api import CandidateInvocationRecord
+
+    runner = request.getfixturevalue(runner_fixture)
+    script = _python_script(tmp_path, "ncap.py", _write_exact_bytes(_EXACTLY_CAP))
+    invocations: List[CandidateInvocationRecord] = []
+
+    rc, out = runner(
+        [sys.executable, str(script)],
+        cwd=str(tmp_path),
+        timeout=30,
+        invocations=invocations,
+    )
+
+    assert rc == 0
+    assert len(invocations) == 1
+    assert invocations[0].outcome == "success"
+    actual_bytes = len(out.encode("utf-8"))
+    assert actual_bytes == _EXACTLY_CAP, (
+        f"Expected exactly {_EXACTLY_CAP} bytes but got {actual_bytes}"
+    )
+
+
+# -- over cap: 1,048,577 bytes — expected RED ===============================
+
+@pytest.mark.parametrize("runner_fixture", ["ghdl_run", "verilator_run"])
+def test_output_limit_boundary_over_cap_fails_red(request, tmp_path, runner_fixture):
+    """1,048,577 bytes = cap+1 — currently unimplemented output_limit so
+    this test is expected RED (failing).
+
+    When output_limit is eventually implemented the assertions below will
+    become:
+      - rc != 0  (non-zero return code)
+      - outcome == "output_limit"
+      - retained output <= cap with ``[OUTPUT_LIMIT]`` marker
+    """
+    from processor_discover.core.api import CandidateInvocationRecord
+
+    runner = request.getfixturevalue(runner_fixture)
+    script = _python_script(tmp_path, "nover.py", _write_exact_bytes(_OVER_CAP))
+    invocations: List[CandidateInvocationRecord] = []
+
+    rc, out = runner(
+        [sys.executable, str(script)],
+        cwd=str(tmp_path),
+        timeout=30,
+        invocations=invocations,
+    )
+
+    # Over-cap output should trigger output_limit.
+    # Currently the runner has no cap → rc==0, outcome=="success", so these
+    # assertions fail (RED).  Flip to green when output_limit is implemented.
+    assert rc != 0, (
+        f"Over-cap output should return non-zero rc, got {rc}"
+    )
+    assert invocations[0].outcome == "output_limit", (
+        f"Expected outcome='output_limit', got {invocations[0].outcome}"
+    )
+    assert len(out.encode("utf-8")) <= _OUTPUT_LIMIT_CAP, (
+        f"Retained output should be ≤ {_OUTPUT_LIMIT_CAP} bytes, "
+        f"got {len(out.encode('utf-8'))}"
+    )
+    assert "[OUTPUT_LIMIT]" in out
