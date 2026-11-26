@@ -1239,10 +1239,6 @@ def incremental_compilation(
         f"[GHDL-INCREMENTAL] Candidates to try: {', '.join(top_candidates[:10])}"
     )
 
-    # Ensure invocations is always a list (never None)
-    if invocations is None:
-        invocations = []
-
     # Limit candidates for performance
     MAX_CANDIDATES = context.max_candidates if context else 10
     if len(top_candidates) > MAX_CANDIDATES:
@@ -1253,6 +1249,9 @@ def incremental_compilation(
 
     first_success = None
     for idx, candidate in enumerate(top_candidates, 1):
+        # Each candidate gets its own invocations list so that records
+        # from one candidate never leak into another candidate's report.
+        candidate_invocations: List["CandidateInvocationRecord"] = []
         print_blue(
             f"[GHDL-INCREMENTAL] === Candidate {idx}/{len(top_candidates)}: {candidate} ==="
         )
@@ -1267,20 +1266,19 @@ def incremental_compilation(
             print_yellow(
                 f"[GHDL-INCREMENTAL] Could not find file for entity '{candidate}'"
             )
-            if invocations is not None:
-                from ..core.api import CandidateInvocationRecord
+            from ..core.api import CandidateInvocationRecord
 
-                invocations.append(
-                    CandidateInvocationRecord(
-                        command="ghdl",
-                        argv=[],
-                        input_files=[],
-                        raw_log="",
-                        exit_code=-1,
-                        outcome="skipped",
-                        reason=f"Entity '{candidate}' was not found in the source list",
-                    )
+            candidate_invocations.append(
+                CandidateInvocationRecord(
+                    command="ghdl",
+                    argv=[],
+                    input_files=[],
+                    raw_log="",
+                    exit_code=-1,
+                    outcome="skipped",
+                    reason=f"Entity '{candidate}' was not found in the source list",
                 )
+            )
             if context is not None:
                 roles = ["requested"] if candidate == context.top_module_override else ["first_heuristic" if idx == 1 else "fallback"]
                 message = f"Entity '{candidate}' was not found in the source list"
@@ -1295,7 +1293,7 @@ def incremental_compilation(
                     top_module=candidate, roles=roles, status="failure",
                     errors=[message], log_path=log_path,
                     repo_root=repo_root,
-                    invocations=invocations if invocations else [],
+                    invocations=list(candidate_invocations),
                 ))
                 if context.config_path:
                     from ..core.config import save_failed_candidate_config
@@ -1330,20 +1328,19 @@ def incremental_compilation(
         )
         if not os.path.exists(full_path):
             print_yellow(f"[GHDL-INCREMENTAL] ✗ File does not exist: {full_path}")
-            if invocations is not None:
-                from ..core.api import CandidateInvocationRecord
+            from ..core.api import CandidateInvocationRecord
 
-                invocations.append(
-                    CandidateInvocationRecord(
-                        command="ghdl",
-                        argv=[],
-                        input_files=[],
-                        raw_log="",
-                        exit_code=-1,
-                        outcome="skipped",
-                        reason=f"Missing source file: {top_entity_file}",
-                    )
+            candidate_invocations.append(
+                CandidateInvocationRecord(
+                    command="ghdl",
+                    argv=[],
+                    input_files=[],
+                    raw_log="",
+                    exit_code=-1,
+                    outcome="skipped",
+                    reason=f"Missing source file: {top_entity_file}",
                 )
+            )
             if context is not None:
                 roles = ["requested"] if candidate == context.top_module_override else ["first_heuristic" if candidate == context.cache.get("heuristic_first_top") else "fallback"]
                 message = f"Missing source file: {top_entity_file}"
@@ -1358,7 +1355,7 @@ def incremental_compilation(
                     top_module=candidate, top_file=top_entity_file, roles=roles,
                     status="failure", files=[top_entity_file], errors=[message], log_path=log_path,
                     repo_root=repo_root,
-                    invocations=invocations if invocations else [],
+                    invocations=list(candidate_invocations),
                 ))
             continue
 
@@ -1374,7 +1371,7 @@ def incremental_compilation(
             ghdl_extra_flags=ghdl_extra_flags,
             timeout=timeout,
             context=context,
-            invocations=invocations,
+            invocations=candidate_invocations,
         )
         normalized_files = [
             os.path.relpath(path, repo_root) if os.path.isabs(path) else path
@@ -1446,7 +1443,7 @@ def incremental_compilation(
                         errors=[],
                         log_path=log_path,
                         repo_root=repo_root,
-                        invocations=invocations,
+                        invocations=list(candidate_invocations),
                     )
                 )
             if first_success is None:
@@ -1474,6 +1471,7 @@ def incremental_compilation(
                     errors=[line.strip() for line in log.splitlines() if "error" in line.lower()] or log.splitlines()[-5:],
                     log_path=log_path,
                     repo_root=repo_root,
+                    invocations=list(candidate_invocations),
                 )
             )
             if context.config_path:
