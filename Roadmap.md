@@ -368,3 +368,14 @@ Track **discovery accuracy**, **build success**, and **simulation execution** as
 These questions should be answered during Phases 1–2; they do **not** block creating a stable candidate-result/report structure first.
 
 ```
+# Configuration consolidation alignment (2026-11 audit)
+
+These tasks extend the candidate-preservation, diagnostics, Verilator lint, generator support and optional agent phases above. The neutral configuration-contracts package is owned by CFG-01 (RV-Bench first integration steward); Discover consumes its report and effective-input types. No candidate is silently promoted into a released core config.
+
+| ID / priority | Motivation, owner and parameter groups | Dependencies; input → output | Acceptance and representative cases | Relationship to existing phases |
+|---|---|---|---|---|
+| DIS-01 / P0 | Discover owns ordered source/top candidate evidence for `files`, `sim_files`, `source_files`, includes, HDL/VHDL libraries and dependencies. | CFG-01 report contract; prepared pinned checkout → ranked candidate report with up to three partial, successful or failed-useful candidates and exact diagnostics. | Preserve source order and library tags; compare Verilog/SystemVerilog `ibex`, VHDL `neorv32`, generated `vexriscv_*`; failed lint remains inspectable. | Makes Phase 1 candidate model and Phase 2 diagnostics a typed handoff. |
+| DIS-02 / P1 | Discover extracts parameter declarations/defaults and generator/build recipes; RV-Bench selects and pins variants. | DIS-01, catalog resolver CFG-01; source/manifests → declaration and preparation proposals with confidence/evidence. | Compare all referenced family catalogs, including `ibex` and `vexriscv`; represent unknown defaults and Chisel/Bluespec recipes without executing unreviewed commands. | Extends Phases 3–4 without turning candidate defaults into benchmark policy. |
+| DIS-03 / P1 | Discover reports provisional ISA/top/clock clues for operational consumers; Inspector validates ISA behavior. | DIS-01; parsed declarations and bounded elaboration → provisional observations, never a validated `rv32i` default. | RV32I, RV32E, RV64 and extension variants retain uncertainty; `march` is not inferred from a hardcoded fallback. | Refines Phase 3 and Phase 5 suite integration. |
+
+Agents remain a bounded, deferred Phase 6 aid for ambiguous ranking or repair. Removing the current Ollama integration and preserving deterministic alternatives remain explicit earlier objectives. Cross-tool sequence: `RV-Bench/docs/audits/configuration-consolidation/roadmap-dependencies.md`.
