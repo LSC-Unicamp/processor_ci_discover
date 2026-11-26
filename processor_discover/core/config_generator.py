@@ -1517,6 +1517,7 @@ def generate_processor_config(
     # Check if this is a Chisel project
     elif extension == ".scala":
         print_green("[LOG] Processando projeto Chisel\n")
+        lint_evidence: List[Dict[str, Any]] = []
         config = process_chisel_project(destination_path, repo_name)
 
         if not config:
@@ -1527,7 +1528,7 @@ def generate_processor_config(
 
         # Add repository URL
         config["repository"] = url
-        normalize_generated_config(config, destination_path)
+        normalize_generated_config(config, destination_path, invocation_sink=lint_evidence)
         config["discovery"]["max_candidates"] = run_context.max_candidates
 
         # Save configuration
@@ -1562,20 +1563,48 @@ def generate_processor_config(
 
         # Discovery report
         try:
+            last_invocation = lint_evidence[-1] if lint_evidence else None
+            exit_code = last_invocation.get("exit_code") if last_invocation else None
+            status = config["discovery"]["candidate_status"]
+            errors: List[str] = []
+            if not config["discovery"]["has_successful_candidate"]:
+                errors = [e["reason"] for e in lint_evidence if e.get("reason") and e.get("outcome") != "success"]
+                gate_reason = config["discovery"]["validation_gate"].get("evidence")
+                if gate_reason and gate_reason not in errors:
+                    errors.append(gate_reason)
+
+            invocations: List[CandidateInvocationRecord] = []
+            for evid in lint_evidence:
+                invocations.append(
+                    CandidateInvocationRecord(
+                        command=evid.get("command", "verilator"),
+                        argv=evid.get("argv", []),
+                        input_files=evid.get("input_files", []),
+                        source_files=list(evid.get("input_files", [])),
+                        include_dirs=list(evid.get("include_dirs", [])),
+                        raw_log=evid.get("raw_log", ""),
+                        exit_code=evid.get("exit_code"),
+                        outcome=evid.get("outcome", "failure"),
+                        reason=evid.get("reason", ""),
+                        cwd=evid.get("cwd"),
+                    )
+                )
+
             candidate_result = CandidateResult(
                 top_module=config.get("top_module", ""),
                 top_file="",
                 roles=["first_heuristic"],
                 heuristic_rank=1,
-                status="compilation_success" if config["discovery"]["has_successful_candidate"] else "failure",
+                status=status,
                 files=config.get("sim_files", []),
-                include_dirs=[],
+                include_dirs=list(config.get("include_dirs", [])),
                 extra_flags=config.get("extra_flags", []),
                 parameters={},
-                compile_command="",
-                exit_code=0,
-                errors=[],
+                compile_command=list(config["discovery"]["validation_gate"]["command"]),
+                exit_code=exit_code,
+                errors=errors,
                 log_path=log_path,
+                invocations=invocations,
             )
             report = build_discovery_report(
                 repo_name=repo_name,

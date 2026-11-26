@@ -6,16 +6,18 @@ from unittest.mock import Mock, patch
 from processor_discover.core.config_generator import generate_processor_config
 
 
-def _run_chisel(tmp_path, lint_code):
+def _run_chisel(tmp_path, lint_code, *, generated_file=True):
     (tmp_path / "Top.scala").write_text("object Top\n")
+    (tmp_path / "inc").mkdir()
     output = tmp_path / "output"
     lint_calls = []
 
     def generate(_directory, _repo_name):
-        (tmp_path / "Cpu.v").write_text("module Cpu; endmodule\n")
+        if generated_file:
+            (tmp_path / "Cpu.v").write_text("module Cpu; endmodule\n")
         return {
             "name": "demo", "folder": "demo", "files": ["Cpu.v"],
-            "top_module": "Cpu", "is_simulable": True,
+            "top_module": "Cpu", "include_dirs": ["inc"], "is_simulable": True,
         }
 
     def run(argv, **kwargs):
@@ -46,6 +48,9 @@ def test_chisel_lint_failure_is_final_candidate_failure(tmp_path):
     assert (lint["argv"], lint["cwd"]) == lint_calls[0]
     assert lint["command"] == "verilator"
     assert lint["input_files"] == ["Cpu.v"]
+    assert lint["include_dirs"] == ["inc"]
+    assert candidate["include_dirs"] == ["inc"]
+    assert candidate["compile_command"] == lint["argv"]
     assert lint["outcome"] == "failure"
     assert lint["exit_code"] == 1
     assert "lint failed" in lint["raw_log"]
@@ -65,3 +70,15 @@ def test_chisel_lint_success_records_validation_level(tmp_path):
     assert config["discovery"]["validation_gate"]["level"] == "verilator_lint"
     assert config["is_simulable"] is True
     assert (output / "demo.json").exists()
+
+
+def test_chisel_missing_generated_file_has_no_lint_invocation(tmp_path):
+    config, output, candidate, lint_calls = _run_chisel(tmp_path, 0, generated_file=False)
+    assert lint_calls == []
+    assert candidate["invocations"] == []
+    assert candidate["status"] == "failure"
+    assert candidate["exit_code"] is None
+    assert candidate["compile_command"] == []
+    assert candidate["errors"] == ["missing generated source: Cpu.v"]
+    assert config["is_simulable"] is False
+    assert not (output / "demo.json").exists()
