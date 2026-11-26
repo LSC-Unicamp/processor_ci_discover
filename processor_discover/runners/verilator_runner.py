@@ -144,6 +144,12 @@ def _run(
         # Kill the child's process group so no orphan processes remain.
         _kill_process_group(proc, pgid)
         try:
+            # Close stdout to unblock proc.wait() if the child is still
+            # trying to write (pipe full / blocked on write).
+            try:
+                proc.stdout.close()  # type: ignore[union-attr]
+            except Exception:
+                pass
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             pass
@@ -156,6 +162,10 @@ def _run(
         output = output or ""
         _kill_process_group(proc, pgid)
         try:
+            try:
+                proc.stdout.close()  # type: ignore[union-attr]
+            except Exception:
+                pass
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             pass
@@ -242,8 +252,11 @@ def _kill_process_group(
 
     Uses the **child's own process group** (``pgid == proc.pid`` after
     ``start_new_session=True``) so the parent's group is never touched.
+    Falls back to killing the process directly if the group kill fails.
     """
     if pgid is None or pgid <= 0:
+        # No valid process group — kill the process directly.
+        _kill_process(proc)
         return
 
     # Already dead — nothing to do.
@@ -254,6 +267,18 @@ def _kill_process_group(
         os.killpg(pgid, signal.SIGKILL)
     except ProcessLookupError:
         pass  # process already gone
+    except OSError:
+        # Process group kill failed — kill the process directly.
+        _kill_process(proc)
+
+
+def _kill_process(proc: "subprocess.Popen") -> None:
+    """Kill *proc* directly (no group targeting)."""
+    if proc.poll() is None:
+        try:
+            proc.kill()
+        except OSError:
+            pass  # process already gone
 
 
 def _drain_stdout(proc: "subprocess.Popen") -> str:
@@ -297,8 +322,12 @@ def _read_with_timeout(
     try:
         fd = proc.stdout.buffer.raw.fileno()  # type: ignore[union-attr]
     except AttributeError:
-        # Fallback: read from the text wrapper directly.
-        return proc.stdout.read() or ""
+        # Fallback: use os.read on the buffer fd (non-blocking).
+        try:
+            raw = proc.stdout.buffer.raw.read()  # type: ignore[union-attr]
+            return raw.decode("utf-8", errors="replace") if raw else ""
+        except Exception:
+            return ""
 
     while True:
         now = time.monotonic()

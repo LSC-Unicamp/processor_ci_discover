@@ -183,8 +183,8 @@
         },
         "outcome": {
           "type": "string",
-          "enum": ["success", "failure", "timeout", "skipped"],
-          "description": "Outcome label for this invocation."
+          "enum": ["success", "failure", "timeout", "skipped", "unavailable", "interrupted"],
+          "description": "Outcome label for this invocation.  \"unavailable\" when the executable is not found; \"interrupted\" when the subprocess was killed by an external signal (e.g. Ctrl-C)."
         },
         "reason": {
           "type": "string",

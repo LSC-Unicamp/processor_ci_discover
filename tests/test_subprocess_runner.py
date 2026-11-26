@@ -478,3 +478,150 @@ def test_verilator_unavailable_invocation(verilator_run, tmp_path):
     assert rc == 127
     assert len(invocations) == 1
     assert invocations[0].outcome == "unavailable"
+
+
+# ---------------------------------------------------------------------------
+# 13. Grandchild cleanup — grandchildren survive parent's timeout kill
+# ---------------------------------------------------------------------------
+
+
+def test_ghdl_grandchild_survives_timeout_kill(ghdl_run, tmp_path):
+    """A grandchild spawned by a subprocess's subprocess should survive
+    the parent's SIGKILL when ``start_new_session=True`` is used, because
+    each subprocess spawns its children in separate sessions/groups.
+
+    This tests the fix for the "early return in _kill_process_group" blocker —
+    the group kill targets the subprocess's group; grandchildren in their own
+    groups must remain alive (and be killed by their own group's kill when
+    they eventually terminate).
+    """
+    import signal
+
+    pid_file = tmp_path / "gc_pid.txt"
+    script = tmp_path / "block.py"
+    script.write_text(
+        f'import subprocess, time, sys, os\n'
+        f'grandchild = subprocess.Popen(\n'
+        f'    [sys.executable, "-c", "import time; time.sleep(3600)"],\n'
+        f'    start_new_session=True,\n'
+        f')\n'
+        f'with open(r"{pid_file}", "w") as _f:\n'
+        f'    _f.write(str(grandchild.pid))\n'
+        f'    _f.flush()\n'
+        f'    os.fsync(_f.fileno())\n'
+        f'time.sleep(3600)\n'
+    )
+
+    rc, out = ghdl_run(
+        [sys.executable, str(script)],
+        cwd=str(tmp_path),
+        timeout=3,
+    )
+    assert rc == 1  # timeout → SIGKILL
+
+    assert pid_file.exists(), "Grandchild PID file was not written"
+    gc_pid = int(pid_file.read_text().strip())
+
+    try:
+        os.kill(gc_pid, 0)  # signal 0: does process exist?
+    except ProcessLookupError:
+        pytest.fail(
+            f"Grandchild (PID {gc_pid}) was killed by process group kill. "
+            f"Process group targeting may be incorrect."
+        )
+    else:
+        try:
+            os.kill(gc_pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+
+
+def test_verilator_grandchild_survives_timeout_kill(verilator_run, tmp_path):
+    import signal
+
+    pid_file = tmp_path / "gc_pid.txt"
+    script = tmp_path / "block.py"
+    script.write_text(
+        f'import subprocess, time, sys, os\n'
+        f'grandchild = subprocess.Popen(\n'
+        f'    [sys.executable, "-c", "import time; time.sleep(3600)"],\n'
+        f'    start_new_session=True,\n'
+        f')\n'
+        f'with open(r"{pid_file}", "w") as _f:\n'
+        f'    _f.write(str(grandchild.pid))\n'
+        f'    _f.flush()\n'
+        f'    os.fsync(_f.fileno())\n'
+        f'time.sleep(3600)\n'
+    )
+
+    rc, out = verilator_run(
+        [sys.executable, str(script)],
+        cwd=str(tmp_path),
+        timeout=3,
+    )
+    assert rc == 1
+
+    assert pid_file.exists(), "Grandchild PID file was not written"
+    gc_pid = int(pid_file.read_text().strip())
+
+    try:
+        os.kill(gc_pid, 0)
+    except ProcessLookupError:
+        pytest.fail(
+            f"Grandchild (PID {gc_pid}) was killed by process group kill."
+        )
+    else:
+        try:
+            os.kill(gc_pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+
+
+# ---------------------------------------------------------------------------
+# 14. Invocation records — interrupted outcome (KeyboardInterrupt)
+# ---------------------------------------------------------------------------
+
+
+def test_ghdl_interrupted_invocation(ghdl_run, tmp_path):
+    """When a KeyboardInterrupt occurs, the outcome should be 'interrupted'."""
+    from processor_discover.core.api import CandidateInvocationRecord
+    from unittest.mock import patch
+
+    invocations: List[CandidateInvocationRecord] = []
+
+    script = _python_script(tmp_path, "sleep.py", "import time; time.sleep(3600)\n")
+
+    with patch("processor_discover.runners.ghdl_runner._read_with_timeout") as mock_read:
+        mock_read.side_effect = KeyboardInterrupt("User interrupted")
+
+        rc, out = ghdl_run(
+            [sys.executable, str(script)],
+            cwd=str(tmp_path),
+            timeout=30,
+            invocations=invocations,
+        )
+        assert rc == 1  # interrupted → rc=1
+        assert len(invocations) == 1
+        assert invocations[0].outcome == "interrupted"
+
+
+def test_verilator_interrupted_invocation(verilator_run, tmp_path):
+    from processor_discover.core.api import CandidateInvocationRecord
+    from unittest.mock import patch
+
+    invocations: List[CandidateInvocationRecord] = []
+
+    script = _python_script(tmp_path, "sleep.py", "import time; time.sleep(3600)\n")
+
+    with patch("processor_discover.runners.verilator_runner._read_with_timeout") as mock_read:
+        mock_read.side_effect = KeyboardInterrupt("User interrupted")
+
+        rc, out = verilator_run(
+            [sys.executable, str(script)],
+            cwd=str(tmp_path),
+            timeout=30,
+            invocations=invocations,
+        )
+        assert rc == 1
+        assert len(invocations) == 1
+        assert invocations[0].outcome == "interrupted"
