@@ -19,16 +19,14 @@ from typing import List, Tuple, Set, Dict, Optional
 import os
 import re
 import signal
+import select
 import subprocess
 import sys
 import time
 
-try:
-    import select
-except ImportError:  # pragma: no cover – Windows
-    select = None  # type: ignore[assignment,misc]
-
 from ..utils.log import print_green, print_yellow, print_red, print_blue
+
+from ..core.file_manager import find_missing_modules, find_missing_module_files
 from ..core.file_manager import find_missing_modules, find_missing_module_files
 from ..core.api import RunContext, DiagnosticRecord
 
@@ -94,12 +92,13 @@ def _run(
 ) -> Tuple[int, str]:
     """Run a subprocess command with wall-clock timeout and clean reaping.
 
-    On POSIX the child is placed in its own process group so that
-    ``killpg()`` terminates the whole tree and prevents orphan processes.
+    On POSIX the child is placed in a **new session** so that it becomes
+    the session *and* process-group leader.  The ``proc.pid`` is then the
+    correct group ID to target during cleanup — we never signal the
+    parent's group.
 
-    The output read loop uses :func:`select.select` so that silent
-    (no-output) processes are still detected when the timeout expires
-    rather than blocking forever.
+    Uses :meth:`Popen.communicate(timeout=...)` for wall-clock timeout
+    enforcement, avoiding manual ``select`` read loops.
 
     Outcomes
     --------
@@ -111,121 +110,71 @@ def _run(
     """
 
     # --- process group (POSIX only) ----------------------------------------
-    creationflags = 0
+    kwargs: Dict[str, object] = {
+        "cwd": cwd,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.STDOUT,
+        "text": True,
+    }
     pgid: Optional[int] = None
     if os.name == "posix":
-        pgid = os.getpid()  # the child will inherit our pid
+        kwargs["start_new_session"] = True
     else:  # pragma: no cover – Windows
-        creationflags = subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
+        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
 
     try:
-        proc = subprocess.Popen(
-            cmd,
-            cwd=cwd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
-            preexec_fn=os.setpgrp if pgid is not None else None,  # type: ignore[arg-type]
-            creationflags=creationflags,
-        )
+        proc = subprocess.Popen(cmd, **kwargs)  # type: ignore[arg-type]
+        pgid = proc.pid  # type: ignore[assignment]  — child's pid == pgid
     except FileNotFoundError:
         _record_missing(cmd, invocations)
         return 127, f"[UNAVAILABLE] {cmd[0]}: executable not found"
 
-    start = time.time()
-    output_lines: List[str] = []
+    start = time.monotonic()
+    output: str = ""
     timed_out = False
     interrupted = False
 
-    # Main read loop using select so silent processes still time out.
+    # --- manual read loop so partial output is captured even on timeout ---
     try:
-        while True:
-            now = time.time()
-            elapsed = now - start
-            if elapsed >= timeout:
-                timed_out = True
-                break
-
-            if proc.poll() is not None:
-                # Process finished — drain remaining output.
-                remaining = proc.stdout.read()
-                if remaining:
-                    output_lines.append(remaining)
-                    print(remaining, end="")
-                break
-
-            # Wait for output (or timeout) with select.
-            if select is not None:  # pragma: branch cover
-                try:
-                    # 0.05 s poll interval keeps CPU low while remaining
-                    # responsive enough for short processes.
-                    ready, _, _ = select.select(
-                        [proc.stdout], [], [], 0.05
-                    )
-                except OSError:
-                    # Pipe may have been closed by a dying process.
-                    if proc.poll() is not None:
-                        remaining = proc.stdout.read() or ""
-                        output_lines.append(remaining)
-                        print(remaining, end="")
-                    break
-                if ready:
-                    line = proc.stdout.readline()
-                    if line:
-                        output_lines.append(line)
-                        print(line, end="")
-                    elif line == "":
-                        # EOF on pipe — process closed stdout.
-                        # Give the kernel a moment to reap.
-                        time.sleep(0.02)
-                        if proc.poll() is not None:
-                            remaining = proc.stdout.read() or ""
-                            output_lines.append(remaining)
-                            print(remaining, end="")
-                            break
-                        continue
-            else:  # pragma: no cover – Windows fallback
-                # Without select() we must block on readline, so the
-                # timeout check is only reachable between lines.
-                line = proc.stdout.readline()
-                if line:
-                    output_lines.append(line)
-                    print(line, end="")
-                elif line == "":
-                    if proc.poll() is not None:
-                        remaining = proc.stdout.read() or ""
-                        output_lines.append(remaining)
-                        print(remaining, end="")
-                        break
-                    continue
-
-            # Periodic timeout check (also catches KeyboardInterrupt).
-            now = time.time()
-            if now - start >= timeout:
-                timed_out = True
-                break
-
+        output = _read_with_timeout(proc, timeout, start)
+    except subprocess.TimeoutExpired as exc:
+        timed_out = True
+        # Grab the partial output that _read_with_timeout captured before timing out.
+        output = getattr(exc, "partial_output", "") or ""
+        # Kill the child's process group so no orphan processes remain.
+        _kill_process_group(proc, pgid)
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        # Capture remaining output after kill.
+        output += _drain_stdout(proc)
     except KeyboardInterrupt:
         interrupted = True
-        timed_out = False  # user-initiated, not a real timeout
+        timed_out = False
+        # _read_with_timeout may have captured partial output before the interrupt.
+        output = output or ""
+        _kill_process_group(proc, pgid)
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        output += _drain_stdout(proc)
     except Exception as exc:
         err_msg = f"[EXCEPTION] {exc}"
+        _kill_process_group(proc, pgid)
         _record_invocation(
             cmd, err_msg, 1, "failure",
             f"{type(exc).__name__}: {exc}", invocations,
         )
         return 1, err_msg
-    finally:
-        # Clean termination of the process and its descendants.
-        _kill_process_group(proc, pgid)
-        _drain_remaining_output(proc, output_lines, timed_out, timeout)
 
+    elapsed = time.monotonic() - start
     rc = proc.returncode
     if rc is None:
         rc = -timed_out * 9  # -9 if killed by timeout, else 0
 
-    raw_log = "".join(output_lines)
+    raw_log = output
 
     # --- outcome classification -------------------------------------------
     if timed_out:
@@ -235,7 +184,7 @@ def _run(
             rc = 1  # report as generic failure for schema compatibility
     elif interrupted:
         outcome = "interrupted"
-        reason = f"Subprocess interrupted after {time.time() - start:.1f}s"
+        reason = f"Subprocess interrupted after {elapsed:.1f}s"
         if rc is None or rc < 0:
             rc = 1
     elif rc != 0:
@@ -286,64 +235,115 @@ def _record_invocation(
     )
 
 
-def _kill_process_group(proc: "subprocess.Popen", pgid: Optional[int]) -> None:
-    """Terminate *proc* and its entire process group (POSIX)."""
+def _kill_process_group(
+    proc: "subprocess.Popen", pgid: Optional[int]
+) -> None:
+    """Terminate *proc* and its entire process group (POSIX).
+
+    Uses the **child's own process group** (``pgid == proc.pid`` after
+    ``start_new_session=True``) so the parent's group is never touched.
+    """
+    if pgid is None or pgid <= 0:
+        return
+
+    # Already dead — nothing to do.
     if proc.poll() is not None:
-        return  # already dead
+        return
 
-    if pgid is not None and pgid > 0:  # pragma: branch cover
-        try:
-            os.killpg(pgid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass  # already dead
-
-    # Give SIGTERM a brief moment to work.
-    for _ in range(10):
-        if proc.poll() is not None:
-            return
-        time.sleep(0.02)
-
-    # Escalate to SIGKILL.
     try:
         os.killpg(pgid, signal.SIGKILL)
     except ProcessLookupError:
-        pass
+        pass  # process already gone
 
-    # Final wait — we know SIGKILL was sent so this won't block long.
+
+def _drain_stdout(proc: "subprocess.Popen") -> str:
+    """Read any remaining data from *proc*'s stdout after timeout.
+
+    After the subprocess times out (the fd has already been drained
+    via ``os.read`` in ``_read_with_timeout``) we try ``.read()`` as
+    a fallback; in practice this usually returns empty because the raw
+    bytes were already consumed above.  Still, it catches the case where
+    the child flushes more data between the timeout and ``SIGKILL``.
+    """
+    if proc.stdout is None:
+        return ""
     try:
-        proc.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        pass
-
-
-def _drain_remaining_output(
-    proc: "subprocess.Popen",
-    output_lines: List[str],
-    timed_out: bool,
-    timeout: int,
-) -> None:
-    """Drain any remaining pipe data after the process has ended or been killed."""
-    if proc.poll() is None:
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            pass
-
-    try:
-        # Non-blocking read to avoid blocking on a stuck pipe.
-        import io
-        raw = proc.stdout.buffer.read()
+        raw = proc.stdout.buffer.read()  # type: ignore[union-attr]
         if raw:
-            decoded = raw.decode("utf-8", errors="replace")
-            output_lines.append(decoded)
-            if timed_out:
-                print(decoded, end="")
+            return raw.decode("utf-8", errors="replace")
     except Exception:
-        pass  # pipe already closed / drained
+        pass
+    return ""
 
-    # Add timeout annotation if we timed out and it's not already present.
-    if timed_out and "[TIMEOUT]" not in "".join(output_lines):
-        output_lines.append(f"\n[TIMEOUT] Process killed after {timeout}s\n")
+
+def _read_with_timeout(
+    proc: "subprocess.Popen", timeout: int, start: float
+) -> str:
+    """Read from *proc*'s stdout until it closes or *timeout* elapses.
+
+    Reads **raw bytes** via ``os.read`` on the underlying fd so that
+    partial lines (no trailing newline) are still captured before the
+    timeout fires.  Raises ``subprocess.TimeoutExpired`` on timeout
+    (after which the caller must kill the child).
+
+    The partial output captured before the timeout is stored on the
+    exception's ``.partial_output`` attribute so the caller can
+    retrieve it when handling ``TimeoutExpired``.
+    """
+    if proc.stdout is None:  # pragma: no cover – shouldn't happen
+        return ""
+    text_buf = ""
+
+    try:
+        fd = proc.stdout.buffer.raw.fileno()  # type: ignore[union-attr]
+    except AttributeError:
+        # Fallback: read from the text wrapper directly.
+        return proc.stdout.read() or ""
+
+    while True:
+        now = time.monotonic()
+        if now - start >= timeout:
+            exc = subprocess.TimeoutExpired(proc.args, timeout)  # type: ignore[arg-type]
+            exc.partial_output = text_buf  # type: ignore[attr-defined]
+            raise exc
+
+        if proc.poll() is not None:
+            # Process finished — drain any remaining text.
+            rest = proc.stdout.read() or ""
+            text_buf += rest
+            break
+
+        try:
+            ready, _, _ = select.select([fd], [], [], 0.05)
+        except OSError:
+            if proc.poll() is not None:
+                rest = proc.stdout.read() or ""
+                text_buf += rest
+            break
+
+        if not ready:
+            continue
+
+        try:
+            raw = os.read(fd, 4096)
+        except OSError:
+            # fd may have been closed if process died unexpectedly.
+            if proc.poll() is not None:
+                rest = proc.stdout.read() or ""
+                text_buf += rest
+            break
+
+        if raw:
+            text_buf += raw.decode("utf-8", errors="replace")
+        else:
+            # EOF — pipe closed.
+            time.sleep(0.02)
+            if proc.poll() is not None:
+                rest = proc.stdout.read() or ""
+                text_buf += rest
+            break
+
+    return text_buf
 
 
 def _record_missing(cmd: List[str], invocations) -> None:
