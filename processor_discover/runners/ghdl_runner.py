@@ -1499,20 +1499,44 @@ def _parse_ghdl_error_location(line: str):
     return None, None, None
 
 
+def _resolve_path_safe(repo_root: str, rel_path: str) -> Optional[str]:
+    """Resolve *rel_path* relative to *repo_root* and verify it stays inside root.
+
+    Returns the canonical (real) path when it is a regular file inside the
+    repository, or ``None`` when traversal is detected.
+    """
+    if rel_path is None:
+        return None
+    try:
+        joined = os.path.join(repo_root, rel_path)
+        real = os.path.realpath(joined)
+    except Exception:
+        return None
+    # Must be inside the canonical repo root
+    canon_root = os.path.realpath(repo_root)
+    if not real.startswith(canon_root + os.sep) and real != canon_root:
+        return None
+    # Must be an existing regular file
+    if not os.path.isfile(real):
+        return None
+    return real
+
+
 def _extract_ghdl_source_context(log_text: str, file: Optional[str], line: Optional[int], repo_root: Optional[str] = None) -> Optional[str]:
     """Extract a short source snippet around (file, line) from log text or actual file."""
     if file is None or line is None:
         return None
-    # Try reading from the actual file
+    # Security: ensure file path stays within repo_root before reading
     if repo_root:
+        safe_path = _resolve_path_safe(repo_root, file)
+        if safe_path is None:
+            return None
         try:
-            full_path = os.path.join(repo_root, file)
-            if os.path.isfile(full_path):
-                with open(full_path, "r", encoding="utf-8", errors="ignore") as f:
-                    lines = f.readlines()
-                    if 1 <= line <= len(lines):
-                        ctx = lines[line - 1].rstrip("\n")
-                        return ctx
+            with open(safe_path, "r", encoding="utf-8", errors="ignore") as f:
+                lines = f.readlines()
+                if 1 <= line <= len(lines):
+                    ctx = lines[line - 1].rstrip("\n")
+                    return ctx
         except Exception:
             pass
     return None
