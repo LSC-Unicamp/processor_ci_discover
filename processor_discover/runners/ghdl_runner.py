@@ -104,6 +104,7 @@ def _run(
             cmd, "", 127, "unavailable",
             f"Executable not found: {cmd[0]}",
             invocations, input_files_arg, source_files, include_dirs,
+            None, False, None,
         )
         return 127, f"[UNAVAILABLE] {cmd[0]}: executable not found"
 
@@ -112,12 +113,14 @@ def _run(
     timed_out = False
     interrupted = False
     output_limited = False
+    total_seen: int = 0
 
     # --- manual read loop so partial output is captured even on timeout ---
     try:
-        output, output_limited = _read_with_timeout(proc, timeout, start)
+        output, output_limited, total_seen = _read_with_timeout(proc, timeout, start)
     except subprocess.TimeoutExpired as exc:
         timed_out = True
+        total_seen = getattr(exc, "total_seen", 0)  # type: ignore[attr-defined]
         # Grab the partial output that _read_with_timeout captured before timing out.
         output = getattr(exc, "partial_output", "") or ""
         output_limited = getattr(exc, "output_limited", False)
@@ -150,6 +153,7 @@ def _run(
             cmd, err_msg, 1, "failure",
             f"{type(exc).__name__}: {exc}",
             invocations, input_files_arg, source_files, include_dirs,
+            total_seen, output_limited, _MAX_OUTPUT_BYTES,
         )
         return 1, err_msg
 
@@ -186,6 +190,7 @@ def _run(
     _record_invocation_for_run(
         cmd, raw_log, rc, outcome, reason,
         invocations, input_files_arg, source_files, include_dirs,
+        total_seen, output_limited, _MAX_OUTPUT_BYTES,
     )
     return rc, raw_log
 
@@ -236,6 +241,9 @@ def _record_invocation_for_run(
     input_files: List[str],
     source_files: Optional[List[str]],
     include_dirs: Optional[List[str]],
+    bytes_seen: Optional[int],
+    output_limited: bool,
+    limit_bytes: Optional[int],
 ) -> None:
     """Append a :class:`~processor_discover.core.api.CandidateInvocationRecord`."""
     from ..core.api import CandidateInvocationRecord
@@ -254,6 +262,9 @@ def _record_invocation_for_run(
             exit_code=exit_code,
             outcome=outcome,
             reason=reason,
+            output_truncated=output_limited,
+            output_bytes_seen=bytes_seen,
+            output_limit_bytes=limit_bytes,
         )
     )
 
@@ -283,7 +294,7 @@ def _drain_stdout(proc: "subprocess.Popen", max_bytes: int = _MAX_OUTPUT_BYTES) 
 
 def _read_with_timeout(
     proc: "subprocess.Popen", timeout: int, start: float
-) -> Tuple[str, bool]:
+) -> Tuple[str, bool, int]:
     """Read from *proc*'s stdout until it closes or *timeout* elapses.
 
     Reads **raw bytes** via ``os.read`` on the underlying fd so that
@@ -294,9 +305,11 @@ def _read_with_timeout(
     The partial output captured before the timeout is stored on the
     exception's ``.partial_output`` attribute so the caller can
     retrieve it when handling ``TimeoutExpired``.
+
+    Returns ``(retained_output, output_limited, total_seen_bytes)``.
     """
     if proc.stdout is None:  # pragma: no cover – shouldn't happen
-        return "", False
+        return "", False, 0
     budget = _MAX_OUTPUT_BYTES - len(_OUTPUT_LIMIT_MARKER)
     prefix_budget = budget * 9 // 10
     tail_budget = _MAX_OUTPUT_BYTES - prefix_budget
@@ -319,6 +332,7 @@ def _read_with_timeout(
             exc = subprocess.TimeoutExpired(proc.args, timeout)  # type: ignore[arg-type]
             exc.partial_output = retained_output()  # type: ignore[attr-defined]
             exc.output_limited = total_seen > _MAX_OUTPUT_BYTES  # type: ignore[attr-defined]
+            exc.total_seen = total_seen  # type: ignore[attr-defined]
             raise exc
 
         try:
@@ -347,7 +361,7 @@ def _read_with_timeout(
             time.sleep(0.02)
 
     proc.wait(timeout=max(0.01, timeout - (time.monotonic() - start)))
-    return retained_output(), total_seen > _MAX_OUTPUT_BYTES
+    return retained_output(), total_seen > _MAX_OUTPUT_BYTES, total_seen
 
 
 def _normalize_path(path: str, repo_root: str) -> str:
