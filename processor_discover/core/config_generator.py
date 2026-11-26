@@ -1450,14 +1450,15 @@ def generate_processor_config(
             print_yellow(
                 "[WARNING] Failed to process Bluespec project or compilation failed"
             )
-            if "error" in config:
-                print_yellow(f'[WARNING] Error: {config["error"]}')
-                # Still continue with the config, just mark as non-simulable
-                config.pop("error", None)
-            else:
+            if not config:
+                # Empty result (None or {}) — remove stale output and return early
+                _remove_stale_core_output(config_path, repo_name)
                 if not local_repo:
                     remove_repo(repo_name)
                 return {}
+            print_yellow(f'[WARNING] Error: {config["error"]}')
+            # Still continue with the config, just mark as non-simulable
+            config.pop("error", None)
 
         # Add repository URL
         config["repository"] = url
@@ -1488,6 +1489,9 @@ def generate_processor_config(
         if config_file is not None and add_to_config and is_usable_config(config):
             central_config_path = os.path.join(config_path, "config.json")
             save_config(central_config_path, config, repo_name)
+
+        if config_file is None:
+            _remove_stale_core_output(config_path, repo_name)
 
         # Log for Bluespec
         discovery_dir = os.path.join(config_path, "discovery", repo_name, "logs")
