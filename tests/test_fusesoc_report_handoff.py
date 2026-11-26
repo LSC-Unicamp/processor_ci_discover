@@ -116,6 +116,8 @@ def test_fusesoc_failure_reaches_report_with_provenance(tmp_path):
     assert prep["source_files"] == ["demo.core"]
     assert prep["argv"] == executed_argv[0]
     assert prep["invocation_index"] == 1
+    assert isinstance(prep["elapsed_seconds"], (int, float))
+    assert prep["elapsed_seconds"] >= 0
 
     # --- candidate invocations ---
     candidates = report["candidates"]
