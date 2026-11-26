@@ -37,7 +37,12 @@ def test_scratch_writable_checkout_and_config_read_only(tmp_path):
         bwrap, "--die-with-parent", "--unshare-user", "--unshare-pid",
         "--unshare-net", "--ro-bind", "/", "/", "--bind",
         str(scratch.resolve()), str(scratch.resolve()), "--chdir",
-        str(scratch.resolve()), "--", *inner,
+        str(scratch.resolve()), "--clearenv",
+        "--setenv", "PATH", "/usr/bin:/bin",
+        "--setenv", "HOME", str(scratch.resolve()),
+        "--setenv", "TMPDIR", str(scratch.resolve()),
+        "--setenv", "XDG_CACHE_HOME", str(scratch.resolve() / "cache"),
+        "--", *inner,
     ]
     result = subprocess.run(argv, capture_output=True, text=True, timeout=10)
     if result.returncode != 0 and "Operation not permitted" in result.stderr:
@@ -48,6 +53,25 @@ def test_scratch_writable_checkout_and_config_read_only(tmp_path):
     assert (config / "protected").read_text() == "config"
     assert not (repo / "created").exists()
     assert not (config / "created").exists()
+
+
+def test_sandbox_drops_inherited_environment(tmp_path, monkeypatch):
+    if shutil.which("bwrap") is None:
+        pytest.skip("Bubblewrap is unavailable")
+    repo, config, scratch = _roots(tmp_path)
+    monkeypatch.setenv("DISCOVER_SECRET_SENTINEL", "must-not-leak")
+    argv = build_preparation_sandbox_argv(["/usr/bin/env"], repo, config, scratch)
+    result = subprocess.run(argv, capture_output=True, text=True, timeout=10)
+    if result.returncode != 0 and "Operation not permitted" in result.stderr:
+        pytest.skip("Bubblewrap user namespaces are unavailable")
+    assert result.returncode == 0, result.stderr
+    observed = dict(line.split("=", 1) for line in result.stdout.splitlines())
+    assert "DISCOVER_SECRET_SENTINEL" not in observed
+    assert observed["PATH"] == "/usr/bin:/bin"
+    assert observed["HOME"] == str(scratch.resolve())
+    assert observed["TMPDIR"] == str(scratch.resolve())
+    assert observed["XDG_CACHE_HOME"] == str(scratch.resolve() / "cache")
+    assert set(observed) <= {"PATH", "HOME", "TMPDIR", "XDG_CACHE_HOME", "PWD"}
 
 
 def test_rejects_invalid_command_and_overlapping_scratch(tmp_path):

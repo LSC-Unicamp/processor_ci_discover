@@ -9,9 +9,10 @@ but read-only, only the validated scratch directory is writable, and
 network is unshared.  This is write/network isolation, **not**
 confidentiality isolation.
 
-Callers must later use an explicit environment allowlist and output
-and time bounds before any repository script can be considered
-isolated.
+The builder clears inherited environment variables and supplies four
+fixed variables (``PATH``, ``HOME``, ``TMPDIR``, ``XDG_CACHE_HOME``).
+Callers must still enforce output limits, time bounds, and actual
+producer routing before any repository script is considered isolated.
 """
 
 from __future__ import annotations
@@ -85,6 +86,11 @@ def build_preparation_sandbox_argv(
     * ``--bind <scratch> <scratch>`` — the scratch directory is
       writable inside the sandbox.
     * ``--chdir <scratch>`` — working directory is scratch.
+    * ``--clearenv`` — clears all inherited environment variables.
+    * ``--setenv PATH /usr/bin:/bin`` — fixed ``PATH``.
+    * ``--setenv HOME <scratch>`` — ``HOME`` points to scratch.
+    * ``--setenv TMPDIR <scratch>`` — ``TMPDIR`` points to scratch.
+    * ``--setenv XDG_CACHE_HOME <scratch>/cache`` — cache dir under scratch.
     * ``-- <inner argv>`` — the inner command.
 
     Host files are readable but read-only (via ``--ro-bind / /``);
@@ -92,8 +98,12 @@ def build_preparation_sandbox_argv(
     unshared.  This is write/network isolation, **not**
     confidentiality isolation.
 
-    Callers must later use an explicit environment allowlist and
-    output/time bounds before any repository script can be considered
+    The builder clears inherited environment variables and supplies
+    four fixed variables (``PATH``, ``HOME``, ``TMPDIR``,
+    ``XDG_CACHE_HOME``).
+
+    Callers must still enforce output limits, time bounds, and actual
+    producer routing before any repository script is considered
     isolated.
     """
     # Validate argv
@@ -184,6 +194,19 @@ def build_preparation_sandbox_argv(
         str(scratch_resolved),
         "--chdir",
         str(scratch_resolved),
+        "--clearenv",
+        "--setenv",
+        "PATH",
+        "/usr/bin:/bin",
+        "--setenv",
+        "HOME",
+        str(scratch_resolved),
+        "--setenv",
+        "TMPDIR",
+        str(scratch_resolved),
+        "--setenv",
+        "XDG_CACHE_HOME",
+        str(scratch_resolved / "cache"),
         "--",
     ]
     result.extend(argv)
