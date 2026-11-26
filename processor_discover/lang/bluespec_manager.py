@@ -30,7 +30,7 @@ import re
 import glob
 import subprocess
 import signal
-from typing import List, Tuple, Dict, Set, Optional
+from typing import List, Tuple, Dict, Set, Optional, Any
 
 from ..core.heuristics import (
     HDL_EXTRA_FUNCTIONAL_UNIT_TERMS,
@@ -1170,6 +1170,7 @@ def _try_compile_with_iterations(
     timeout: int,
     search_paths: List[str] = None,
     max_iterations: int = 50,
+    invocation_evidence: Optional[List[Dict[str, Any]]] = None,
 ) -> Tuple[bool, str, str, str, List[str], List[str], str]:
     """Try to compile a specific candidate file with full iterative dependency resolution.
 
@@ -1252,7 +1253,20 @@ def _try_compile_with_iterations(
     defines = []  # Track compiler defines (-D flags)
     last_log = ""
 
+    # Normalise bsv_files to repo-relative paths (may arrive absolute from callers)
+    normalised_files: List[str] = []
+    for bf in bsv_files:
+        if os.path.isabs(bf):
+            try:
+                normalised_files.append(os.path.relpath(bf, directory))
+            except ValueError:
+                normalised_files.append(bf)
+        else:
+            normalised_files.append(bf)  # already relative – preserve as-is
+
     for iteration in range(max_iterations):
+        cmd_str = " ".join(cmd)
+        evidence_record: Optional[Dict[str, Any]] = None
         try:
             result = subprocess.run(
                 cmd, cwd=directory, capture_output=True, text=True, timeout=timeout
@@ -1261,6 +1275,21 @@ def _try_compile_with_iterations(
             log_output = result.stdout + result.stderr
             last_log = log_output
 
+            if invocation_evidence is not None:
+                evidence_record = {
+                    "argv": list(cmd),
+                    "cwd": directory,
+                    "input_files": normalised_files,
+                    "exit_code": result.returncode,
+                    "outcome": "success" if result.returncode == 0 else "failure",
+                    "raw_log": log_output,
+                    "reason": (
+                        "Compilation succeeded"
+                        if result.returncode == 0
+                        else "Compilation returned non-zero exit code"
+                    ),
+                }
+
             # Check for success
             if result.returncode == 0:
                 verilog_file = f"{top_module}.v"
@@ -1268,12 +1297,16 @@ def _try_compile_with_iterations(
                     f"[INFO] ✓ Compilation successful after {iteration + 1} iteration(s)!"
                 )
                 # Build the final command string for pre_script
-                final_cmd = " ".join(cmd)
+                if invocation_evidence is not None and evidence_record is not None:
+                    evidence_record["reason"] = (
+                        f"Compilation succeeded after {iteration + 1} iteration(s)"
+                    )
+                    invocation_evidence.append(evidence_record)
                 return (
                     True,
                     verilog_file,
                     log_output,
-                    final_cmd,
+                    cmd_str,
                     defines,
                     list(added_paths),
                     top_module_rel_dir,
@@ -1304,12 +1337,16 @@ def _try_compile_with_iterations(
                 # No resolvable errors found
                 if iteration == 0:
                     print(f"[DEBUG] bsc output:\n{log_output}")
-                final_cmd = " ".join(cmd)
+                if invocation_evidence is not None and evidence_record is not None:
+                    evidence_record["reason"] = (
+                        "Compilation failed: no resolvable dependencies"
+                    )
+                    invocation_evidence.append(evidence_record)
                 return (
                     False,
                     "",
                     f"bsc compilation failed (no resolvable dependencies):\n{log_output}",
-                    final_cmd,
+                    cmd_str,
                     defines,
                     list(added_paths),
                     "",
@@ -1634,16 +1671,29 @@ def _try_compile_with_iterations(
                     f"[INFO] Current defines used: {defines if defines else '(none)'}"
                 )
                 print(f"[INFO] Search paths: {len(added_paths)} directories")
-                final_cmd = " ".join(cmd)
+                if invocation_evidence is not None and evidence_record is not None:
+                    evidence_record["reason"] = (
+                        "Compilation failed: unresolvable dependencies after "
+                        f"{iteration + 1} iteration(s)"
+                    )
+                    invocation_evidence.append(evidence_record)
                 return (
                     False,
                     "",
                     f"bsc compilation failed (unresolvable dependencies):\n{log_output}",
-                    final_cmd,
+                    cmd_str,
                     defines,
                     list(added_paths),
                     "",
                 )
+
+            # Subprocess failed but we resolved dependencies — record the failure
+            if invocation_evidence is not None and evidence_record is not None:
+                evidence_record["reason"] = (
+                    f"Compilation failed (iteration {iteration + 1}/{max_iterations}), "
+                    f"dependencies resolved"
+                )
+                invocation_evidence.append(evidence_record)
 
             # Rebuild command with new search paths and defines
             full_search_path = ":".join(sorted(added_paths))
@@ -1656,24 +1706,60 @@ def _try_compile_with_iterations(
             # Add search path and source file
             cmd.extend(["-p", full_search_path, top_module_file])
 
-        except subprocess.TimeoutExpired:
-            final_cmd = " ".join(cmd)
+        except subprocess.TimeoutExpired as timeout_err:
+            if invocation_evidence is not None:
+                # Decode partial bytes safely (stdout/stderr may be bytes)
+                def _safe_decode(v: object) -> str:
+                    if v is None:
+                        return ""
+                    if isinstance(v, bytes):
+                        return v.decode("utf-8", errors="replace")
+                    return str(v)
+
+                invocation_evidence.append(
+                    {
+                        "argv": list(cmd),
+                        "cwd": directory,
+                        "input_files": normalised_files,
+                        "exit_code": None,
+                        "outcome": "timeout",
+                        "raw_log": _safe_decode(getattr(timeout_err, "stdout", ""))
+                        + _safe_decode(getattr(timeout_err, "stderr", "")),
+                        "reason": f"Compilation timed out after {timeout} seconds",
+                    }
+                )
             return (
                 False,
                 "",
                 f"Compilation timed out after {timeout} seconds",
-                final_cmd,
+                cmd_str,
                 defines,
                 list(added_paths),
                 "",
             )
         except Exception as e:
-            final_cmd = " ".join(cmd)
+            if invocation_evidence is not None:
+                is_file_not_found = isinstance(e, FileNotFoundError)
+                invocation_evidence.append(
+                    {
+                        "argv": list(cmd),
+                        "cwd": directory,
+                        "input_files": normalised_files,
+                        "exit_code": None,
+                        "outcome": "unavailable" if is_file_not_found else "failure",
+                        "raw_log": "",
+                        "reason": (
+                            f"bsc not found: {e}"
+                            if is_file_not_found
+                            else f"Error running bsc: {e}"
+                        ),
+                    }
+                )
             return (
                 False,
                 "",
                 f"Error running bsc: {e}",
-                final_cmd,
+                cmd_str,
                 defines,
                 list(added_paths),
                 "",
@@ -1691,12 +1777,12 @@ def _try_compile_with_iterations(
     print(f"[INFO]   - Directories added: {len(added_paths)}")
     print(f"[INFO]   - Iterations completed: {iteration}")
     print(f"[INFO] ")
-    final_cmd = " ".join(cmd)
+    cmd_str = " ".join(cmd)
     return (
         False,
         "",
         f"bsc compilation failed after {max_iterations} iterations:\n{last_log}",
-        final_cmd,
+        cmd_str,
         defines,
         list(added_paths),
         "",
@@ -1709,6 +1795,7 @@ def compile_to_verilog(
     bsv_files: List[str],
     timeout: int = 300,
     search_paths: List[str] = None,
+    invocation_evidence: Optional[List[Dict[str, Any]]] = None,
 ) -> Tuple[bool, str, str, str, List[str], List[str], str]:
     """Compile Bluespec to Verilog using bsc compiler.
 
@@ -1807,6 +1894,7 @@ def compile_to_verilog(
                 timeout,
                 search_paths,
                 max_iterations=50,
+                invocation_evidence=invocation_evidence,
             )
 
             if result[0]:  # Success
@@ -1851,6 +1939,7 @@ def compile_to_verilog(
         timeout,
         search_paths,
         max_iterations=50,
+        invocation_evidence=invocation_evidence,
     )
 
 
