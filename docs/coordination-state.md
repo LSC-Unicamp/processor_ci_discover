@@ -32,7 +32,7 @@ Updated: 2026-11-26. Assigned ORCA worktree `/home/gabcro/orca/workspaces/proces
 
 ## Verified foundation
 
-- Latest accepted slice: `DIS-P2A-018` saved a Bluespec report for an empty/`None` producer result, with no guessed top, invocation or final lint exit. Red fixture `99c4a08`, ticket/gate `299c633`, assignment `5dbcf81` and implementation `6bdeb8b` are committed. Full Phase 2A remains open.
+- Active assignment: `DIS-P2A-019`, ORCA task `task_0a5613a60502`, dispatch `ctx_9da89e3746d7`, OpenCode model `ic-qwen/qwen3.6-35b-a3b-nvfp4` with verified explicit thinking. Scope: source-digest report provenance in `core/output.py` and optional property in `schemas/report-schema-v1.json`; dependencies red fixture `ebcc656` and ticket/gate `12054dd`. Supervisor diff review, focused/full tests, outcome and implementation commit pending. Full Phase 2A remains open.
 
 - Consolidation commit `7cbc713` includes main `e8e480f`, the Phase 2 report branch `ac167b4`, the formerly dirty Verilator timeout fix, a matching GHDL fix and a focused inherited-stdout regression. Independent full suite: 205 passed in 20.69 s.
 - Dirty old Phase 1 work was preserved in stash `stash@{0}` and `/home/gabcro/Code/Processor_CI/coordination/discover-preservation/`. It is superseded by merged Phase 1 implementation and must not be blindly applied. Original nested worktrees remain intact.
