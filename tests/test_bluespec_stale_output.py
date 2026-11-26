@@ -100,3 +100,16 @@ def test_empty_bluespec_result_invalidates_prior_core_only(tmp_path, empty_resul
     assert not own_index.exists()
     assert sibling.read_text() == "other config\n"
     assert sibling_index.read_text() == "other index\n"
+    report = json.loads((output / "discovery" / "demo" / "report.json").read_text())
+    assert report["successful_candidate"] is None
+    assert report["output_json"] is None
+    assert len(report["candidates"]) == 1
+    candidate = report["candidates"][0]
+    assert candidate["top_module"] is None
+    assert candidate["roles"] == []
+    assert candidate["heuristic_rank"] == 0
+    assert candidate["status"] == "failure"
+    assert candidate["exit_code"] is None
+    assert candidate["compile_command"] == []
+    assert candidate["invocations"] == []
+    assert candidate["errors"] == ["Bluespec generation produced no RTL configuration"]
