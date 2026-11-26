@@ -1597,18 +1597,7 @@ def _classify_verilator_category(message: str, repo_root: Optional[str] = None) 
 
     lower = message.lower()
 
-    # Check vendor IP dependency before generic missing-module
-    # Vendor IP files are typically in vendor/ or similar paths
-    if repo_root:
-        vendor_m = re.search(r"(?:file|module|reference|instance)\s+(?:contains|for|in)?\s*['\"]?(\S*(?:vendor|ip|intel|xilinx|altera|amd|nvidia|quartus|vivado|ip_core)\S*)['\"]?", lower)
-        if vendor_m:
-            return "vendor_ip_dependency"
-
     if "cannot find file containing module" in lower or "can't resolve module reference" in lower:
-        # Vendor IP files without repo_root should fall through
-        mod_m = re.search(r"(?:module|file|reference)\s+['\"]?(\S*(?:vendor|ip|intel|xilinx|altera|amd|nvidia|quartus|vivado|ip_core)\S*)['\"]?", lower)
-        if mod_m:
-            return "vendor_ip_dependency"
         return "missing_module"
     if "package/class" in lower or "importing from missing package" in lower or "import package not found" in lower:
         return "missing_package"
@@ -1625,7 +1614,7 @@ def _classify_verilator_category(message: str, repo_root: Optional[str] = None) 
         return "source_ordering"
     if "can't resolve" in lower and "reference" in lower:
         # Distinguish from vendor IP
-        if not re.search(r"(?:vendor|ip|intel|xilinx|altera|amd|nvidia|quartus|vivado|ip_core)", lower):
+        if not re.search(r"(?:intel|xilinx|altera|amd|nvidia|quartus|vivado|ip_core|aldec)", lower):
             return "source_ordering"
 
     # Parameter / port mismatch — checked before generic missing_port
@@ -1986,9 +1975,9 @@ def build_verilator_diagnostics(
                 ))
             continue
 
-        # Match vendor IP dependency errors
+        # Match vendor IP dependency errors — require specific vendor names
         vendor_m = re.search(
-            r"(?:file|module|reference|instance)\s+(?:contains|for|in)?\s*['\"]?(\S*(?:vendor|ip|intel|xilinx|altera|amd|nvidia|quartus|vivado|ip_core)\S*)['\"]?",
+            r"(?:file|module|reference|instance)\s+(?:contains|for|in)?\s*['\"]?(\S*(?:intel|xilinx|altera|nvidia|quartus|vivado|ip_core)\S*)['\"]?",
             stripped.lower(),
         )
         if vendor_m:

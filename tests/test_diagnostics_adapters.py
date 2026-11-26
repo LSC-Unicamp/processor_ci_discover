@@ -611,6 +611,65 @@ def test_unknown_error_stays_unknown():
 
 
 # ---------------------------------------------------------------------------
+# False-positive guards for vendor IP matching
+# ---------------------------------------------------------------------------
+
+def test_chip_ctrl_not_vendor_ip():
+    """Module name 'chip_ctrl' must NOT trigger vendor_ip_dependency via 'ip' substring."""
+    diags = build_verilator_diagnostics(
+        "%Error: tb.sv:2:3: Cannot find file containing module 'chip_ctrl'",
+        _CANDIDATE_ID, _INVOCATION_ID, "repo_root",
+    )
+    assert len(diags) >= 1
+    assert any(d.category == "missing_module" for d in diags)
+    assert all(d.category != "vendor_ip_dependency" for d in diags)
+
+
+def test_chip_ctrl_no_diagnostics_in_ghdl_info():
+    """GHDL informational lines must NOT produce diagnostics."""
+    diags = build_ghdl_diagnostics("info: compiling chip_ctrl", _CANDIDATE_ID, _INVOCATION_ID)
+    assert len(diags) == 0
+
+
+def test_ghdl_info_line_with_vendor_name():
+    """GHDL info lines with vendor names must NOT produce diagnostics."""
+    diags = build_ghdl_diagnostics("info: compiling xilinx_pcie", _CANDIDATE_ID, _INVOCATION_ID)
+    assert len(diags) == 0
+
+
+def test_amd_core_not_vendor_ip():
+    """Ordinary module name 'amd_core' must NOT trigger vendor_ip_dependency."""
+    diags = build_verilator_diagnostics(
+        "%Error: tb.sv:1:1: undefined signal in 'amd_core' module",
+        _CANDIDATE_ID, _INVOCATION_ID, "repo_root",
+    )
+    assert all(d.category != "vendor_ip_dependency" for d in diags)
+
+
+def test_ip_block_not_vendor_ip():
+    """Ordinary module name 'my_ip_block' must NOT trigger vendor_ip_dependency."""
+    diags = build_verilator_diagnostics(
+        "%Error: tb.sv:1:1: reference to 'my_ip_block' not found",
+        _CANDIDATE_ID, _INVOCATION_ID, "repo_root",
+    )
+    assert all(d.category != "vendor_ip_dependency" for d in diags)
+
+
+def test_chip_ctrl_missing_module_with_location():
+    """chip_ctrl missing_module must preserve file/location context."""
+    diags = build_verilator_diagnostics(
+        "%Error: core.sv:42:16: Cannot find file containing module 'chip_ctrl'",
+        _CANDIDATE_ID, _INVOCATION_ID,
+    )
+    assert len(diags) >= 1
+    d = diags[0]
+    assert d.category == "missing_module"
+    assert d.file == "core.sv"
+    assert d.line == 42
+    assert d.column == 16
+
+
+# ---------------------------------------------------------------------------
 # Real failure fixture with tmp_path
 # ---------------------------------------------------------------------------
 

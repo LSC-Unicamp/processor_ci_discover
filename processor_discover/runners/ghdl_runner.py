@@ -1250,8 +1250,8 @@ def _classify_ghdl_category(message: str) -> str:
         return "source_ordering"
     if "not found" in lower and "unit" in lower:
         return "source_ordering"
-    # Vendor IP dependency
-    if re.search(r"(?:vendor|ip|intel|xilinx|altera|amd|nvidia|quartus|vivado|ip_core)", lower):
+    # Vendor IP dependency — require specific vendor name in quoted identifier
+    if re.search(r"[\"']\S*(?:intel|xilinx|altera|nvidia|quartus|vivado|ip_core|aldec)\S*[\"']", lower):
         return "vendor_ip_dependency"
     return "unknown"
 
@@ -1399,8 +1399,9 @@ def build_ghdl_diagnostics(
                 ))
             continue
 
-        # Vendor IP dependency
-        if re.search(r"(?:vendor|ip|intel|xilinx|altera|amd|nvidia|quartus|vivado|ip_core)", lower_stripped):
+        # Vendor IP dependency — only on error-context lines
+        if (re.search(r"(?:intel|xilinx|altera|nvidia|quartus|vivado|ip_core|aldec)", lower_stripped)
+                and any(kw in lower_stripped for kw in ("error", "not found", "missing", "undefined", "no declaration"))):
             key = ("vendor_ip_dependency", None, None, None, stripped)
             if key not in seen:
                 seen.add(key)
