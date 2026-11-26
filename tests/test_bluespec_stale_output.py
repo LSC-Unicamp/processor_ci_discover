@@ -71,7 +71,8 @@ def test_failed_bluespec_rerun_removes_stale_core_outputs(tmp_path, failure, exp
     assert report["candidates"][0]["exit_code"] == expected_exit
 
 
-def test_empty_bluespec_result_invalidates_prior_core_only(tmp_path):
+@pytest.mark.parametrize("empty_result", [{}, None])
+def test_empty_bluespec_result_invalidates_prior_core_only(tmp_path, empty_result):
     (tmp_path / "Top.bsv").write_text("module mkTop() ; endmodule\n")
     output = tmp_path / "output"
     output.mkdir()
@@ -86,7 +87,7 @@ def test_empty_bluespec_result_invalidates_prior_core_only(tmp_path):
     sibling_index = central / "other.json"
     sibling_index.write_text("other index\n")
 
-    with patch("processor_discover.core.config_generator.process_bluespec_project", return_value={}), patch(
+    with patch("processor_discover.core.config_generator.process_bluespec_project", return_value=empty_result), patch(
         "subprocess.run", return_value=Mock(returncode=1, stdout="", stderr="")
     ), patch("shutil.which", return_value=None):
         result = generate_processor_config(
