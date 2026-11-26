@@ -4,12 +4,18 @@ import json
 import re
 from pathlib import Path
 
-from .api import CandidateResult
+from .api import CandidateResult, compute_candidate_id
 from .output import create_output_json
 
 
 def candidate_identity(candidate: CandidateResult) -> tuple:
-    """Top, build inputs and parameters determine whether two attempts are identical."""
+    """Return a hashable identity tuple for deduplication.
+
+    The identity is used by :func:`select_candidates` to decide whether two
+    attempts represent the same configuration.  It follows the same structure
+    as :func:`compute_candidate_id` but returns a tuple for set-based dedup
+    rather than a hex digest.
+    """
     return (
         candidate.top_module,
         candidate.top_file,
@@ -63,7 +69,9 @@ def export_candidates(config_path: str, repo_name: str, url: str, language_versi
             "compile_command": candidate.compile_command,
             "exit_code": candidate.exit_code,
             "errors": list(candidate.errors),
+            "diagnostics": [d.to_dict() for d in candidate.diagnostics] if candidate.diagnostics else [],
             "log_file": candidate.log_path,
+            "candidate_id": candidate.candidate_id,
             "validation_gate": {
                 "passed": candidate.status == "compilation_success",
                 "level": "hdl_tool_validation" if candidate.status == "compilation_success" else "none",

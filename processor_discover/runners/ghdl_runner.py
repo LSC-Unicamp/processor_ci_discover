@@ -22,58 +22,296 @@ from __future__ import annotations
 from typing import List, Tuple, Set, Dict, Optional
 import os
 import re
+import signal
+import select
 import subprocess
+import sys
 import tempfile
 import shutil
 import time
 
 from ..utils.log import print_green, print_yellow, print_red, print_blue
-from ..core.api import RunContext, CandidateResult
+
+from ..core.api import RunContext, CandidateResult, DiagnosticRecord
 from ..core.candidate_export import candidate_identity
 
+# Pattern matching --workdir=/tmp/ghdl_work_… temp paths.
+# The full-line match regex for this file.  The companion regex in
+# ``api._WORKDIR_PATTERNS`` carries the same pattern as its first element.
+_WORKDIR_RE = re.compile(r"^--workdir=.*?ghdl_work_.+")
 
-def _run(cmd: List[str], cwd: str, timeout: int) -> Tuple[int, str]:
-    """Run a command and stream output to terminal in real-time."""
+
+def _make_replay_argv(cmd: List[str]) -> List[str]:
+    """Return *cmd* with transient ``--workdir=<temp>`` replaced by ``--workdir=__WORKDIR__``."""
+    return [
+        "--workdir=__WORKDIR__" if _WORKDIR_RE.match(a) else a
+        for a in cmd
+    ]
+
+
+def _run(
+    cmd: List[str],
+    cwd: str,
+    timeout: int,
+    invocations: Optional[List["CandidateInvocationRecord"]] = None,
+    source_files: Optional[List[str]] = None,
+    include_dirs: Optional[List[str]] = None,
+) -> Tuple[int, str]:
+    """Run a subprocess command with wall-clock timeout and clean reaping.
+
+    On POSIX the child is placed in a **new session** so that it becomes
+    the session *and* process-group leader.  The ``proc.pid`` is then the
+    correct group ID to target during cleanup — we never signal the
+    parent's group.
+
+    Uses a manual ``select``-based read loop so that partial output
+    is captured even when the wall-clock timeout fires.
+
+    Outcomes
+    --------
+    * **success**       – process exited 0.
+    * **failure**       – process exited non-zero.
+    * **timeout**       – wall-clock exceeded *timeout* seconds.
+    * **unavailable**   – the executable was not found.
+    * **interrupted**   – caller received ``KeyboardInterrupt`` during run.
+    """
+
+    # --- process group (POSIX only) ----------------------------------------
+    kwargs: Dict[str, object] = {
+        "cwd": cwd,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.STDOUT,
+        "text": True,
+    }
+    pgid: Optional[int] = None
+    if os.name == "posix":
+        kwargs["start_new_session"] = True
+    else:  # pragma: no cover – Windows
+        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
+
+    input_files_arg = [a for a in cmd if a.endswith((".vhd", ".vhdl"))]
+    if not input_files_arg and source_files:
+        input_files_arg = list(source_files)
+
     try:
-        proc = subprocess.Popen(
-            cmd,
-            cwd=cwd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
+        proc = subprocess.Popen(cmd, **kwargs)  # type: ignore[arg-type]
+        pgid = proc.pid if os.name == "posix" else None
+    except FileNotFoundError:
+        _record_invocation_for_run(
+            cmd, "", 127, "unavailable",
+            f"Executable not found: {cmd[0]}",
+            invocations, input_files_arg, source_files, include_dirs,
         )
+        return 127, f"[UNAVAILABLE] {cmd[0]}: executable not found"
 
-        output_lines = []
-        start = time.time()
+    start = time.monotonic()
+    output: str = ""
+    timed_out = False
+    interrupted = False
 
-        while True:
+    # --- manual read loop so partial output is captured even on timeout ---
+    try:
+        output = _read_with_timeout(proc, timeout, start)
+    except subprocess.TimeoutExpired as exc:
+        timed_out = True
+        # Grab the partial output that _read_with_timeout captured before timing out.
+        output = getattr(exc, "partial_output", "") or ""
+        # Kill the child's process group so no orphan processes remain.
+        _kill_process_group(proc, pgid)
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        # Capture remaining output after kill.
+        output += _drain_stdout(proc)
+    except KeyboardInterrupt:
+        interrupted = True
+        timed_out = False
+        # _read_with_timeout may have captured partial output before the interrupt.
+        output = output or ""
+        _kill_process_group(proc, pgid)
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        output += _drain_stdout(proc)
+    except Exception as exc:
+        err_msg = f"[EXCEPTION] {exc}"
+        _kill_process_group(proc, pgid)
+        _record_invocation_for_run(
+            cmd, err_msg, 1, "failure",
+            f"{type(exc).__name__}: {exc}",
+            invocations, input_files_arg, source_files, include_dirs,
+        )
+        return 1, err_msg
+
+    elapsed = time.monotonic() - start
+    rc = proc.returncode
+    if rc is None:
+        rc = 1
+
+    raw_log = output
+
+    # --- outcome classification -------------------------------------------
+    if timed_out:
+        outcome = "timeout"
+        reason = f"GHDL exceeded {timeout}s timeout"
+        if rc <= 0:
+            rc = 1
+    elif interrupted:
+        outcome = "interrupted"
+        reason = f"Subprocess interrupted after {elapsed:.1f}s"
+        if rc <= 0:
+            rc = 1
+    elif rc != 0:
+        outcome = "failure"
+        reason = f"GHDL exited with code {rc}"
+    else:
+        outcome = "success"
+        reason = "GHDL operation succeeded"
+
+    _record_invocation_for_run(
+        cmd, raw_log, rc, outcome, reason,
+        invocations, input_files_arg, source_files, include_dirs,
+    )
+    return rc, raw_log
+
+
+# ---------------------------------------------------------------------------
+# Helpers for _run
+# ---------------------------------------------------------------------------
+
+def _kill_process_group(
+    proc: "subprocess.Popen", pgid: Optional[int]
+) -> None:
+    """Terminate *proc* and its entire process group (POSIX).
+
+    Uses the **child's own process group** (``pgid == proc.pid`` after
+    ``start_new_session=True``) so the parent's group is never touched.
+    Falls back to killing the process directly if the group kill fails.
+    """
+    if pgid is None or pgid <= 0:
+        # No valid process group — kill the process directly.
+        _kill_process(proc)
+        return
+
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass  # process already gone
+    except OSError:
+        # Process group kill failed — kill the process directly.
+        _kill_process(proc)
+
+
+def _kill_process(proc: "subprocess.Popen") -> None:
+    """Kill *proc* directly (no group targeting)."""
+    if proc.poll() is None:
+        try:
+            proc.kill()
+        except OSError:
+            pass  # process already gone
+
+
+def _record_invocation_for_run(
+    cmd: List[str],
+    raw_log: str,
+    exit_code: int,
+    outcome: str,
+    reason: str,
+    invocations: Optional[List["CandidateInvocationRecord"]],
+    input_files: List[str],
+    source_files: Optional[List[str]],
+    include_dirs: Optional[List[str]],
+) -> None:
+    """Append a :class:`~processor_discover.core.api.CandidateInvocationRecord`."""
+    from ..core.api import CandidateInvocationRecord
+
+    if invocations is None:
+        return
+    invocations.append(
+        CandidateInvocationRecord(
+            command=cmd[0] if cmd else "",
+            argv=list(cmd),
+            replay_argv=_make_replay_argv(cmd),
+            input_files=input_files,
+            source_files=list(source_files) if source_files else [],
+            include_dirs=list(include_dirs) if include_dirs else [],
+            raw_log=raw_log,
+            exit_code=exit_code,
+            outcome=outcome,
+            reason=reason,
+        )
+    )
+
+
+def _drain_stdout(proc: "subprocess.Popen") -> str:
+    """Drain bytes currently available without waiting on an inherited pipe."""
+    if proc.stdout is None:
+        return ""
+    chunks = []
+    try:
+        fd = proc.stdout.fileno()
+        while select.select([fd], [], [], 0)[0]:
+            raw = os.read(fd, 4096)
+            if not raw:
+                break
+            chunks.append(raw)
+    except (OSError, ValueError):
+        pass
+    finally:
+        proc.stdout.close()
+    return b"".join(chunks).decode("utf-8", errors="replace")
+
+
+def _read_with_timeout(
+    proc: "subprocess.Popen", timeout: int, start: float
+) -> str:
+    """Read from *proc*'s stdout until it closes or *timeout* elapses.
+
+    Reads **raw bytes** via ``os.read`` on the underlying fd so that
+    partial lines (no trailing newline) are still captured before the
+    timeout fires.  Raises ``subprocess.TimeoutExpired`` on timeout
+    (after which the caller must kill the child).
+
+    The partial output captured before the timeout is stored on the
+    exception's ``.partial_output`` attribute so the caller can
+    retrieve it when handling ``TimeoutExpired``.
+    """
+    if proc.stdout is None:  # pragma: no cover – shouldn't happen
+        return ""
+    chunks = []
+    fd = proc.stdout.fileno()
+
+    while True:
+        now = time.monotonic()
+        if now - start >= timeout:
+            exc = subprocess.TimeoutExpired(proc.args, timeout)  # type: ignore[arg-type]
+            exc.partial_output = b"".join(chunks).decode("utf-8", errors="replace")  # type: ignore[attr-defined]
+            raise exc
+
+        try:
+            ready, _, _ = select.select([fd], [], [], min(0.05, timeout - (now - start)))
+        except OSError:
+            break
+
+        if not ready:
+            continue
+
+        try:
+            raw = os.read(fd, 4096)
+        except OSError:
+            break
+
+        if raw:
+            chunks.append(raw)
+        else:
             if proc.poll() is not None:
-                # Process finished
-                remaining = proc.stdout.read()
-                if remaining:
-                    output_lines.append(remaining)
-                    print(remaining, end="")
                 break
+            time.sleep(0.02)
 
-            line = proc.stdout.readline()
-            if line:
-                output_lines.append(line)
-                print(line, end="")
-
-            if time.time() - start > timeout:
-                proc.kill()
-                output_lines.append(
-                    f"\n[TIMEOUT] GHDL command killed after {timeout}s\n"
-                )
-                print(f"\n[TIMEOUT] GHDL command killed after {timeout}s\n")
-                break
-
-        return proc.returncode or 0, "".join(output_lines)
-    except Exception as e:
-        error_msg = f"[EXCEPTION] {e}"
-        print(error_msg)
-        return 1, error_msg
+    proc.wait(timeout=max(0.01, timeout - (time.monotonic() - start)))
+    return b"".join(chunks).decode("utf-8", errors="replace")
 
 
 def _normalize_path(path: str, repo_root: str) -> str:
@@ -793,6 +1031,7 @@ def compile_incremental(
     max_iterations: int = 20,
     timeout: int = 300,
     context: RunContext | None = None,
+    invocations: Optional[List["CandidateInvocationRecord"]] = None,
 ) -> Tuple[int, str, List[str], List[str], str]:
     """
     Incrementally compile VHDL starting from the top entity.
@@ -832,6 +1071,20 @@ def compile_incremental(
             print_red(
                 f"[GHDL-INCREMENTAL] ✗ Top entity file uses vendor-specific libraries, cannot compile with GHDL"
             )
+            if invocations is not None:
+                from ..core.api import CandidateInvocationRecord
+
+                invocations.append(
+                    CandidateInvocationRecord(
+                        command="ghdl",
+                        argv=[],
+                        input_files=[],
+                        raw_log="",
+                        exit_code=-1,
+                        outcome="skipped",
+                        reason="Top entity file uses vendor-specific libraries incompatible with GHDL",
+                    )
+                )
             return (
                 1,
                 "Top entity file contains vendor-specific libraries incompatible with GHDL",
@@ -875,7 +1128,7 @@ def compile_incremental(
 
             print_blue(f"[GHDL-INCREMENTAL] Files: {', '.join(ordered_files)}")
 
-            rc, output = _run(cmd, repo_root, timeout)
+            rc, output = _run(cmd, repo_root, timeout, invocations=invocations, source_files=ordered_files)
 
             if rc == 0:
                 # Analysis successful, now try elaboration to catch missing entity instantiations
@@ -891,7 +1144,7 @@ def compile_incremental(
                     repo_root,
                 )
                 last_cmd = elab_cmd
-                rc_elab, output_elab = _run(elab_cmd, repo_root, timeout)
+                rc_elab, output_elab = _run(elab_cmd, repo_root, timeout, invocations=invocations, source_files=ordered_files)
 
                 if rc_elab == 0:
                     print_green(
@@ -918,7 +1171,7 @@ def compile_incremental(
                     reordered_files, top_entity, workdir, ghdl_extra_flags, work_library
                 )
                 last_cmd = cmd
-                rc, output = _run(cmd, repo_root, timeout)
+                rc, output = _run(cmd, repo_root, timeout, invocations=invocations, source_files=reordered_files)
 
                 # Mark files as dependency-ordered so we preserve this order in next iteration
                 files_are_dependency_ordered = True
@@ -932,7 +1185,7 @@ def compile_incremental(
                         top_entity, workdir, ghdl_extra_flags, work_library
                     )
                     last_cmd = elab_cmd
-                    rc_elab, output_elab = _run(elab_cmd, repo_root, timeout)
+                    rc_elab, output_elab = _run(elab_cmd, repo_root, timeout, invocations=invocations, source_files=reordered_files)
 
                     if rc_elab == 0:
                         print_green(
@@ -1136,6 +1389,212 @@ def compile_incremental(
             pass
 
 
+# ---------------------------------------------------------------------------
+# GHDL diagnostic adapter
+# ---------------------------------------------------------------------------
+
+_GHDL_ERROR_RE = re.compile(r"^(\S+\.vhd?):(\d+):(\d+):error:\s*(.*)$")
+
+
+def _classify_ghdl_category(message: str) -> str:
+    """Map a GHDL error message to a diagnostic category."""
+    lower = message.lower()
+    if "no declaration for" in lower or 'unit "' in lower and "not found in library" in lower or 'unit "' in lower and "not found" in lower:
+        return "missing_entity"
+    if "package" in lower and ("not found" in lower or "not declared" in lower or "missing" in lower):
+        return "missing_package"
+    if "syntax error" in lower or "unexpected" in lower or "expecting" in lower or "reserved keyword" in lower:
+        return "syntax_error"
+    if "missing or unreadable" in lower:
+        return "missing_include"
+    # Source ordering: elaboration before declaration, body mismatch, etc.
+    if "elaborated before" in lower or "body" in lower and ("elaborat" in lower or "mismatch" in lower or "incomple" in lower):
+        return "source_ordering"
+    if "not found" in lower and "unit" in lower:
+        return "source_ordering"
+    # Vendor IP dependency — require specific vendor name in quoted identifier
+    if re.search(r"[\"']\S*(?:intel|xilinx|altera|nvidia|quartus|vivado|ip_core|aldec)\S*[\"']", lower):
+        return "vendor_ip_dependency"
+    return "unknown"
+
+
+def _classify_ghdl_recovery(category: str) -> str:
+    """Map a GHDL category to a recovery class."""
+    if category in ("missing_entity", "missing_package"):
+        return "auto_add_file"
+    if category == "source_ordering":
+        return "auto_add_file"
+    if category == "missing_include":
+        return "auto_add_include_dir"
+    if category == "syntax_error":
+        return "manual_edit"
+    if category == "parameter_port_mismatch":
+        return "manual_edit"
+    if category == "unsupported_language_construct":
+        return "manual_edit"
+    if category == "vendor_ip_dependency":
+        return "fallback"
+    return "none"
+
+
+def _parse_ghdl_error_location(line: str):
+    """Extract (file, line, col) from a GHDL error line.
+
+    Format: file.vhd:line:col:error: message
+    Returns (file, line, col) where line/col are ints or None.
+    """
+    m = _GHDL_ERROR_RE.match(line)
+    if m:
+        return m.group(1), int(m.group(2)), int(m.group(3))
+    return None, None, None
+
+
+def _extract_ghdl_source_context(log_text: str, file: Optional[str], line: Optional[int], repo_root: Optional[str] = None) -> Optional[str]:
+    """Extract a short source snippet around (file, line) from log text or actual file."""
+    if file is None or line is None:
+        return None
+    # Try reading from the actual file
+    if repo_root:
+        try:
+            full_path = os.path.join(repo_root, file)
+            if os.path.isfile(full_path):
+                with open(full_path, "r", encoding="utf-8", errors="ignore") as f:
+                    lines = f.readlines()
+                    if 1 <= line <= len(lines):
+                        ctx = lines[line - 1].rstrip("\n")
+                        return ctx
+        except Exception:
+            pass
+    return None
+
+
+def build_ghdl_diagnostics(
+    log_text: str,
+    candidate_id: str,
+    invocation_id: str,
+    repo_root: Optional[str] = None,
+) -> List["DiagnosticRecord"]:
+    """Parse a GHDL log and return structured DiagnosticRecords.
+
+    Handles GHDL error format: file:line:col:error: message
+    as well as plain "no declaration for" messages.
+
+    Args:
+        log_text: Full GHDL log output (stdout + stderr).
+        candidate_id: The candidate_id for all produced diagnostics.
+        invocation_id: The invocation_id that produced these diagnostics.
+        repo_root: Repository root for source context extraction.
+
+    Returns:
+        List of DiagnosticRecord instances.
+    """
+    diagnostics: List["DiagnosticRecord"] = []
+    seen: set = set()
+
+    # Check for tool failure indicators (process killed, OOM, missing executable, launch exception)
+    lower_log = log_text.lower()
+    if any(kw in lower_log for kw in ["killed", "out of memory", "oom", "permission denied"]) or "[exception]" in lower_log:
+        key = "tool_failure"
+        if key not in seen:
+            seen.add(key)
+            diagnostics.append(DiagnosticRecord(
+                category="tool_failure",
+                raw_message=log_text.strip()[:1024],
+                candidate_id=candidate_id,
+                invocation_id=invocation_id,
+                recovery_class="none",
+            ))
+        return diagnostics
+
+    for line in log_text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+
+        # Parse structured GHDL errors: file.vhd:line:col:error: message
+        file, line_num, col_num = _parse_ghdl_error_location(stripped)
+        if file and line_num is not None:
+            # Extract message after "error: "
+            msg_match = re.search(r"^\S+:\d+:\d+:error:\s*(.*)$", stripped)
+            raw_message = msg_match.group(1) if msg_match else stripped
+            category = _classify_ghdl_category(raw_message)
+            recovery = _classify_ghdl_recovery(category)
+            source_ctx = _extract_ghdl_source_context(log_text, file, line_num, repo_root)
+
+            key = (file, line_num, col_num, raw_message)
+            if key not in seen:
+                seen.add(key)
+                diagnostics.append(DiagnosticRecord(
+                    category=category,
+                    raw_message=raw_message,
+                    candidate_id=candidate_id,
+                    invocation_id=invocation_id,
+                    file=file,
+                    line=line_num,
+                    column=col_num,
+                    source_context=source_ctx,
+                    recovery_class=recovery,
+                ))
+            continue
+
+        # Source ordering: elaboration before declaration, body mismatch, etc.
+        lower_stripped = stripped.lower()
+        is_source_ordering = ("elaborated before" in lower_stripped or
+                ("body" in lower_stripped and
+                 ("elaborat" in lower_stripped or "mismatch" in lower_stripped or "incomple" in lower_stripped)))
+        if is_source_ordering:
+            file, line_num, col_num = _parse_ghdl_error_location(stripped)
+            source_ctx = _extract_ghdl_source_context(log_text, file, line_num, repo_root)
+            key = ("source_ordering", file, line_num, col_num, stripped)
+            if key not in seen:
+                seen.add(key)
+                diagnostics.append(DiagnosticRecord(
+                    category="source_ordering",
+                    raw_message=stripped,
+                    candidate_id=candidate_id,
+                    invocation_id=invocation_id,
+                    file=file,
+                    line=line_num,
+                    column=col_num,
+                    source_context=source_ctx,
+                    recovery_class="auto_add_file",
+                ))
+            continue
+
+        # Vendor IP dependency — only on error-context lines
+        if (re.search(r"(?:intel|xilinx|altera|nvidia|quartus|vivado|ip_core|aldec)", lower_stripped)
+                and any(kw in lower_stripped for kw in ("error", "not found", "missing", "undefined", "no declaration"))):
+            key = ("vendor_ip_dependency", None, None, None, stripped)
+            if key not in seen:
+                seen.add(key)
+                diagnostics.append(DiagnosticRecord(
+                    category="vendor_ip_dependency",
+                    raw_message=stripped,
+                    candidate_id=candidate_id,
+                    invocation_id=invocation_id,
+                    recovery_class="fallback",
+                ))
+            continue
+
+        # Fallback: plain error lines that don't match structured format.
+        # Catches error-like lines that GHDL emits without the file:line:col:error: format
+        # (e.g. "no declaration for ...") as well as lines containing "error".
+        # All unstructured error lines get "unknown" since we can't extract location info.
+        lower_stripped = stripped.lower()
+        if stripped and any(kw in lower_stripped for kw in ("error", "no declaration", "undefined", "unexpected", "syntax", "missing")) and stripped not in seen:
+            seen.add(stripped)
+            recovery = _classify_ghdl_recovery("unknown")
+            diagnostics.append(DiagnosticRecord(
+                category="unknown",
+                raw_message=stripped,
+                candidate_id=candidate_id,
+                invocation_id=invocation_id,
+                recovery_class=recovery,
+            ))
+
+    return diagnostics
+
+
 def incremental_compilation(
     repo_root: str,
     repo_name: str,
@@ -1145,6 +1604,7 @@ def incremental_compilation(
     timeout: int = 300,
     top_module_override: Optional[str] = None,
     context: RunContext | None = None,
+    invocations: Optional[List["CandidateInvocationRecord"]] = None,
 ) -> Tuple[bool, str, List[str], str, str]:
     """
     Try incremental compilation with multiple top entity candidates.
@@ -1179,6 +1639,9 @@ def incremental_compilation(
 
     first_success = None
     for idx, candidate in enumerate(top_candidates, 1):
+        # Each candidate gets its own invocations list so that records
+        # from one candidate never leak into another candidate's report.
+        candidate_invocations: List["CandidateInvocationRecord"] = []
         print_blue(
             f"[GHDL-INCREMENTAL] === Candidate {idx}/{len(top_candidates)}: {candidate} ==="
         )
@@ -1193,6 +1656,19 @@ def incremental_compilation(
             print_yellow(
                 f"[GHDL-INCREMENTAL] Could not find file for entity '{candidate}'"
             )
+            from ..core.api import CandidateInvocationRecord
+
+            candidate_invocations.append(
+                CandidateInvocationRecord(
+                    command="ghdl",
+                    argv=[],
+                    input_files=[],
+                    raw_log="",
+                    exit_code=-1,
+                    outcome="skipped",
+                    reason=f"Entity '{candidate}' was not found in the source list",
+                )
+            )
             if context is not None:
                 roles = ["requested"] if candidate == context.top_module_override else ["first_heuristic" if idx == 1 else "fallback"]
                 message = f"Entity '{candidate}' was not found in the source list"
@@ -1206,6 +1682,8 @@ def incremental_compilation(
                 context.candidates.append(CandidateResult(
                     top_module=candidate, roles=roles, status="failure",
                     errors=[message], log_path=log_path,
+                    repo_root=repo_root,
+                    invocations=list(candidate_invocations),
                 ))
                 if context.config_path:
                     from ..core.config import save_failed_candidate_config
@@ -1240,6 +1718,19 @@ def incremental_compilation(
         )
         if not os.path.exists(full_path):
             print_yellow(f"[GHDL-INCREMENTAL] ✗ File does not exist: {full_path}")
+            from ..core.api import CandidateInvocationRecord
+
+            candidate_invocations.append(
+                CandidateInvocationRecord(
+                    command="ghdl",
+                    argv=[],
+                    input_files=[],
+                    raw_log="",
+                    exit_code=-1,
+                    outcome="skipped",
+                    reason=f"Missing source file: {top_entity_file}",
+                )
+            )
             if context is not None:
                 roles = ["requested"] if candidate == context.top_module_override else ["first_heuristic" if candidate == context.cache.get("heuristic_first_top") else "fallback"]
                 message = f"Missing source file: {top_entity_file}"
@@ -1253,6 +1744,8 @@ def incremental_compilation(
                 context.candidates.append(CandidateResult(
                     top_module=candidate, top_file=top_entity_file, roles=roles,
                     status="failure", files=[top_entity_file], errors=[message], log_path=log_path,
+                    repo_root=repo_root,
+                    invocations=list(candidate_invocations),
                 ))
             continue
 
@@ -1268,6 +1761,7 @@ def incremental_compilation(
             ghdl_extra_flags=ghdl_extra_flags,
             timeout=timeout,
             context=context,
+            invocations=candidate_invocations,
         )
         normalized_files = [
             os.path.relpath(path, repo_root) if os.path.isabs(path) else path
@@ -1338,6 +1832,8 @@ def incremental_compilation(
                         exit_code=0,
                         errors=[],
                         log_path=log_path,
+                        repo_root=repo_root,
+                        invocations=list(candidate_invocations),
                     )
                 )
             if first_success is None:
@@ -1364,8 +1860,21 @@ def incremental_compilation(
                     exit_code=rc,
                     errors=[line.strip() for line in log.splitlines() if "error" in line.lower()] or log.splitlines()[-5:],
                     log_path=log_path,
+                    repo_root=repo_root,
+                    invocations=list(candidate_invocations),
                 )
             )
+            # Build structured diagnostics from the GHDL log.
+            if log:
+                last_inv_id = ""
+                if candidate_invocations and len(candidate_invocations) > 0:
+                    last_inv_id = candidate_invocations[-1].invocation_id
+                context.candidates[-1].diagnostics = build_ghdl_diagnostics(
+                    log,
+                    candidate_id=context.candidates[-1].candidate_id,
+                    invocation_id=last_inv_id,
+                    repo_root=repo_root,
+                )
             if context.config_path:
                 from ..core.config import save_failed_candidate_config
                 from ..core.output import create_output_json

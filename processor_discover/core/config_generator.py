@@ -71,7 +71,7 @@ from .candidate_export import candidate_identity, export_candidates
 from ..lang.bluespec_manager import find_bsv_files
 from ..lang.chisel_manager import find_scala_files
 from ..utils.log import print_green, print_red, print_yellow
-from .api import RunContext, CandidateResult
+from .api import RunContext, CandidateResult, CandidateInvocationRecord
 from ..utils.runtime import build_run_context
 from .top_selection import (
     _find_cpu_core_in_soc,
@@ -89,6 +89,7 @@ from ..lang.bluespec_manager import (
 )
 from ..runners.verilator_runner import (
     compile_incremental as verilator_incremental,
+    build_verilator_diagnostics,
 )
 from ..runners.ghdl_runner import (
     incremental_compilation as ghdl_incremental,
@@ -455,6 +456,18 @@ def try_incremental_approach(
                         exit_code=None,
                         errors=[message],
                         log_path=missing_log,
+                        repo_root=repo_root,
+                        invocations=[
+                            CandidateInvocationRecord(
+                                command="verilator",
+                                argv=[],
+                                input_files=[],
+                                raw_log=message,
+                                exit_code=-1,
+                                outcome="skipped",
+                                reason=message,
+                            )
+                        ],
                     )
                 )
                 if context.config_path is None:
@@ -521,13 +534,27 @@ def try_incremental_approach(
                     log_path = os.path.join(log_dir, f"missing-source-{idx}.log")
                     with open(log_path, "w", encoding="utf-8") as log_file:
                         log_file.write(message + "\n")
-                context.candidates.append(CandidateResult(
+            context.candidates.append(CandidateResult(
                     top_module=top_module, top_file=top_module_file, roles=roles,
                     status="failure", files=[top_module_file], errors=[message], log_path=log_path,
+                    repo_root=repo_root,
+                    invocations=[
+                        CandidateInvocationRecord(
+                            command="verilator",
+                            argv=[],
+                            input_files=[],
+                            raw_log=message,
+                            exit_code=-1,
+                            outcome="skipped",
+                            reason=message,
+                        )
+                    ],
                 ))
             continue
         else:
             print_green(f"[INCREMENTAL] ✓ File exists: {full_path}")
+
+        invocations: list = []
 
         rc, log, final_files, final_includes, _verilator_last_cmd = verilator_incremental(
             repo_root=repo_root,
@@ -546,6 +573,7 @@ def try_incremental_approach(
             max_iterations=context.maximize_attempts if context is not None else 20,
             timeout=timeout,
             context=context,
+            invocations=invocations,
         )
 
         build_context = {
@@ -606,6 +634,8 @@ def try_incremental_approach(
                             exit_code=0,
                             errors=[],
                             log_path=success_log_path,
+                            repo_root=repo_root,
+                            invocations=invocations,
                         )
                     )
             # Record the first successful candidate and continue trying
@@ -664,8 +694,21 @@ def try_incremental_approach(
                             exit_code=rc,
                             errors=error_lines,
                             log_path=failure_log_path,
+                            repo_root=repo_root,
+                            invocations=invocations,
                         )
                     )
+                    # Build structured diagnostics from the Verilator log.
+                    if log:
+                        last_inv_id = ""
+                        if invocations and len(invocations) > 0:
+                            last_inv_id = invocations[-1].invocation_id
+                        context.candidates[-1].diagnostics = build_verilator_diagnostics(
+                            log,
+                            candidate_id=context.candidates[-1].candidate_id,
+                            invocation_id=last_inv_id,
+                            repo_root=repo_root,
+                        )
 
             # Save the failed config to candidates/ directory
             if _existing_idx is None and context is not None and context.config_path is not None:
@@ -990,6 +1033,7 @@ def interactive_simulate_and_minimize(
         )
 
         print_green(f"[CORE] Trying incremental bottom-up GHDL approach first...")
+        ghdl_invocations: list = []
         is_simulable, last_log, final_files, top_module, _ghdl_last_cmd = ghdl_incremental(
             repo_root=repo_root,
             repo_name=repo_name,
@@ -999,6 +1043,7 @@ def interactive_simulate_and_minimize(
             timeout=240,
             top_module_override=top_module_override,
             context=context,
+            invocations=ghdl_invocations,
         )
         if is_simulable:
             print_green(f"[CORE] ✓ Incremental GHDL approach succeeded!")
@@ -1083,6 +1128,7 @@ def interactive_simulate_and_minimize(
         )
 
         print_green(f"[CORE] Trying fallback incremental GHDL approach...")
+        ghdl_invocations: list = []
         is_simulable, last_log, final_files, top_module, _ghdl_last_cmd = ghdl_incremental(
             repo_root=repo_root,
             repo_name=repo_name,
@@ -1092,6 +1138,7 @@ def interactive_simulate_and_minimize(
             timeout=240,
             top_module_override=top_module_override,
             context=context,
+            invocations=ghdl_invocations,
         )
         return final_files, set(), last_log, top_module, is_simulable
 
@@ -1772,6 +1819,7 @@ def generate_processor_config(
             exit_code=0 if fallback_succeeded else 1,
             errors=missing_inputs,
             log_path=None,
+            repo_root=destination_path,
         )
         run_context.candidates.append(candidate_result)
         # Re-evaluate _validation_passed now that a candidate exists

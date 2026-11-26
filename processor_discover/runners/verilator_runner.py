@@ -18,12 +18,16 @@ from __future__ import annotations
 from typing import List, Tuple, Set, Dict, Optional
 import os
 import re
-import time
+import signal
+import select
 import subprocess
+import sys
+import time
 
 from ..utils.log import print_green, print_yellow, print_red, print_blue
+
 from ..core.file_manager import find_missing_modules, find_missing_module_files
-from ..core.api import RunContext
+from ..core.api import RunContext, DiagnosticRecord
 
 
 def _detect_systemverilog_keyword_conflict(log_text: str) -> bool:
@@ -79,42 +83,279 @@ def _normalize_path(path: str, repo_root: str) -> str:
         return path.replace("\\", "/")
 
 
-def _run(cmd: List[str], cwd: str, timeout: int = 300) -> Tuple[int, str]:
-    """Run a command and capture output."""
+def _run(
+    cmd: List[str],
+    cwd: str,
+    timeout: int = 300,
+    invocations: Optional[List["CandidateInvocationRecord"]] = None,
+) -> Tuple[int, str]:
+    """Run a subprocess command with wall-clock timeout and clean reaping.
+
+    On POSIX the child is placed in a **new session** so that it becomes
+    the session *and* process-group leader.  The ``proc.pid`` is then the
+    correct group ID to target during cleanup — we never signal the
+    parent's group.
+
+    Uses a bounded ``select`` read loop so a descendant retaining stdout
+    cannot extend the command's wall-clock deadline.
+
+    Outcomes
+    --------
+    * **success**       – process exited 0 and ``raw_log`` had no error markers.
+    * **failure**       – process exited non-zero.
+    * **timeout**       – wall-clock exceeded *timeout* seconds.
+    * **unavailable**   – the executable was not found (``FileNotFoundError``).
+    * **interrupted**   – the caller received ``KeyboardInterrupt`` during run.
+    """
+
+    # --- process group (POSIX only) ----------------------------------------
+    kwargs: Dict[str, object] = {
+        "cwd": cwd,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.STDOUT,
+        "text": True,
+    }
+    pgid: Optional[int] = None
+    if os.name == "posix":
+        kwargs["start_new_session"] = True
+    else:  # pragma: no cover – Windows
+        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
+
     try:
-        proc = subprocess.Popen(
-            cmd,
-            cwd=cwd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
+        proc = subprocess.Popen(cmd, **kwargs)  # type: ignore[arg-type]
+        pgid = proc.pid if os.name == "posix" else None
+    except FileNotFoundError:
+        _record_missing(cmd, invocations)
+        return 127, f"[UNAVAILABLE] {cmd[0]}: executable not found"
+
+    start = time.monotonic()
+    output: str = ""
+    timed_out = False
+    interrupted = False
+
+    # --- manual read loop so partial output is captured even on timeout ---
+    try:
+        output = _read_with_timeout(proc, timeout, start)
+    except subprocess.TimeoutExpired as exc:
+        timed_out = True
+        # Grab the partial output that _read_with_timeout captured before timing out.
+        output = getattr(exc, "partial_output", "") or ""
+        # Kill the child's process group so no orphan processes remain.
+        _kill_process_group(proc, pgid)
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        # Capture remaining output after kill.
+        output += _drain_stdout(proc)
+    except KeyboardInterrupt:
+        interrupted = True
+        timed_out = False
+        # _read_with_timeout may have captured partial output before the interrupt.
+        output = output or ""
+        _kill_process_group(proc, pgid)
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        output += _drain_stdout(proc)
+    except Exception as exc:
+        err_msg = f"[EXCEPTION] {exc}"
+        _kill_process_group(proc, pgid)
+        _record_invocation(
+            cmd, err_msg, 1, "failure",
+            f"{type(exc).__name__}: {exc}", invocations,
         )
+        return 1, err_msg
 
-        output_lines = []
-        start = time.time()
+    elapsed = time.monotonic() - start
+    rc = proc.returncode
+    if rc is None:
+        rc = 1
 
-        while True:
+    raw_log = output
+
+    # --- outcome classification -------------------------------------------
+    if timed_out:
+        outcome = "timeout"
+        reason = f"Verilator exceeded {timeout}s timeout"
+        if rc <= 0:
+            rc = 1
+    elif interrupted:
+        outcome = "interrupted"
+        reason = f"Subprocess interrupted after {elapsed:.1f}s"
+        if rc <= 0:
+            rc = 1
+    elif rc != 0:
+        outcome = "failure"
+        reason = f"Verilator exited with code {rc}"
+    else:
+        outcome = "success"
+        reason = "Compilation succeeded"
+
+    _record_invocation(
+        cmd, raw_log, rc, outcome, reason, invocations,
+    )
+
+    return rc, raw_log
+
+
+# ---------------------------------------------------------------------------
+# Helper functions for _run
+# ---------------------------------------------------------------------------
+
+def _record_invocation(
+    cmd: List[str],
+    raw_log: str,
+    exit_code: int,
+    outcome: str,
+    reason: str,
+    invocations: Optional[List["CandidateInvocationRecord"]],
+) -> None:
+    """Append a :class:`~processor_discover.core.api.CandidateInvocationRecord`."""
+    from ..core.api import CandidateInvocationRecord
+
+    if invocations is None:
+        return
+
+    input_files = [
+        a for a in cmd if a.endswith((".v", ".sv", ".svh", ".vhd", ".vhdl", ".h"))
+    ]
+    invocations.append(
+        CandidateInvocationRecord(
+            command=cmd[0] if cmd else "",
+            argv=list(cmd),
+            input_files=input_files,
+            raw_log=raw_log,
+            exit_code=exit_code,
+            outcome=outcome,
+            reason=reason,
+        )
+    )
+
+
+def _kill_process_group(
+    proc: "subprocess.Popen", pgid: Optional[int]
+) -> None:
+    """Terminate *proc* and its entire process group (POSIX).
+
+    Uses the **child's own process group** (``pgid == proc.pid`` after
+    ``start_new_session=True``) so the parent's group is never touched.
+    Falls back to killing the process directly if the group kill fails.
+    """
+    if pgid is None or pgid <= 0:
+        # No valid process group — kill the process directly.
+        _kill_process(proc)
+        return
+
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass  # process already gone
+    except OSError:
+        # Process group kill failed — kill the process directly.
+        _kill_process(proc)
+
+
+def _kill_process(proc: "subprocess.Popen") -> None:
+    """Kill *proc* directly (no group targeting)."""
+    if proc.poll() is None:
+        try:
+            proc.kill()
+        except OSError:
+            pass  # process already gone
+
+
+def _drain_stdout(proc: "subprocess.Popen") -> str:
+    """Drain bytes currently available without waiting on an inherited pipe."""
+    if proc.stdout is None:
+        return ""
+    chunks = []
+    try:
+        fd = proc.stdout.fileno()
+        while select.select([fd], [], [], 0)[0]:
+            raw = os.read(fd, 4096)
+            if not raw:
+                break
+            chunks.append(raw)
+    except (OSError, ValueError):
+        pass
+    finally:
+        proc.stdout.close()
+    return b"".join(chunks).decode("utf-8", errors="replace")
+
+
+def _read_with_timeout(
+    proc: "subprocess.Popen", timeout: int, start: float
+) -> str:
+    """Read from *proc*'s stdout until it closes or *timeout* elapses.
+
+    Reads **raw bytes** via ``os.read`` on the underlying fd so that
+    partial lines (no trailing newline) are still captured before the
+    timeout fires.  Raises ``subprocess.TimeoutExpired`` on timeout
+    (after which the caller must kill the child).
+
+    The partial output captured before the timeout is stored on the
+    exception's ``.partial_output`` attribute so the caller can
+    retrieve it when handling ``TimeoutExpired``.
+    """
+    if proc.stdout is None:  # pragma: no cover – shouldn't happen
+        return ""
+    chunks = []
+    fd = proc.stdout.fileno()
+
+    while True:
+        now = time.monotonic()
+        if now - start >= timeout:
+            exc = subprocess.TimeoutExpired(proc.args, timeout)  # type: ignore[arg-type]
+            exc.partial_output = b"".join(chunks).decode("utf-8", errors="replace")  # type: ignore[attr-defined]
+            raise exc
+
+        try:
+            ready, _, _ = select.select([fd], [], [], min(0.05, timeout - (now - start)))
+        except OSError:
+            break
+
+        if not ready:
+            continue
+
+        try:
+            raw = os.read(fd, 4096)
+        except OSError:
+            # fd may have been closed if process died unexpectedly.
+            break
+
+        if raw:
+            chunks.append(raw)
+        else:
             if proc.poll() is not None:
-                # Process finished
-                remaining = proc.stdout.read()
-                if remaining:
-                    output_lines.append(remaining)
                 break
+            time.sleep(0.02)
 
-            line = proc.stdout.readline()
-            if line:
-                output_lines.append(line)
-                print(line, end="")
+    proc.wait(timeout=max(0.01, timeout - (time.monotonic() - start)))
+    return b"".join(chunks).decode("utf-8", errors="replace")
 
-            if time.time() - start > timeout:
-                proc.kill()
-                output_lines.append(f"\n[TIMEOUT] Process killed after {timeout}s\n")
-                break
 
-        return proc.returncode or 0, "".join(output_lines)
-    except Exception as e:
-        return 1, f"[EXCEPTION] {e}"
+def _record_missing(cmd: List[str], invocations) -> None:
+    """Record a missing-executable invocation when *cmd[0]* not found."""
+    if invocations is None:
+        return
+    from ..core.api import CandidateInvocationRecord
+
+    input_files = [
+        a for a in cmd if a.endswith((".v", ".sv", ".svh", ".vhd", ".vhdl", ".h"))
+    ]
+    invocations.append(
+        CandidateInvocationRecord(
+            command=cmd[0] if cmd else "",
+            argv=list(cmd),
+            input_files=input_files,
+            raw_log="",
+            exit_code=127,
+            outcome="unavailable",
+            reason=f"Executable not found: {cmd[0]}",
+        )
+    )
 
 
 def _parse_missing_modules(log_text: str) -> List[str]:
@@ -1497,6 +1738,469 @@ def _try_module_candidates(
     return best_candidate, best_candidate_deps
 
 
+def _classify_verilator_category(message: str, repo_root: Optional[str] = None) -> str:
+    """Map a Verilator error message to a diagnostic category.
+
+    Recognises severity-code prefixes such as ``%Error-MODMISSING:``
+    before falling back to substring matching on the message body.
+    """
+    # 1. Try the %-prefixed severity code first
+    code_m = re.search(r"%Error-(\w+):", message)
+    if code_m:
+        code = code_m.group(1).upper()
+        if code in ("MODMISSING", "MODMISS", "PORT"):
+            return "missing_module"
+        if code in ("PKGMISSING", "PKGMISS"):
+            return "missing_package"
+        if code in ("INCMISSING", "INCMISS"):
+            return "missing_include"
+        if code in ("SYNTAX", "EXPR"):
+            return "syntax_error"
+        if code in ("UNDEF",):
+            return "source_ordering"
+        if code in ("PARAMETER", "PARAM"):
+            return "parameter_port_mismatch"
+        if code in ("PORTMISMATCH",):
+            return "parameter_port_mismatch"
+        if code in ("UNSUPPORTED",):
+            return "unsupported_language_construct"
+
+    # 2. Boilerplate / summary lines are NOT structured diagnostics
+    boilerplate = (
+        "exiting due to",
+        "error count",
+        "warning count",
+        "compile failed",
+        "elaborate failed",
+        "lint failed",
+        "verilator C++ compiler",
+        "verilated cpp",
+    )
+    if any(bp in message.lower() for bp in boilerplate):
+        return "unknown"
+
+    lower = message.lower()
+
+    missing_module = "cannot find file containing module" in lower or "can't resolve module reference" in lower
+    if missing_module and re.search(
+        r"(?:module|reference)\s+['\"](?:intel|xilinx|altera|nvidia|quartus|vivado|ip_core|aldec)[\w./-]*['\"]",
+        lower,
+    ):
+        return "vendor_ip_dependency"
+    if missing_module:
+        return "missing_module"
+    if "package/class" in lower or "importing from missing package" in lower or "import package not found" in lower:
+        return "missing_package"
+    if "include file" in lower or "included files with errors" in lower:
+        return "missing_include"
+    if "define or directive not defined" in lower or "macro" in lower or "undefined" in lower:
+        return "undefined_macro"
+    if "syntax error" in lower or "unexpected" in lower or "conflict" in lower or "reserved keyword" in lower:
+        return "syntax_error"
+
+    # New categories checked before generic fallbacks
+    # Source ordering: forward references / usage before definition
+    if "reference to" in lower and ("before" in lower or "unresolved" in lower):
+        return "source_ordering"
+    if "can't resolve" in lower and "reference" in lower:
+        # Distinguish from vendor IP
+        if not re.search(r"(?:intel|xilinx|altera|amd|nvidia|quartus|vivado|ip_core|aldec)", lower):
+            return "source_ordering"
+
+    # Parameter / port mismatch — checked before generic missing_port
+    if "parameter" in lower and ("mismatch" in lower or "not found" in lower or "can't resolve" in lower):
+        return "parameter_port_mismatch"
+    if "port" in lower and ("mismatch" in lower or "width" in lower or "direction" in lower):
+        return "parameter_port_mismatch"
+
+    # Generic port missing / forward declaration (less specific)
+    if "port" in lower and "not found" in lower:
+        return "missing_port"
+    if "reference to" in lower and "before declaration" in lower:
+        return "forward_declaration"
+
+    # Unsupported language construct
+    if "future validation" in lower or "future validation failure" in lower:
+        return "unsupported_language_construct"
+    if "unhandled" in lower and ("feature" in lower or "construct" in lower or "sv" in lower):
+        return "unsupported_language_construct"
+    if "sv_2012" in lower or "sv_2017" in lower or "sv_2005" in lower:
+        return "unsupported_language_construct"
+
+    return "unknown"
+
+
+def _classify_verilator_recovery(category: str) -> str:
+    """Map a Verilator category to a recovery class."""
+    if category in ("missing_module", "missing_package"):
+        return "auto_add_file"
+    if category in ("source_ordering",):
+        return "auto_add_file"
+    if category == "missing_include":
+        return "auto_add_include_dir"
+    if category in ("undefined_macro",):
+        return "auto_define"
+    if category in ("syntax_error",):
+        return "manual_edit"
+    if category in ("parameter_port_mismatch",):
+        return "manual_edit"
+    if category in ("unsupported_language_construct",):
+        return "manual_edit"
+    if category in ("vendor_ip_dependency",):
+        return "fallback"
+    return "none"
+
+
+def _normalize_verilator_path(file_path: str, repo_root: Optional[str] = None) -> str:
+    """Convert a Verilator file path to repo-relative."""
+    if not file_path or not repo_root:
+        return file_path
+    # Remove trailing colon/whitespace leftovers
+    file_path = file_path.rstrip(":")
+    # If already repo-relative, return as-is
+    if os.path.isabs(file_path):
+        try:
+            rel = os.path.relpath(file_path, repo_root)
+            if not rel.startswith(".."):
+                return rel
+        except ValueError:
+            pass
+    return file_path
+
+
+def _parse_verilator_error_location(message: str, repo_root: Optional[str] = None):
+    """Extract (file, line, col) from a Verilator %Error line.
+
+    Handles both ``%Error: file.sv:23:14: msg`` and
+    ``%Error-CODE: file.sv:23:14: msg`` forms.  Paths are
+    normalised to repo-relative when *repo_root* is provided.
+
+    Returns (file, line, col) where line/col are ints or None.
+    """
+    # Pattern: %Error[-CODE]: file.sv:23:14: error message
+    m = re.search(r"%Error(?:-\w+)?:\s*(\S+):(\d+):(\d+):\s*", message)
+    if m:
+        file_path = _normalize_verilator_path(m.group(1), repo_root)
+        return file_path, int(m.group(2)), int(m.group(3))
+    # Pattern: file.sv:23:14: error message (without %Error prefix)
+    m = re.search(r"(\S+\.[sv]+h?):(\d+):(\d+):\s*", message)
+    if m:
+        file_path = _normalize_verilator_path(m.group(1), repo_root)
+        return file_path, int(m.group(2)), int(m.group(3))
+    return None, None, None
+
+
+def _extract_source_context(log_text: str, file: Optional[str], line: Optional[int], repo_root: Optional[str] = None) -> Optional[str]:
+    """Extract a short source snippet around (file, line) from the log text.
+
+    The log_text contains the full Verilator output which includes file
+    content in some error messages (e.g. the line with `^` markers).
+    """
+    if file is None or line is None:
+        return None
+    # Try to read from the actual file if we have repo_root
+    if repo_root:
+        try:
+            full_path = os.path.join(repo_root, file.replace("\\", "/"))
+            if os.path.isfile(full_path):
+                with open(full_path, "r", encoding="utf-8", errors="ignore") as f:
+                    lines = f.readlines()
+                    if 1 <= line <= len(lines):
+                        ctx = lines[line - 1].rstrip("\n")
+                        return ctx
+        except Exception:
+            pass
+    return None
+
+
+def build_verilator_diagnostics(
+    log_text: str,
+    candidate_id: str,
+    invocation_id: str,
+    repo_root: Optional[str] = None,
+) -> List["DiagnosticRecord"]:
+    """Parse a Verilator log and return structured DiagnosticRecords.
+
+    This function handles the full Verilator error output including:
+    - %Error lines with file:line:col locations
+    - Missing module/package/include messages
+    - Undefined macro/define messages
+    - Syntax errors and keyword conflicts
+    - Tool failure indicators (process killed, OOM, etc.)
+
+    Args:
+        log_text: Full Verilator log output (stdout + stderr).
+        candidate_id: The candidate_id for all produced diagnostics.
+        invocation_id: The invocation_id that produced these diagnostics.
+        repo_root: Repository root for source context extraction.
+
+    Returns:
+        List of DiagnosticRecord instances.
+    """
+    diagnostics: List["DiagnosticRecord"] = []
+    seen: set = set()
+
+    # Check for tool failure (process killed, OOM, missing executable, launch exception)
+    # Only match tool-executable lookup failures, not module/file references
+    lower_log = log_text.lower()
+    if any(kw in lower_log for kw in ["killed", "out of memory", "oom", "permission denied"]) or "[exception]" in lower_log:
+        # Single tool_failure diagnostic
+        key = "tool_failure"
+        if key not in seen:
+            seen.add(key)
+            diagnostics.append(DiagnosticRecord(
+                category="tool_failure",
+                raw_message=log_text.strip()[:1024],
+                candidate_id=candidate_id,
+                invocation_id=invocation_id,
+                recovery_class="none",
+            ))
+        return diagnostics
+
+    # Parse line-by-line for %Error and other Verilator error messages
+    for line in log_text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+
+        # Match %Error lines (including %Error-CODE: variants)
+        if (
+            bool(re.search(r"%Error(?:-\w+)?\s*:", stripped))
+            or ("%Warning:" in stripped and "error" in stripped.lower())
+        ):
+            if "Location of original declaration" in stripped:
+                continue  # Skip location reference lines
+
+            category = _classify_verilator_category(stripped, repo_root)
+            # Skip boilerplate / summary lines, but retain unknown tool errors.
+            if category == "unknown":
+                if any(token in stripped.lower() for token in (
+                    "exiting due to", "error count", "warning count",
+                    "compile failed", "elaborate failed", "lint failed",
+                )):
+                    continue
+
+            recovery = _classify_verilator_recovery(category)
+            file, line_num, col_num = _parse_verilator_error_location(stripped, repo_root)
+            source_ctx = _extract_source_context(log_text, file, line_num, repo_root)
+
+            key = (file, line_num, col_num, stripped)
+            if key not in seen:
+                seen.add(key)
+                diagnostics.append(DiagnosticRecord(
+                    category=category,
+                    raw_message=stripped,
+                    candidate_id=candidate_id,
+                    invocation_id=invocation_id,
+                    file=file,
+                    line=line_num,
+                    column=col_num,
+                    source_context=source_ctx,
+                    recovery_class=recovery,
+                ))
+
+            continue  # Prevent falling through to specific pattern blocks
+
+        # Match "Cannot find file containing module" messages
+        mod_match = re.search(
+            r"(Cannot find file containing module|Can't resolve module reference):\s*['\"]([^'\"]+)['\"]",
+            stripped,
+        )
+        if mod_match:
+            module_name = mod_match.group(2)
+            key = ("missing_module", module_name, None, None, stripped)
+            if key not in seen:
+                seen.add(key)
+                diagnostics.append(DiagnosticRecord(
+                    category="missing_module",
+                    raw_message=stripped,
+                    candidate_id=candidate_id,
+                    invocation_id=invocation_id,
+                    recovery_class="auto_add_file",
+                ))
+            continue
+
+        # Match package/class not found
+        pkg_match = re.search(
+            r"(Package/class|Importing from missing package|Import package not found):\s*['\"]([^'\"]+)['\"]",
+            stripped,
+        )
+        if pkg_match:
+            pkg_name = pkg_match.group(2)
+            key = ("missing_package", pkg_name, None, None, stripped)
+            if key not in seen:
+                seen.add(key)
+                diagnostics.append(DiagnosticRecord(
+                    category="missing_package",
+                    raw_message=stripped,
+                    candidate_id=candidate_id,
+                    invocation_id=invocation_id,
+                    recovery_class="auto_add_file",
+                ))
+            continue
+
+        # Match include file not found
+        inc_match = re.search(
+            r"(Include file|Cannot open include file)\s*['\"]([^'\"]+)['\"]",
+            stripped,
+        )
+        if inc_match:
+            inc_name = inc_match.group(2)
+            key = ("missing_include", inc_name, None, None, stripped)
+            if key not in seen:
+                seen.add(key)
+                diagnostics.append(DiagnosticRecord(
+                    category="missing_include",
+                    raw_message=stripped,
+                    candidate_id=candidate_id,
+                    invocation_id=invocation_id,
+                    recovery_class="auto_add_include_dir",
+                ))
+            continue
+
+        # Match undefined macro/define
+        define_match = re.search(
+            r"Define or directive not defined:\s*['\`]`([^'\`]+)",
+            stripped,
+        )
+        if define_match:
+            def_name = define_match.group(1)
+            key = ("undefined_macro", def_name, None, None, stripped)
+            if key not in seen:
+                seen.add(key)
+                diagnostics.append(DiagnosticRecord(
+                    category="undefined_macro",
+                    raw_message=stripped,
+                    candidate_id=candidate_id,
+                    invocation_id=invocation_id,
+                    recovery_class="auto_define",
+                ))
+            continue
+
+        # Match syntax errors / keyword conflicts (non-%Error lines)
+        if "syntax error" in stripped.lower() or ("unexpected" in stripped.lower() and "expecting" in stripped.lower()):
+            cat = _classify_verilator_category(stripped, repo_root)
+            if cat == "unknown":
+                cat = "syntax_error"
+            file, line_num, col_num = _parse_verilator_error_location(stripped, repo_root)
+            source_ctx = _extract_source_context(log_text, file, line_num, repo_root)
+
+            key = ("syntax_error", file, line_num, col_num, stripped)
+            if key not in seen:
+                seen.add(key)
+                diagnostics.append(DiagnosticRecord(
+                    category=cat,
+                    raw_message=stripped,
+                    candidate_id=candidate_id,
+                    invocation_id=invocation_id,
+                    file=file,
+                    line=line_num,
+                    column=col_num,
+                    source_context=source_ctx,
+                    recovery_class="manual_edit",
+                ))
+            continue
+
+        # Match source ordering / forward-reference errors
+        if ("reference to" in stripped.lower() and ("before" in stripped.lower() or "unresolved" in stripped.lower())):
+            file, line_num, col_num = _parse_verilator_error_location(stripped, repo_root)
+            source_ctx = _extract_source_context(log_text, file, line_num, repo_root)
+            key = ("source_ordering", file, line_num, col_num, stripped)
+            if key not in seen:
+                seen.add(key)
+                diagnostics.append(DiagnosticRecord(
+                    category="source_ordering",
+                    raw_message=stripped,
+                    candidate_id=candidate_id,
+                    invocation_id=invocation_id,
+                    file=file,
+                    line=line_num,
+                    column=col_num,
+                    source_context=source_ctx,
+                    recovery_class="auto_add_file",
+                ))
+            continue
+
+        # Match parameter / port mismatch errors
+        if ("parameter" in stripped.lower() and ("mismatch" in stripped.lower() or "not found" in stripped.lower() or "can't resolve" in stripped.lower())) or \
+           ("port" in stripped.lower() and ("mismatch" in stripped.lower() or "width" in stripped.lower() or "direction" in stripped.lower())):
+            file, line_num, col_num = _parse_verilator_error_location(stripped, repo_root)
+            source_ctx = _extract_source_context(log_text, file, line_num, repo_root)
+            key = ("parameter_port_mismatch", file, line_num, col_num, stripped)
+            if key not in seen:
+                seen.add(key)
+                diagnostics.append(DiagnosticRecord(
+                    category="parameter_port_mismatch",
+                    raw_message=stripped,
+                    candidate_id=candidate_id,
+                    invocation_id=invocation_id,
+                    file=file,
+                    line=line_num,
+                    column=col_num,
+                    source_context=source_ctx,
+                    recovery_class="manual_edit",
+                ))
+            continue
+
+        # Match unsupported language construct / future validation failures
+        if ("future validation" in stripped.lower() or ("unhandled" in stripped.lower() and ("feature" in stripped.lower() or "construct" in stripped.lower() or "sv" in stripped.lower())) or ("sv_2012" in stripped.lower() or "sv_2017" in stripped.lower() or "sv_2005" in stripped.lower())):
+            cat = _classify_verilator_category(stripped, repo_root)
+            if cat == "unknown":
+                cat = "unsupported_language_construct"
+            file, line_num, col_num = _parse_verilator_error_location(stripped, repo_root)
+            source_ctx = _extract_source_context(log_text, file, line_num, repo_root)
+            key = ("unsupported_language_construct", file, line_num, col_num, stripped)
+            if key not in seen:
+                seen.add(key)
+                diagnostics.append(DiagnosticRecord(
+                    category=cat,
+                    raw_message=stripped,
+                    candidate_id=candidate_id,
+                    invocation_id=invocation_id,
+                    file=file,
+                    line=line_num,
+                    column=col_num,
+                    source_context=source_ctx,
+                    recovery_class="manual_edit",
+                ))
+            continue
+
+        # Match vendor IP dependency errors — require specific vendor names
+        vendor_m = re.search(
+            r"(?:file|module|reference|instance)\s+(?:contains|for|in)?\s*['\"]?(\S*(?:intel|xilinx|altera|nvidia|quartus|vivado|ip_core)\S*)['\"]?",
+            stripped.lower(),
+        )
+        if vendor_m:
+            vendor_name = vendor_m.group(1)
+            key = ("vendor_ip_dependency", vendor_name, None, None, stripped)
+            if key not in seen:
+                seen.add(key)
+                diagnostics.append(DiagnosticRecord(
+                    category="vendor_ip_dependency",
+                    raw_message=stripped,
+                    candidate_id=candidate_id,
+                    invocation_id=invocation_id,
+                    recovery_class="fallback",
+                ))
+            continue
+
+    if not diagnostics:
+        for line in log_text.splitlines():
+            stripped = line.strip()
+            lower = stripped.lower()
+            if ("error" in lower and not any(token in lower for token in (
+                "exiting due to", "error count", "compile failed",
+                "elaborate failed", "lint failed",
+            ))):
+                diagnostics.append(DiagnosticRecord(
+                    category="unknown", raw_message=stripped,
+                    candidate_id=candidate_id, invocation_id=invocation_id,
+                    recovery_class="none",
+                ))
+                break
+    return diagnostics
+
+
 def compile_incremental(
     repo_root: str,
     top_module: str,
@@ -1507,6 +2211,7 @@ def compile_incremental(
     max_iterations: int = 20,
     timeout: int = 300,
     context: RunContext | None = None,
+    invocations: Optional[List["CandidateInvocationRecord"]] = None,
 ) -> Tuple[int, str, List[str], Set[str], List[str]]:
     """
     Incrementally build the file list by starting with the top module
@@ -1605,7 +2310,7 @@ def compile_incremental(
 
         print_blue(f"[INCREMENTAL] Files: {', '.join(current_files)}")
 
-        rc, output = _run(cmd, repo_root, timeout)
+        rc, output = _run(cmd, repo_root, timeout, invocations=invocations)
         last_log = output
 
         # Check for SystemVerilog keyword conflicts on first iteration
@@ -1630,7 +2335,7 @@ def compile_incremental(
                         module_graph,
                     )
                     print_blue(f"[INCREMENTAL] Retrying with Verilog mode")
-                    rc, output = _run(cmd, repo_root, timeout)
+                    rc, output = _run(cmd, repo_root, timeout, invocations=invocations)
                     last_log = output
 
         # Check if compilation is actually successful (rc==0 AND no errors in output)

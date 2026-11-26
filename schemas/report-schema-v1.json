@@ -1,0 +1,241 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ProcessorCI Discover Report v1.0",
+  "description": "Machine-readable schema for the discovery report produced by ProcessorCI Discover.  report_schema_version is independent of the canonical config schema_version.",
+  "type": "object",
+  "required": ["report_schema_version", "repo_name", "candidates"],
+  "properties": {
+    "report_schema_version": {
+      "type": "string",
+      "enum": ["1.0"],
+      "description": "Version of this report schema."
+    },
+    "repo_name": {
+      "type": "string",
+      "description": "Name of the processor repository."
+    },
+    "repository_url": {
+      "type": "string",
+      "description": "The original Git URL that was cloned."
+    },
+    "schema_version": {
+      "type": "string",
+      "description": "Canonical config schema version (e.g. \"2.0\").  Independent of report_schema_version."
+    },
+    "candidates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["top_module", "candidate_id"],
+        "properties": {
+          "top_module": {
+            "type": ["string", "null"],
+            "description": "The candidate module name."
+          },
+          "top_file": {
+            "type": ["string", "null"],
+            "description": "Source file where top_module is declared."
+          },
+          "roles": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Provenance roles: requested, first_heuristic, fallback."
+          },
+          "heuristic_rank": {
+            "type": "integer",
+            "description": "Heuristic rank (1 = best)."
+          },
+          "status": {
+            "type": "string",
+            "enum": ["compilation_success", "failure", "partial", "inconclusive"],
+            "description": "Build status of this candidate."
+          },
+          "files": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "include_dirs": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "extra_flags": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "parameters": { "type": "object" },
+          "build_context": { "type": "object" },
+          "compile_command": {
+            "oneOf": [
+              { "type": "array", "items": { "type": "string" } },
+              { "type": "string" }
+            ]
+          },
+          "exit_code": {
+            "type": ["integer", "null"]
+          },
+          "errors": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "log_file": {
+            "type": ["string", "null"]
+          },
+          "candidate_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Deterministic SHA-256 of the normalized candidate identity."
+          },
+          "invocations": {
+            "type": "array",
+            "items": { "$ref": "#/definitions/candidate_invocation_record" },
+            "description": "Ordered list of tool-invocation records for this candidate."
+          },
+          "diagnostics": {
+            "type": "array",
+            "items": { "$ref": "#/definitions/diagnostic_record" },
+            "description": "Structured diagnostic records extracted from tool errors."
+          }
+        }
+      },
+      "description": "All candidate configs explored during discovery."
+    },
+    "successful_candidate": {
+      "oneOf": [
+        { "$ref": "#/properties/candidates/items" },
+        { "type": "null" }
+      ],
+      "description": "The candidate that produced a working config, if any."
+    },
+    "output_json": {
+      "type": ["object", "null"],
+      "description": "The final config/<repo_name>.json payload."
+    },
+    "provenance": {
+      "type": "object",
+      "properties": {
+        "discover_version": {
+          "type": "string",
+          "description": "Discover package version used to generate this report."
+        },
+        "repository_revision": {
+          "type": ["string", "null"]
+        },
+        "repository_dirty": {
+          "type": ["boolean", "null"]
+        },
+        "tool_versions": { "type": "object" }
+      }
+    }
+  },
+  "definitions": {
+    "candidate_invocation_record": {
+      "type": "object",
+      "required": ["command", "invocation_id", "exit_code", "outcome", "reason"],
+      "properties": {
+        "command": {
+          "type": "string",
+          "description": "Tool command name (e.g. \"verilator\", \"ghdl\")."
+        },
+        "invocation_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Deterministic SHA-256 of the normalized invocation."
+        },
+        "argv": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Exact argument vector passed to the tool (evidence of what was run)."
+        },
+        "replay_argv": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Normalized argv with transient workdir paths replaced by __WORKDIR__. Suitable for replay."
+        },
+        "input_files": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Repo-relative input file paths."
+        },
+        "source_files": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Ordered source snapshot used by this invocation, including elaboration."
+        },
+        "include_dirs": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "invocation_index": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "One-based order within a candidate; zero only for standalone records."
+        },
+        "replay_fingerprint": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "raw_log": {
+          "type": "string",
+          "description": "Captured stdout/stderr from the tool invocation."
+        },
+        "exit_code": {
+          "type": ["integer", "null"]
+        },
+        "outcome": {
+          "type": "string",
+          "enum": ["success", "failure", "timeout", "skipped", "unavailable", "interrupted"],
+          "description": "Outcome label for this invocation.  \"unavailable\" when the executable is not found; \"interrupted\" when the subprocess was killed by an external signal (e.g. Ctrl-C)."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Explanation, especially for skipped invocations."
+        }
+      }
+    },
+    "diagnostic_record": {
+      "type": "object",
+      "required": ["category", "raw_message", "recovery_class"],
+      "properties": {
+        "category": {
+          "type": "string",
+          "description": "High-level classification of the diagnostic."
+        },
+        "raw_message": {
+          "type": "string",
+          "description": "Original error/warning line from the tool."
+        },
+        "candidate_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The candidate_id this diagnostic belongs to."
+        },
+        "invocation_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The invocation_id that produced this diagnostic."
+        },
+        "file": {
+          "type": ["string", "null"],
+          "description": "Source file path (repo-relative) referenced by the diagnostic."
+        },
+        "line": {
+          "type": ["integer", "null"],
+          "description": "Line number within file."
+        },
+        "column": {
+          "type": ["integer", "null"],
+          "description": "Column number within line."
+        },
+        "source_context": {
+          "type": ["string", "null"],
+          "maxLength": 512,
+          "description": "Short source snippet around the diagnostic."
+        },
+        "recovery_class": {
+          "type": "string",
+          "description": "Heuristic recovery class."
+        }
+      }
+    }
+  }
+}

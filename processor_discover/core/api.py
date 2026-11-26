@@ -1,6 +1,306 @@
 from dataclasses import dataclass, field
+from hashlib import sha256
+import re
 from pathlib import Path
 from typing import List, Optional, Dict, Any
+
+
+def compute_candidate_id(
+    top_module: Optional[str],
+    top_file: Optional[str],
+    files: List[str],
+    include_dirs: List[str],
+    extra_flags: List[str],
+    parameters: Dict[str, Any],
+    build_context: Dict[str, Any],
+    repo_root: Optional[str] = None,
+) -> str:
+    """Return a deterministic 64-char hex SHA-256 ID for a candidate.
+
+    The ID is stable across checkout roots (when ``repo_root`` is provided)
+    and changes when the build context changes.  Source-file order is
+    preserved — two candidates with the same files in different order get
+    different IDs — while ``include_dirs`` are sorted so that include-order
+    does not affect identity.
+
+    When *repo_root* is provided, *files*, *include_dirs*, and *top_file* are
+    normalised to be relative to that root, making the ID portable across
+    different checkout locations.
+    """
+    import json
+    from pathlib import Path
+
+    if repo_root is not None:
+        root = Path(repo_root).resolve()
+
+        def _rel(p: str) -> str:
+            try:
+                full = Path(p)
+                if full.is_absolute():
+                    return str(full.relative_to(root))
+                return p
+            except ValueError:
+                return p
+
+        files = [_rel(f) for f in files]
+        include_dirs = [_rel(d) for d in include_dirs]
+        if top_file is not None:
+            top_file = _rel(top_file)
+
+    payload = {
+        "top_module": top_module,
+        "top_file": top_file,
+        "files": files,
+        "include_dirs": sorted(include_dirs),
+        "extra_flags": extra_flags,
+        "parameters": json.dumps(parameters, sort_keys=True, default=str),
+        "build_context": json.dumps(build_context, sort_keys=True, default=str),
+    }
+    canonical = json.dumps(payload, sort_keys=True, default=str)
+    return sha256(canonical.encode("utf-8")).hexdigest()
+
+
+# Patterns that match transient tool workdir arguments that must be
+# normalised (replaced with a placeholder) for replay and invocation-id
+# stability.  Kept here so both the dataclass and the hashing code share
+# one source of truth.  Each entry is a 3-tuple:
+#   (full-line-match-regex, replacement-string, short-match-regex)
+# The third element mirrors the ``_WORKDIR_RE`` compiled pattern in
+# ``ghdl_runner.py`` so that both modules stay in sync.
+_WORKDIR_PATTERNS: list[tuple[str, str, str]] = [
+    (r"^--workdir=.*?ghdl_work_.+", "--workdir=__WORKDIR__", r"^--workdir=.*?ghdl_work_.+"),
+]
+
+
+def _normalize_argv(argv: List[str]) -> List[str]:
+    """Return *argv* with transient workdir arguments replaced by their replay form.
+
+    Each entry in ``_WORKDIR_PATTERNS`` is a 3-tuple::
+
+        (full-line-match, replacement, short-match)
+
+    where *full-line-match* is the primary regex used to test whether an argument
+    is a transient workdir argument, and *replacement* is the string that replaces
+    it.  The third element (a short match pattern) is for the benefit of runners
+    that need a lightweight regex (see ``ghdl_runner._WORKDIR_RE``).
+
+    This produces a *replay argv* — stable across runs — while the original
+    argv (evidence of the exact command executed) is kept in the ``argv`` field.
+    """
+    normalized: List[str] = []
+    for arg in argv:
+        for pattern, replacement, _short in _WORKDIR_PATTERNS:
+            if re.match(pattern, arg):
+                normalized.append(replacement)
+                break
+        else:
+            normalized.append(arg)
+    return normalized
+
+
+def compute_invocation_id(
+    command: str,
+    argv: List[str],
+    input_files: List[str],
+    raw_log: str,
+    exit_code: Optional[int],
+    outcome: str,
+) -> str:
+    """Return a deterministic 64-char hex SHA-256 ID for an invocation.
+
+    The ID is based on the full set of invocation data, so that
+    identical invocations across runs produce the same ID.
+
+    Transient workdir paths (e.g. ``--workdir=/tmp/ghdl_work_…``) in
+    *argv* are replaced by ``__WORKDIR__`` before hashing, so the ID
+    remains stable across different temp roots.  The original argv is
+    preserved in the record and used as-is for evidence.
+    """
+    import json
+
+    normalized_argv = _normalize_argv(argv)
+
+    payload = {
+        "command": command,
+        "argv": normalized_argv,
+        "input_files": input_files,
+        "raw_log": raw_log,
+        "exit_code": exit_code,
+        "outcome": outcome,
+    }
+    canonical = json.dumps(payload, sort_keys=True, default=str)
+    return sha256(canonical.encode("utf-8")).hexdigest()
+
+
+@dataclass
+class CandidateInvocationRecord:
+    """Captures a single tool invocation for one candidate.
+
+    Fields
+    ------
+    command : str
+        Human-readable command name (e.g. "verilator", "ghdl analyze").
+    argv : list[str]
+        **Exact** argument vector passed to the subprocess (evidence of
+        what was actually run — unmodified, including transient workdir
+        paths).
+    replay_argv : list[str]
+        Normalised argv with transient workdir paths replaced by their
+        replay form (e.g. ``--workdir=__WORKDIR__``).  Suitable for replay
+        on a different machine because it does not refer to deleted temp
+        directories.  The user must substitute a writable temp directory
+        and set CWD to the repo root before replaying.
+    input_files : list[str]
+        Repo-relative input file paths extracted from argv (source files, etc.).
+    source_files : list[str]
+        Full snapshot of source files used for this invocation, recorded
+        at the time of execution.  For analyze, this is the same as
+        ``input_files``; for elaborate, this captures all previously
+        analyzed files plus the top entity.
+    include_dirs : list[str]
+        Include directories passed to the tool for this invocation,
+        recorded at the time of execution.
+    raw_log : str
+        Captured stdout/stderr from the subprocess.
+    exit_code : int | None
+        Process exit code, or ``None`` when not available.
+    outcome : str
+        One of "success", "failure", "timeout", "skipped".
+    reason : str
+        Explanation for the outcome (empty string when not applicable).
+        Especially useful for "skipped" invocations.
+    invocation_id : str
+        Within a CandidateResult, deterministic SHA-256 of candidate_id and
+        invocation_index; identical retries remain individually addressable.
+    replay_fingerprint : str
+        Content fingerprint of the normalized replay command and result.
+    invocation_index : int
+        One-based, per-candidate index assigned during CandidateResult creation.
+        Guarantees every invocation record has a unique ``(candidate_id,
+        invocation_index)`` pair even when content hashes collide on
+        identical retries.
+    """
+
+    command: str = ""
+    argv: List[str] = field(default_factory=list)
+    replay_argv: List[str] = field(default_factory=list)
+    input_files: List[str] = field(default_factory=list)
+    source_files: List[str] = field(default_factory=list)
+    include_dirs: List[str] = field(default_factory=list)
+    raw_log: str = ""
+    exit_code: Optional[int] = None
+    outcome: str = "skipped"
+    reason: str = ""
+    invocation_id: str = ""
+    replay_fingerprint: str = ""
+    invocation_index: int = 0
+
+    def __post_init__(self) -> None:
+        # When replay_argv is not supplied, derive it from the exact argv.
+        if not self.replay_argv and self.argv:
+            self.replay_argv = _normalize_argv(self.argv)
+        if not self.replay_fingerprint:
+            self.replay_fingerprint = compute_invocation_id(
+                self.command,
+                self.replay_argv,  # use normalised argv for stable ID
+                self.input_files,
+                self.raw_log,
+                self.exit_code,
+                self.outcome,
+            )
+        if not self.invocation_id:
+            self.invocation_id = self.replay_fingerprint
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "command": self.command,
+            "argv": self.argv,
+            "replay_argv": self.replay_argv,
+            "input_files": self.input_files,
+            "source_files": self.source_files,
+            "include_dirs": self.include_dirs,
+            "raw_log": self.raw_log,
+            "exit_code": self.exit_code,
+            "outcome": self.outcome,
+            "reason": self.reason,
+            "invocation_id": self.invocation_id,
+            "replay_fingerprint": self.replay_fingerprint,
+            "invocation_index": self.invocation_index,
+        }
+
+
+SOURCE_CONTEXT_MAX = 512
+
+
+@dataclass
+class DiagnosticRecord:
+    """A structured diagnostic extracted from a tool's error output.
+
+    Fields
+    ------
+    category : str
+        High-level classification of the diagnostic.  One of:
+        ``missing_module``, ``missing_entity``, ``missing_include``,
+        ``missing_package``, ``missing_port``, ``syntax_error``,
+        ``undefined_macro``, ``tool_failure``, ``unknown``,
+        ``source_ordering``, ``parameter_port_mismatch``,
+        ``unsupported_language_construct``, ``vendor_ip_dependency``.
+    raw_message : str
+        The original error / warning line emitted by the tool.
+    candidate_id : str
+        The ``candidate_id`` of the ``CandidateResult`` this diagnostic
+        belongs to.  Filled automatically in ``__post_init__`` when empty.
+    invocation_id : str
+        The invocation ID that produced this diagnostic.  Empty when the
+        diagnostic spans multiple invocations.
+    file : str | None
+        Source file path (relative to repo root) referenced by the
+        diagnostic, or ``None`` when not specified.
+    line : int | None
+        Line number within *file*, or ``None``.
+    column : int | None
+        Column number within *line*, or ``None``.
+    source_context : str | None
+        A short snippet of source code around the diagnostic location,
+        bounded to :data:`SOURCE_CONTEXT_MAX` characters.  Empty strings
+        are normalised to ``None``.
+    recovery_class : str
+        Heuristic recovery class.  One of:
+        ``auto_add_file``, ``auto_add_include_dir``, ``manual_edit``,
+        ``auto_define``, ``fallback``, ``none``.
+    """
+
+    category: str = "unknown"
+    raw_message: str = ""
+    candidate_id: str = ""
+    invocation_id: str = ""
+    file: Optional[str] = None
+    line: Optional[int] = None
+    column: Optional[int] = None
+    source_context: Optional[str] = None
+    recovery_class: str = "none"
+
+    def __post_init__(self) -> None:
+        if self.source_context and len(self.source_context) > SOURCE_CONTEXT_MAX:
+            self.source_context = self.source_context[:SOURCE_CONTEXT_MAX]
+        if self.source_context == "":
+            self.source_context = None
+        if not self.candidate_id:
+            # Will be set by the runner after the candidate_id is known.
+            pass
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "category": self.category,
+            "raw_message": self.raw_message,
+            "candidate_id": self.candidate_id,
+            "invocation_id": self.invocation_id,
+            "file": self.file,
+            "line": self.line,
+            "column": self.column,
+            "source_context": self.source_context,
+            "recovery_class": self.recovery_class,
+        }
 
 
 @dataclass
@@ -27,6 +327,8 @@ class CandidateResult:
         Compiler / simulator flags applied.
     parameters : dict[str, Any]
         Any simulator-specific parameters.
+    build_context : dict[str, Any]
+        Build context (e.g. target, flags).
     compile_command : list[str] | str
         The last compilation command run, or an empty string if none ran.
     exit_code : int | None
@@ -35,6 +337,17 @@ class CandidateResult:
         Raw error / diagnostic strings extracted from the simulator log.
     log_path : str | None
         Path to the full log file written to disk (``None`` when not saved).
+    invocations : list[CandidateInvocationRecord]
+        Ordered tool-invocation records (one per subprocess call or early-failure).
+    candidate_id : str
+        Deterministic SHA-256 of the normalized candidate identity (Phase 2A).
+        Computed automatically on construction when empty.
+    repo_root : str | None
+        Absolute path of the repository root at discovery time.  Used to
+        normalise file paths so the same repository checked out at different
+        locations produces one stable ``candidate_id``.
+    diagnostics : list[DiagnosticRecord]
+        Structured diagnostic records extracted from tool errors (Phase 2B).
     """
 
     top_module: Optional[str] = None
@@ -51,6 +364,28 @@ class CandidateResult:
     exit_code: Optional[int] = None
     errors: List[str] = field(default_factory=list)
     log_path: Optional[str] = None
+    invocations: List[CandidateInvocationRecord] = field(default_factory=list)
+    candidate_id: str = ""
+    repo_root: Optional[str] = None
+    diagnostics: List[DiagnosticRecord] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if not self.candidate_id:
+            self.candidate_id = compute_candidate_id(
+                self.top_module,
+                self.top_file,
+                self.files,
+                self.include_dirs,
+                self.extra_flags,
+                self.parameters,
+                self.build_context,
+                repo_root=self.repo_root,
+            )
+        for index, invocation in enumerate(self.invocations, 1):
+            invocation.invocation_index = index
+            invocation.invocation_id = sha256(
+                f"{self.candidate_id}:{index}".encode("utf-8")
+            ).hexdigest()
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -68,6 +403,10 @@ class CandidateResult:
             "exit_code": self.exit_code,
             "errors": self.errors,
             "log_file": self.log_path,
+            "invocations": [i.to_dict() for i in self.invocations],
+            "candidate_id": self.candidate_id,
+            "repo_root": self.repo_root,
+            "diagnostics": [d.to_dict() for d in self.diagnostics],
         }
 
 
@@ -81,8 +420,11 @@ class DiscoveryReport:
         Name of the processor repository (used as config key).
     repository_url : str
         The original Git URL that was cloned.
+    report_schema_version : str
+        Version of *this* report schema (``"1.0"``), independent of the
+        canonical config schema_version below.
     schema_version : str
-        Output-schema version (e.g. ``"2.0"``).
+        Canonical config schema version (e.g. ``"2.0"``).
     candidates : list[CandidateResult]
         All candidate configs explored during discovery, in order.
     successful_candidate : CandidateResult | None
@@ -94,6 +436,7 @@ class DiscoveryReport:
 
     repo_name: str = ""
     repository_url: str = ""
+    report_schema_version: str = "1.0"
     schema_version: str = "2.0"
     candidates: List[CandidateResult] = field(default_factory=list)
     successful_candidate: Optional[CandidateResult] = None
@@ -102,6 +445,7 @@ class DiscoveryReport:
 
     def to_dict(self) -> Dict[str, Any]:
         return {
+            "report_schema_version": self.report_schema_version,
             "repo_name": self.repo_name,
             "repository_url": self.repository_url,
             "schema_version": self.schema_version,
@@ -183,4 +527,11 @@ class RunContext:
         }
 
 
-__all__ = ["CandidateResult", "DiscoveryReport", "RunContext"]
+__all__ = [
+    "CandidateInvocationRecord",
+    "CandidateResult",
+    "DiscoveryReport",
+    "RunContext",
+    "compute_candidate_id",
+    "compute_invocation_id",
+]
