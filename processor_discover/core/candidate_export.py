@@ -69,6 +69,7 @@ def export_candidates(config_path: str, repo_name: str, url: str, language_versi
             "compile_command": candidate.compile_command,
             "exit_code": candidate.exit_code,
             "errors": list(candidate.errors),
+            "diagnostics": [d.to_dict() for d in candidate.diagnostics] if candidate.diagnostics else [],
             "log_file": candidate.log_path,
             "candidate_id": candidate.candidate_id,
             "validation_gate": {

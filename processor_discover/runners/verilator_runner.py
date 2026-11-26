@@ -1554,8 +1554,39 @@ def _try_module_candidates(
     return best_candidate, best_candidate_deps
 
 
-def _classify_verilator_category(message: str) -> str:
-    """Map a Verilator error message to a diagnostic category."""
+def _classify_verilator_category(message: str, repo_root: Optional[str] = None) -> str:
+    """Map a Verilator error message to a diagnostic category.
+
+    Recognises severity-code prefixes such as ``%Error-MODMISSING:``
+    before falling back to substring matching on the message body.
+    """
+    # 1. Try the %-prefixed severity code first
+    code_m = re.search(r"%Error-(\w+):", message)
+    if code_m:
+        code = code_m.group(1).upper()
+        if code in ("MODMISSING", "MODMISS", "PORT"):
+            return "missing_module"
+        if code in ("PKGMISSING", "PKGMISS"):
+            return "missing_package"
+        if code in ("INCMISSING", "INCMISS"):
+            return "missing_include"
+        if code in ("SYNTAX", "EXPR"):
+            return "syntax_error"
+
+    # 2. Boilerplate / summary lines are NOT structured diagnostics
+    boilerplate = (
+        "exiting due to",
+        "error count",
+        "warning count",
+        "compile failed",
+        "elaborate failed",
+        "lint failed",
+        "verilator C++ compiler",
+        "verilated cpp",
+    )
+    if any(bp in message.lower() for bp in boilerplate):
+        return "unknown"
+
     lower = message.lower()
     if "cannot find file containing module" in lower or "can't resolve module reference" in lower:
         return "missing_module"
@@ -1587,19 +1618,42 @@ def _classify_verilator_recovery(category: str) -> str:
     return "none"
 
 
-def _parse_verilator_error_location(message: str):
+def _normalize_verilator_path(file_path: str, repo_root: Optional[str] = None) -> str:
+    """Convert a Verilator file path to repo-relative."""
+    if not file_path or not repo_root:
+        return file_path
+    # Remove trailing colon/whitespace leftovers
+    file_path = file_path.rstrip(":")
+    # If already repo-relative, return as-is
+    if os.path.isabs(file_path):
+        try:
+            rel = os.path.relpath(file_path, repo_root)
+            if not rel.startswith(".."):
+                return rel
+        except ValueError:
+            pass
+    return file_path
+
+
+def _parse_verilator_error_location(message: str, repo_root: Optional[str] = None):
     """Extract (file, line, col) from a Verilator %Error line.
+
+    Handles both ``%Error: file.sv:23:14: msg`` and
+    ``%Error-CODE: file.sv:23:14: msg`` forms.  Paths are
+    normalised to repo-relative when *repo_root* is provided.
 
     Returns (file, line, col) where line/col are ints or None.
     """
-    # Pattern: %Error: file.sv:23:14: error message
-    m = re.search(r"%Error:\s*(\S+):(\d+):(\d+):\s*", message)
+    # Pattern: %Error[-CODE]: file.sv:23:14: error message
+    m = re.search(r"%Error(?:-\w+)?:\s*(\S+):(\d+):(\d+):\s*", message)
     if m:
-        return m.group(1), int(m.group(2)), int(m.group(3))
+        file_path = _normalize_verilator_path(m.group(1), repo_root)
+        return file_path, int(m.group(2)), int(m.group(3))
     # Pattern: file.sv:23:14: error message (without %Error prefix)
     m = re.search(r"(\S+\.[sv]+h?):(\d+):(\d+):\s*", message)
     if m:
-        return m.group(1), int(m.group(2)), int(m.group(3))
+        file_path = _normalize_verilator_path(m.group(1), repo_root)
+        return file_path, int(m.group(2)), int(m.group(3))
     return None, None, None
 
 
@@ -1653,10 +1707,10 @@ def build_verilator_diagnostics(
     diagnostics: List["DiagnosticRecord"] = []
     seen: set = set()
 
-    # Check for tool failure (process killed, OOM, missing executable)
+    # Check for tool failure (process killed, OOM, missing executable, launch exception)
     # Only match tool-executable lookup failures, not module/file references
     lower_log = log_text.lower()
-    if any(kw in lower_log for kw in ["killed", "out of memory", "oom", "permission denied"]):
+    if any(kw in lower_log for kw in ["killed", "out of memory", "oom", "permission denied"]) or "[exception]" in lower_log:
         # Single tool_failure diagnostic
         key = "tool_failure"
         if key not in seen:
@@ -1676,14 +1730,21 @@ def build_verilator_diagnostics(
         if not stripped:
             continue
 
-        # Match %Error lines
-        if "%Error:" in stripped or ("%Warning:" in stripped and "error" in stripped.lower()):
+        # Match %Error lines (including %Error-CODE: variants)
+        if (
+            bool(re.search(r"%Error(?:-\w+)?\s*:", stripped))
+            or ("%Warning:" in stripped and "error" in stripped.lower())
+        ):
             if "Location of original declaration" in stripped:
                 continue  # Skip location reference lines
 
-            category = _classify_verilator_category(stripped)
+            category = _classify_verilator_category(stripped, repo_root)
+            # Skip boilerplate / summary lines that classify as unknown
+            if category == "unknown":
+                continue
+
             recovery = _classify_verilator_recovery(category)
-            file, line_num, col_num = _parse_verilator_error_location(stripped)
+            file, line_num, col_num = _parse_verilator_error_location(stripped, repo_root)
             source_ctx = _extract_source_context(log_text, file, line_num, repo_root)
 
             key = (file, line_num, col_num, stripped)
@@ -1779,12 +1840,12 @@ def build_verilator_diagnostics(
                 ))
             continue
 
-        # Match syntax errors / keyword conflicts
+        # Match syntax errors / keyword conflicts (non-%Error lines)
         if "syntax error" in stripped.lower() or ("unexpected" in stripped.lower() and "expecting" in stripped.lower()):
-            cat = _classify_verilator_category(stripped)
+            cat = _classify_verilator_category(stripped, repo_root)
             if cat == "unknown":
                 cat = "syntax_error"
-            file, line_num, col_num = _parse_verilator_error_location(stripped)
+            file, line_num, col_num = _parse_verilator_error_location(stripped, repo_root)
             source_ctx = _extract_source_context(log_text, file, line_num, repo_root)
 
             key = ("syntax_error", file, line_num, col_num, stripped)

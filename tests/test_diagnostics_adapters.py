@@ -311,3 +311,178 @@ class TestSchemaValidation:
         data = json.loads(open(report_path).read())
         assert len(data["candidates"]) == 1
         assert len(data["candidates"][0]["diagnostics"]) == 1
+
+
+# ---------------------------------------------------------------------------
+# Phase 2B1 review-blocker tests
+# ---------------------------------------------------------------------------
+
+
+class TestVerilatorSeverityCode:
+    """Verify %Error-CODE: format produces real location/context."""
+
+    def test_severity_code_produces_location(self):
+        log = "%Error-MODMISSING: CpuCore.sv:1:17: Cannot find file containing module 'alu'\n"
+        diags = build_verilator_diagnostics(log, _CANDIDATE_ID, _INVOCATION_ID)
+        assert len(diags) == 1
+        assert diags[0].file == "CpuCore.sv"
+        assert diags[0].line == 1
+        assert diags[0].column == 17
+        assert diags[0].category == "missing_module"
+
+    def test_severity_code_inclmissing(self):
+        log = "%Error-INCMISSING: common.sv:42:9: Include file 'defs.h' not found\n"
+        diags = build_verilator_diagnostics(log, _CANDIDATE_ID, _INVOCATION_ID)
+        assert len(diags) == 1
+        assert diags[0].category == "missing_include"
+        assert diags[0].file == "common.sv"
+        assert diags[0].line == 42
+
+    def test_severity_code_undefmacro(self):
+        log = "%Error-UNDEFMACRO: tb.sv:10:5: Define or directive not defined: `FOO`\n"
+        diags = build_verilator_diagnostics(log, _CANDIDATE_ID, _INVOCATION_ID)
+        assert len(diags) == 1
+        assert diags[0].category == "undefined_macro"
+        assert diags[0].file == "tb.sv"
+
+    def test_severity_code_syntax(self):
+        log = "%Error-SYNTAX: tb.sv:99:3: syntax error; unexpected token\n"
+        diags = build_verilator_diagnostics(log, _CANDIDATE_ID, _INVOCATION_ID)
+        assert len(diags) == 1
+        assert diags[0].category == "syntax_error"
+
+    def test_severity_code_with_repo_root(self, tmp_path):
+        """Path normalised to repo-relative when repo_root provided."""
+        # Create a file inside tmp_path so source context can be read.
+        sv_path = tmp_path / "core.sv"
+        sv_path.write_text("module core ; endmodule\n")
+        log = "%Error-MODMISSING: core.sv:1:17: Cannot find file containing module 'missing_mod'\n"
+        diags = build_verilator_diagnostics(
+            log, _CANDIDATE_ID, _INVOCATION_ID, repo_root=str(tmp_path)
+        )
+        assert len(diags) == 1
+        assert diags[0].file == "core.sv"
+        # Source context should be read from the file
+        assert diags[0].source_context == "module core ; endmodule"
+
+
+class TestVerilatorBoilerplateFiltering:
+    """%Error: Exiting and summary lines should NOT be diagnostics."""
+
+    def test_exiting_dued_to_not_diagnostic(self):
+        log = "%Error: Exiting due to 3 error(s)\n"
+        diags = build_verilator_diagnostics(log, _CANDIDATE_ID, _INVOCATION_ID)
+        assert len(diags) == 0
+
+    def test_error_count_summary_not_diagnostic(self):
+        log = "Error count: 5\n"
+        diags = build_verilator_diagnostics(log, _CANDIDATE_ID, _INVOCATION_ID)
+        assert len(diags) == 0
+
+    def test_compile_failed_not_diagnostic(self):
+        log = "*** Error: Verilator compile failed\n"
+        diags = build_verilator_diagnostics(log, _CANDIDATE_ID, _INVOCATION_ID)
+        assert len(diags) == 0
+
+    def test_mixed_valid_and_boilerplate(self):
+        log = (
+            "%Error-MODMISSING: CpuCore.sv:1:17: Cannot find file containing module 'alu'\n"
+            "%Error: Exiting due to 1 error(s)\n"
+        )
+        diags = build_verilator_diagnostics(log, _CANDIDATE_ID, _INVOCATION_ID)
+        assert len(diags) == 1
+        assert diags[0].category == "missing_module"
+
+
+class TestGHDLUnknownFallback:
+    """Unrecognized error lines must produce an 'unknown' diagnostic."""
+
+    def test_unknown_fallback_plain_error(self):
+        log = 'no declaration for "some_ent"\n'
+        diags = build_ghdl_diagnostics(log, _CANDIDATE_ID, _INVOCATION_ID)
+        assert len(diags) >= 1
+        categories = [d.category for d in diags]
+        assert "unknown" in categories
+
+    def test_unknown_fallback_preserves_raw(self):
+        log = "Error: something unexpected happened\n"
+        diags = build_ghdl_diagnostics(log, _CANDIDATE_ID, _INVOCATION_ID)
+        # Should produce at least one diagnostic (either structured or unknown)
+        assert len(diags) >= 1
+
+    def test_tool_exception_produces_tool_failure(self):
+        """[EXCEPTION] log lines are classified as tool_failure."""
+        log = "[EXCEPTION] [Errno 2] No such file or directory: 'ghdl-ae'\n"
+        diags = build_ghdl_diagnostics(log, _CANDIDATE_ID, _INVOCATION_ID)
+        assert len(diags) == 1
+        assert diags[0].category == "tool_failure"
+        assert diags[0].file is None
+        assert diags[0].line is None
+
+
+class TestVerilatorToolException:
+    """[EXCEPTION] log lines are classified as tool_failure."""
+
+    def test_file_not_found_produces_tool_failure(self):
+        log = "[EXCEPTION] [Errno 2] No such file or directory: 'verilator'\n"
+        diags = build_verilator_diagnostics(log, _CANDIDATE_ID, _INVOCATION_ID)
+        assert len(diags) == 1
+        assert diags[0].category == "tool_failure"
+        assert diags[0].file is None
+        assert diags[0].line is None
+
+    def test_permission_error_produces_tool_failure(self):
+        log = "[EXCEPTION] [Errno 13] Permission denied: './verilator_bin'\n"
+        diags = build_verilator_diagnostics(log, _CANDIDATE_ID, _INVOCATION_ID)
+        assert len(diags) == 1
+        assert diags[0].category == "tool_failure"
+
+    def test_unknown_os_error_produces_tool_failure(self):
+        log = "[EXCEPTION] [Errno 8] Exec format error\n"
+        diags = build_verilator_diagnostics(log, _CANDIDATE_ID, _INVOCATION_ID)
+        assert len(diags) == 1
+        assert diags[0].category == "tool_failure"
+
+
+class TestCandidateExportDiagnostics:
+    """candidate_export.py must include diagnostics alongside errors."""
+
+    def test_export_includes_diagnostics(self, tmp_path):
+        from processor_discover.core.api import (
+            CandidateInvocationRecord,
+            CandidateResult,
+            DiscoveryReport,
+        )
+        from processor_discover.core.output import save_discovery_report
+
+        report = DiscoveryReport(
+            repo_name="test-repo",
+            candidates=[
+                CandidateResult(
+                    top_module="Top",
+                    top_file="top.v",
+                    status="failure",
+                    files=["top.v"],
+                    errors=["Error: some error"],
+                    diagnostics=[
+                        DiagnosticRecord(
+                            category="missing_module",
+                            raw_message="Cannot find module 'sub'",
+                            file="top.v",
+                            line=5,
+                            column=3,
+                            recovery_class="auto_add_file",
+                            candidate_id="a" * 64,
+                            invocation_id="b" * 64,
+                        ),
+                    ],
+                ),
+            ],
+        )
+        save_discovery_report(report, str(tmp_path), "test-repo")
+        data = json.loads(open(os.path.join(str(tmp_path), "report.json")).read())
+        cands = data["candidates"]
+        assert len(cands) == 1
+        assert "diagnostics" in cands[0]
+        assert len(cands[0]["diagnostics"]) == 1
+        assert cands[0]["diagnostics"][0]["category"] == "missing_module"

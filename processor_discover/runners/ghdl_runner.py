@@ -1313,9 +1313,9 @@ def build_ghdl_diagnostics(
     diagnostics: List["DiagnosticRecord"] = []
     seen: set = set()
 
-    # Check for tool failure indicators
+    # Check for tool failure indicators (process killed, OOM, missing executable, launch exception)
     lower_log = log_text.lower()
-    if any(kw in lower_log for kw in ["killed", "out of memory", "oom", "permission denied"]):
+    if any(kw in lower_log for kw in ["killed", "out of memory", "oom", "permission denied"]) or "[exception]" in lower_log:
         key = "tool_failure"
         if key not in seen:
             seen.add(key)
@@ -1359,20 +1359,21 @@ def build_ghdl_diagnostics(
                 ))
             continue
 
-        # Fallback: plain error lines (e.g. "no declaration for ...")
-        if "error" in stripped.lower() and ("no declaration for" in stripped.lower() or 'unit "' in stripped.lower() or "missing or unreadable" in stripped.lower() or "syntax error" in stripped.lower()):
-            # Avoid duplicates from structured parsing above
-            if stripped not in seen:
-                seen.add(stripped)
-                category = _classify_ghdl_category(stripped)
-                recovery = _classify_ghdl_recovery(category)
-                diagnostics.append(DiagnosticRecord(
-                    category=category,
-                    raw_message=stripped,
-                    candidate_id=candidate_id,
-                    invocation_id=invocation_id,
-                    recovery_class=recovery,
-                ))
+        # Fallback: plain error lines that don't match structured format.
+        # Catches error-like lines that GHDL emits without the file:line:col:error: format
+        # (e.g. "no declaration for ...") as well as lines containing "error".
+        # All unstructured error lines get "unknown" since we can't extract location info.
+        lower_stripped = stripped.lower()
+        if stripped and any(kw in lower_stripped for kw in ("error", "no declaration", "undefined", "unexpected", "syntax", "missing")) and stripped not in seen:
+            seen.add(stripped)
+            recovery = _classify_ghdl_recovery("unknown")
+            diagnostics.append(DiagnosticRecord(
+                category="unknown",
+                raw_message=stripped,
+                candidate_id=candidate_id,
+                invocation_id=invocation_id,
+                recovery_class=recovery,
+            ))
 
     return diagnostics
 
