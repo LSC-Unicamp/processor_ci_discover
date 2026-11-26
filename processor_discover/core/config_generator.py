@@ -1682,6 +1682,7 @@ def generate_processor_config(
                 successful_candidate=None,
                 output_json=None,
                 repo_root=destination_path,
+                preparation_invocations=preparation_invocations,
             )
             try:
                 save_discovery_report(report, os.path.join(config_path, "discovery", repo_name), repo_name)
@@ -1787,6 +1788,7 @@ def generate_processor_config(
                 successful_candidate=candidate_result if config["discovery"]["has_successful_candidate"] else None,
                 output_json=config,
                 repo_root=destination_path,
+                preparation_invocations=preparation_invocations,
             )
             save_discovery_report(report, os.path.join(config_path, "discovery", repo_name), repo_name)
         except Exception:
