@@ -141,6 +141,7 @@ def test_fusesoc_real_replay_across_two_roots():
         flist_b = repo_b / ".fusesoc_flist"
         assert flist_b.exists()
         flist_lines = [l for l in flist_b.read_text().strip().splitlines() if l.strip()]
+        assert prep_b[0]["artifact_digests"][".fusesoc_flist"] == sha256(flist_b.read_bytes()).hexdigest()
 
         assert data_a["candidates"] and data_b["candidates"]
         assert [c["candidate_id"] for c in data_a["candidates"]] == [
