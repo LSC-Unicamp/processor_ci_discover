@@ -38,7 +38,7 @@ Updated: 2026-11-26. Assigned ORCA worktree `/home/gabcro/orca/workspaces/proces
 
 ## Verified foundation
 
-- Latest accepted slice: `DIS-P2A-021` adds an optional report-level ordered preparation invocation list, preserving candidate invocation IDs and legacy report validity. Red fixture `0fbf5be`, ticket/gate `ee1232e`, assignment `02daf56` and implementation `b8bf09c` are committed. Bender producer wiring and full Phase 2A remain open.
+- Active assignment: `DIS-P2A-022`, ORCA task `task_a84b1b0a0895`, dispatch `ctx_f67a75c17a2b`, OpenCode model `ic-qwen/qwen3.6-35b-a3b-nvfp4` with verified explicit thinking. Scope: Bender producer-to-generic-HDL report handoff in `core/config_generator.py` and `core/output.py`; dependencies red fixture `f05befb` and ticket/gate `3148afd`. Supervisor diff review, focused/full tests, outcome and implementation commit pending. Full Phase 2A remains open.
 
 - Consolidation commit `7cbc713` includes main `e8e480f`, the Phase 2 report branch `ac167b4`, the formerly dirty Verilator timeout fix, a matching GHDL fix and a focused inherited-stdout regression. Independent full suite: 205 passed in 20.69 s.
 - Dirty old Phase 1 work was preserved in stash `stash@{0}` and `/home/gabcro/Code/Processor_CI/coordination/discover-preservation/`. It is superseded by merged Phase 1 implementation and must not be blindly applied. Original nested worktrees remain intact.
