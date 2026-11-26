@@ -187,6 +187,10 @@ class CandidateInvocationRecord:
     output_limit_bytes : int or None
         The configured byte limit that triggered *output_truncated* when
         *output_bytes_seen* exceeds it.
+    cwd : str or None
+        Working directory at the time the invocation was executed.  Used by
+        the Bluespec report adapter to preserve the ``bsc`` working directory
+        so that replay can be performed in the correct context.
     """
 
     command: str = ""
@@ -205,6 +209,7 @@ class CandidateInvocationRecord:
     output_truncated: bool = False
     output_bytes_seen: Optional[int] = None
     output_limit_bytes: Optional[int] = None
+    cwd: Optional[str] = None
 
     def __post_init__(self) -> None:
         # When replay_argv is not supplied, derive it from the exact argv.
@@ -240,6 +245,7 @@ class CandidateInvocationRecord:
             "output_truncated": self.output_truncated,
             "output_bytes_seen": self.output_bytes_seen,
             "output_limit_bytes": self.output_limit_bytes,
+            "cwd": self.cwd,
         }
 
 
