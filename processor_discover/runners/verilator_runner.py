@@ -1597,7 +1597,13 @@ def _classify_verilator_category(message: str, repo_root: Optional[str] = None) 
 
     lower = message.lower()
 
-    if "cannot find file containing module" in lower or "can't resolve module reference" in lower:
+    missing_module = "cannot find file containing module" in lower or "can't resolve module reference" in lower
+    if missing_module and re.search(
+        r"(?:module|reference)\s+['\"](?:intel|xilinx|altera|nvidia|quartus|vivado|ip_core|aldec)[\w./-]*['\"]",
+        lower,
+    ):
+        return "vendor_ip_dependency"
+    if missing_module:
         return "missing_module"
     if "package/class" in lower or "importing from missing package" in lower or "import package not found" in lower:
         return "missing_package"

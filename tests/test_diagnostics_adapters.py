@@ -556,9 +556,10 @@ def test_vendor_ip_dependency():
         "%Error: top.sv:15:6: Cannot find file containing module 'xilinx_pcie'",
         _CANDIDATE_ID, _INVOCATION_ID, "repo_root",
     )
-    # Should match vendor IP pattern
-    assert any(d.category == "vendor_ip_dependency" for d in diags) or \
-           any(d.category == "missing_module" for d in diags)
+    assert len(diags) == 1
+    assert diags[0].category == "vendor_ip_dependency"
+    assert diags[0].recovery_class == "fallback"
+    assert (diags[0].file, diags[0].line, diags[0].column) == ("top.sv", 15, 6)
 
 
 def test_ghdl_source_ordering():
