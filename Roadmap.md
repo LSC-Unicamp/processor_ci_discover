@@ -1,5 +1,7 @@
 # ProcessorCI Discover — Development Roadmap
 
+Project-manager progress tracker: [Discover checklist](docs/project-progress-checklist.md). Update its accepted sub-items and evidence as implementation commits land; keep this roadmap's phase gates open until their full criteria pass.
+
 **Project:** [ProcessorCI Discover](https://github.com/LSC-Unicamp/processor_ci_discover)  
 **Scope:** Discovery, validation, diagnostics, and generation of processor build configurations for the ProcessorCI suite and RV-Bench.  
 **Status:** Phase 1 validated; Phase 2 HDL report/diagnostic foundations consolidated, remaining gates open

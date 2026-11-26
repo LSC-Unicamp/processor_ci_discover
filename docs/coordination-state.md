@@ -1,5 +1,7 @@
 # Discover supervisor state
 
+Project-manager tracker: [project-progress-checklist.md](project-progress-checklist.md). After each accepted Discover increment, update its matching checked sub-item, evidence commit and remaining gate; do not check a phase from partial work or a worker self-report. The current tracker snapshot excludes the uncommitted environment-isolation fixture. Apply risk-based testing policy v3 when recording validation.
+
 ## Testing policy v3 — active supervisor instruction
 
 Follow `/home/gabcro/Code/Processor_CI/coordination/testing-policy-v3.md` for all new work. It supersedes the per-increment full-suite and duplicate supervisor-rerun language in earlier tickets and historical entries below. Before each new Qwen ticket, classify risk as low, medium or high and set a tiny named validation budget. Low-risk internal report/metadata/diagnostic/wiring work gets diff review and zero or one existing targeted test; medium-risk selection/order/command work gets one to three relevant checks; high-risk lifecycle/public compatibility/cross-tool behavior gets focused behavioral checks. Do not run the full Discover suite after every report/evidence increment. Review credible worker evidence and rerun only after code changes, incomplete evidence, a failure requiring diagnosis or a feature checkpoint. Record exact command, tested commit or worktree state, exit status, result and deferred checks. Run a broader suite only at a justified milestone, with representative cores and cross-tool work deferred to integration/release checkpoints.

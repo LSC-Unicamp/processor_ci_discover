@@ -1,0 +1,100 @@
+# Discover project progress checklist
+
+Snapshot: 2026-11-26, accepted implementation baseline `c089650`. Source of scope: [Roadmap](../Roadmap.md), [Phase 2 plan](phase2-implementation-plan.md), [later-phase plan](remaining-implementation-plan.md), and [coordination evidence](coordination-state.md). The uncommitted environment-isolation test in the worktree is **not** counted as accepted progress. The latest broad milestone baseline recorded by the supervisor is 324 passing tests at `5a2e35c`; later focused checks are listed in coordination.
+
+**How to read and maintain this:** `[x]` means the stated, narrow result was accepted at the cited commit. `[ ]` means its acceptance gate remains open, even if some code or tests exist. A checked sub-item never checks its parent phase automatically. After each accepted implementation/feature commit, the Discover supervisor updates the affected item, commit evidence, remaining gate and snapshot HEAD. Use focused feature validation under [testing policy v3](/home/gabcro/Code/Processor_CI/coordination/testing-policy-v3.md); update milestone status only after its full acceptance criteria pass. Do not check an item from worker self-report alone. Keep Inspector outside this work.
+
+## Phase 1 — candidate preservation and compatible output (complete)
+
+- [x] Retain requested, first heuristic and first validation-successful fallback as independently identified candidates, merging duplicate roles and exporting no more than three distinct candidate configs. `7cbc713` consolidation; Phase 1 roadmap gate.
+- [x] Preserve failed and partial source sets, logs, attempt status and candidate history; keep failed candidates out of the usable-config index. `7cbc713`.
+- [x] Keep canonical config schema `2.0`, legacy `march=rv32i` and `two_memory=false` defaults with their provisional meaning. `7cbc713`.
+- [x] Remove Ollama-specific integration from the current core discovery flow and retain focused requested/fallback/no-success regressions. Phase 1 roadmap gate.
+
+## Phase 2A — report, provenance and replay (in progress)
+
+### Accepted pieces
+
+- [x] Version report schema v1 separately from canonical config `2.0`; record candidate/invocation IDs, ordered HDL invocations, exact argv, normalized replay argv, raw logs and explicit outcomes. `7cbc713`; see [Phase 2 readiness](phase2-readiness.md).
+- [x] Preserve ordered Verilator/GHDL source snapshots and a pinned failed Verilator lint replay across two checkout roots. `1ca461f` and pinned replay fixture.
+- [x] Record tool-version `unavailable` explicitly and retain valid stderr version text when stdout is whitespace. `a9e2f30`.
+- [x] Record BSC generation and executed Verilator lint as distinct ordered evidence on success, failure and timeout, including null final exit on timeout; surface report-save errors. `09153b5`.
+- [x] Record an attempted Verilator lint with `unavailable` outcome when BSC succeeded but the executable is missing. `2b911d2`.
+- [x] Capture Chisel SBT/Mill producer attempts and carry ordered retries into saved reports before Verilator lint; save all-generation-failed reports with actual per-command exits and no invented top. `adf2a74`, `32e92a3`, `3f8f05f`.
+- [x] Save Bluespec no-command failure reports and Chisel/Bluespec lint report adapters without publishing a usable config from failed generation. `6bdeb8b`, `43241e2` and associated coordination reviews.
+- [x] Invalidate only the same core's stale canonical config/index entry after failed Chisel, Bluespec or generic HDL validation, preserving sibling entries. `377a1ef`, `18efc8a`, `d133074`.
+- [x] Record repository-relative source-byte digests and explicit missing/escaping source markers in discovery reports. `5585383`.
+- [x] Capture Bender preparation commands and attach ordered preparation evidence to generic HDL, Bluespec and Chisel reports without changing candidate invocation identity. `23c3c4b`, `b8bf09c`, `a5291b4`, `6d0b146`, `5a2e35c`.
+- [x] Capture FuseSoC setup evidence and attach failed setup, independent candidate lint identity, and manifest digest to a schema-valid saved report. `bb61f73`, `c52e87d`.
+- [x] Normalize FuseSoC setup replay inputs across two roots and execute one pinned setup replay, comparing ordered repository-relative source path, type and SHA-256. `699a137`, `9a38dd9`.
+- [x] Record nonnegative monotonic elapsed time for attempted FuseSoC setup commands and exact SHA-256 for written `.fusesoc_flist`. `35ae4c7`, `16837a4`.
+
+### Still required to close Phase 2A
+
+- [ ] Complete report identity and digest rules across **all** success, failed, blocked and no-command output branches; keep transient paths and timestamps out of stable IDs.
+- [ ] Record remaining generator/preparation emitted artifacts and source-to-output mappings, including partial artifacts from failed commands, with stable digest references.
+- [ ] Extend executable replay/effective-input comparison beyond the pinned failed Verilator and one FuseSoC setup case to the supported HDL and generator/preparation paths; retain exact versus normalized argv distinctions.
+- [ ] Demonstrate clean versus dirty source revision provenance, missing tool/version behavior and schema-valid output across every supported language branch at a feature checkpoint.
+- [ ] Complete preparation isolation prerequisites below before treating repository-owned build scripts as safely executable.
+- [ ] Run one justified Phase 2A feature/milestone checkpoint and update the corresponding Roadmap checkbox only when the full 2A contract is met; the 324-test baseline is historical evidence, not proof of these open gates.
+
+## Phase 2B — structured diagnostics (in progress)
+
+- [x] Classify common Verilator/GHDL missing module, include/package, macro, order, parameter/port, unsupported/vendor and tool errors while preserving raw diagnostics. Existing adapter fixtures; `dfe44d0` boundary review.
+- [x] Restrict diagnostic source excerpts to paths inside the pinned checkout, including traversal, absolute outside path and symlink escape cases. `dfe44d0`.
+- [ ] Bind every recognized diagnostic to the exact candidate and invocation, with bounded source context, severity/location and recovery class; retain unknown lines without invented certainty.
+- [ ] Validate one real failed Verilator and GHDL run end to end and audit false-positive categories before checking the Phase 2 diagnostics milestone.
+
+## Phase 2C — lifecycle and resource bounds (in progress)
+
+- [x] Enforce per-command HDL timeout and process-group cleanup, including descendants retaining stdout after the leader exits. `7cbc713`.
+- [x] Bound GHDL and Verilator streamed stdout to 1 MiB with prefix/tail evidence and report-schema `output_limit` plus streamed byte counts. `bf4ff1a`, `76c1a46` and coordination review.
+- [ ] Enforce an overall discovery run deadline and candidate-search stop budget while retaining earlier useful candidates.
+- [ ] Add remaining memory/CPU/output-resource policies and exact stop-reason semantics for interrupted or detached descendants; prove no unvalidated config is published.
+- [ ] Complete Phase 2C feature validation before declaring resource-bounded discovery.
+
+## Phase 2D — repository execution isolation (in progress)
+
+- [x] Build a Bubblewrap command prerequisite that confines harmless scratch writes and rejects checkout/config writes. `6633c75`; **builder only**, not wired into producers.
+- [ ] Finish and accept the inherited-environment allowlist gate. An interrupted supervisor left an uncommitted red fixture in `tests/test_preparation_isolation.py`; it is excluded from completed work.
+- [ ] Prove network-denial policy, explicit allowed paths, symlink/traversal rejection and fail-closed behavior when isolation is unavailable.
+- [ ] Stage pinned sources in a disposable workspace and enforce wall-time/output/resource limits, recording isolation mode and artifacts.
+- [ ] Route Bender, FuseSoC, Chisel and Bluespec repository-owned commands through the bounded adapter without mutating the checkout or central config.
+- [ ] Validate a safe generated RTL output and a malicious outside-write attempt at the assembled feature checkpoint; then decide Phase 2D acceptance.
+
+## Phase 2E — stable CLI and migration (open)
+
+- [ ] Add documented legacy, JSON and text output modes with stable result fields, selected candidate/report paths and distinct exit codes; preserve existing CLI behavior by default.
+- [ ] Keep machine JSON stdout clean and send diagnostics/progress to stderr; distinguish validated, no success, blocked and internal/tool failure.
+- [ ] Compare legacy consumers and add migration checks before changing any production CLI/API contract.
+
+## Phase 3 — deterministic discovery (open; D3-A–H)
+
+- [ ] Publish ranked candidate scores and evidence, while distinguishing CPU tops from SoC, test and FPGA wrappers. `D3-A/B`.
+- [ ] Handle duplicate declarations, parameterized and multi-target repositories without conflating candidates. `D3-C`.
+- [ ] Preserve dependency order; improve include, macro and language-version resolution; prefer trustworthy Bender/FuseSoC manifests with heuristic fallback and remove unverified global defines. `D3-D/E/F`.
+- [ ] Add inspection-only candidate listing and a pinned known-good/known-failing top-selection corpus. `D3-G/H`.
+
+## Phase 4 — unified language and generator behavior (open; D4-A–F)
+
+- [ ] Make Verilog/SV/VHDL and generated Chisel/Bluespec candidates use one comparable candidate, diagnostic and report contract. Existing adapters are partial; `D4-A/C` remains open.
+- [ ] Resolve VHDL library/generic assignments and preserve source-to-generated artifact provenance across all supported producers. `D4-B/D`.
+- [ ] Select targets explicitly in mixed repositories and document the boundary for genuinely mixed-language simulation. `D4-E/F`.
+
+## Phase 5 — consumer compatibility and publication (open; D5-A–F)
+
+- [ ] Compare Discover's effective ordered sources, defaults, parameters and commands with Wrapper and other current consumers before migration. `D5-A/B`; Inspector implementation is outside this work.
+- [ ] Publish a stable versioned API/CLI, deterministic usable-config selection and migration behavior while preserving legacy `2.0` loadability. `D5-C/D`.
+- [ ] Run pinned representative RV-Bench regression/scale at an integration checkpoint, and hand provisional topology/ISA clues to the responsible tools without claiming validated behavior. `D5-E/F`.
+
+## Cross-tool audit deliverables (open; DIS-01–04)
+
+- [ ] `DIS-01`: publish ordered RTL source roles separately from authored `source_files`, exact stage deltas and VHDL-only library proposals after CFG-01/02 effective-job comparison.
+- [ ] `DIS-02`: extract/review typed parameter declarations, catalog bindings, selected build values and preparation recipes without executing unreviewed commands.
+- [ ] `DIS-03`: report provisional top/ISA/clock clues with evidence and uncertainty; never promote `rv32i` or topology defaults to validated facts.
+- [ ] `DIS-04`: publish one reviewed operational core/preset JSON with identity, metadata, selected values and separate generated report references only after neutral contract and consumer comparison gates.
+
+## Deferred scope
+
+- [ ] Phase 6 `D6-A–E`: agent-neutral repair protocol, isolated patch workspace, repeatable revalidation, safeguards and measured repair quality.
+- [ ] Phase 7 `D7-A–D`: multiple CPU implementations, bounded parameter/target sweeps, optional Wrapper-facing port clues and a digest-safe build cache. Optional P3 scope; no current completion claim.
