@@ -149,6 +149,7 @@ def build_discovery_report(
     successful_candidate=None,
     output_json: dict | None = None,
     repo_root: str | None = None,
+    preparation_invocations: list["CandidateInvocationRecord"] | None = None,
 ) -> DiscoveryReport:
     """Build a ``DiscoveryReport`` from the collected candidate results.
 
@@ -168,6 +169,8 @@ def build_discovery_report(
         Absolute path of the repository root.  Used to populate
         provenance information; individual ``CandidateResult`` objects must
         carry their own ``repo_root`` for ``candidate_id`` normalisation.
+    preparation_invocations : list[CandidateInvocationRecord] or None
+        Ordered preparation commands run before candidate selection.
     """
     provenance: dict
     if repo_root:
@@ -180,6 +183,10 @@ def build_discovery_report(
             for invocation in candidate.invocations:
                 for f in invocation.source_files:
                     source_files.append(f)
+        # Include preparation source_files after candidate sources.
+        for inv in preparation_invocations or []:
+            for f in inv.source_files:
+                source_files.append(f)
         provenance = collect_provenance(repo_root, source_files=source_files)
     else:
         provenance = {}
@@ -191,6 +198,7 @@ def build_discovery_report(
         successful_candidate=successful_candidate,
         output_json=output_json,
         provenance=provenance,
+        preparation_invocations=list(preparation_invocations or []),
     )
     return report
 

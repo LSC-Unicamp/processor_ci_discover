@@ -1430,8 +1430,10 @@ def generate_processor_config(
 
     # Handle dependency managers (Bender, FuseSoC, etc.)
     # This must be done BEFORE scanning for files since it fetches external dependencies
+    preparation_evidence: List[Dict[str, Any]] = []
     deps_fetched = _handle_dependency_manager(
-        destination_path, repo_name, top_module_override, run_context.dependency_target
+        destination_path, repo_name, top_module_override, run_context.dependency_target,
+        invocation_evidence=preparation_evidence,
     )
     run_context.cache["dependency_manifest"] = deps_fetched
     if deps_fetched:
@@ -2204,6 +2206,23 @@ def generate_processor_config(
     # Save full discovery report
     try:
         export_candidates(config_path, repo_name, url, language_version_out, run_context.candidates)
+        # Convert Bender preparation evidence to report-level records.
+        preparation_invocations: List[CandidateInvocationRecord] = []
+        for evid in preparation_evidence:
+            preparation_invocations.append(
+                CandidateInvocationRecord(
+                    command=evid.get("command", "bender"),
+                    argv=list(evid.get("argv", [])),
+                    input_files=list(evid.get("input_files", [])),
+                    source_files=list(evid.get("input_files", [])),
+                    include_dirs=list(evid.get("include_dirs", [])),
+                    raw_log=evid.get("raw_log", ""),
+                    exit_code=evid.get("exit_code"),
+                    outcome=evid.get("outcome", "failure"),
+                    reason=evid.get("reason", ""),
+                    cwd=evid.get("cwd"),
+                )
+            )
         report = build_discovery_report(
             repo_name=repo_name,
             repository_url=url,
@@ -2211,6 +2230,7 @@ def generate_processor_config(
             successful_candidate=_best if _best and _best.status == "compilation_success" else None,
             output_json=output_json,
             repo_root=destination_path,
+            preparation_invocations=preparation_invocations,
         )
         report_path = save_discovery_report(report, os.path.join(config_path, "discovery", repo_name), repo_name)
         print_green(f"[LOG] Discovery report saved to {report_path}")
