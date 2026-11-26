@@ -1,5 +1,13 @@
 # Discover supervisor state
 
+## Mandatory delegation reset — current
+
+Supervisor model is `gpt-6-sol` High. Follow `/home/gabcro/Code/Processor_CI/coordination/delegation-policy-v2.md` and the updated Discover supervisor assignment. The former Medium dispatch `ctx_04b63fe14ec8` and Qwen DIS-P2A-008 `ctx_0f89e89c3851` were stopped after one-time audit; the 81-line unreviewed generator diff and checksum snapshot remain in this worktree and the root preservation directory. The older “Running” entry below is historical. The BSC-success/Verilator-lint-failure and report-save-error gate has been independently reviewed and validated. Resume new work only with an implementation specification and the verified provider settings. Future worker tickets are implementation specifications written after Codex source investigation and design, with exact code, tests, limits and ORCA completion IDs.
+
+Gate review (2026-11-26, task `task_cf3934571ae5`, dispatch `ctx_526302d14c46`): `DIS-P2A-006` made no diff and reported another worker's files before stopping, so its failure was task/context compliance, not an observed code defect. `DIS-P2A-007` built a useful red fixture but assumed one BSC call after arranging two and patched the wrong save symbol; supervisor corrected the fixture in `4b12673`. The preserved `DIS-P2A-008` diff recorded lint only on failure, put an internal `_lint_exit_code` into the public config, substituted BSC exit on lint timeout, discarded partial timeout output, invented a BSC invocation on exceptions outside BSC's own capture, and left the fixture's subprocess comparison polluted by provenance/version probes. This was an incomplete implementation plus an inadequate fixture assertion. Supervisor directly corrected the generator and focused tests; the report now records BSC and executed Verilator lint in order on success/failure/timeout, carries the final lint exit or null on timeout, and exposes report-write errors on stderr. Independent focused gate: 53 passed; full suite: 280 passed; `git diff --check` passed. This accepts only the Bluespec lint report evidence increment, not complete Phase 2A or simulation validation. Accepted in the commit containing this coordination update.
+
+Provider check before further dispatch: ORCA CLI `1.4.274`, OpenCode `2.4.1`; installed model list contains `ic-qwen/qwen3.6-35b-a3b-nvfp4`. Effective `~/.config/opencode/opencode.json` selects that model, sets context 65,536 and output 8,192, `chat_template_kwargs.enable_thinking=true`, temperature 0.6, top-p 0.95, top-k 20, presence/repetition penalties 0/1. An authenticated direct request to its configured local vLLM endpoint returned both nonempty `reasoning` and `content` with a normal stop. ORCA launch receipt from the main coordinator confirms this supervisor as `gpt-6-sol` High; no new Qwen worker was dispatched for this gate.
+
 Updated: 2026-11-26. Assigned ORCA worktree `/home/gabcro/orca/workspaces/processor_ci_discover/hippocamp`, branch `Phase-1-Refactoring`.
 
 ## Verified foundation
@@ -15,7 +23,7 @@ Updated: 2026-11-26. Assigned ORCA worktree `/home/gabcro/orca/workspaces/proces
 2. `2A-REPLAY-FIXTURE`: pinned HDL fixture replay across two checkout roots with ordered command and stable-ID comparison. Avoid overlap with generator evidence worker files.
 3. `2C-OUTPUT-LIMIT-TEST`: add a focused failing subprocess fixture for excessive stdout before implementing the output cap; assign correction after review.
 
-No new Discover implementation worker was launched before consolidation and planning. All implementation workers must use `ic-qwen/qwen3.6-35b-a3b-nvfp4`, with small self-contained assignments and ORCA completion reports. Supervisor model must be `gpt-6-sol` medium. Record each worker's task/dispatch ID, scope, model, test result, review decision and commit below before delegating its successor. Do not poll running workers; finish the turn and let ORCA wake the supervisor.
+No new Discover implementation worker was launched before consolidation and planning. All implementation workers must use `ic-qwen/qwen3.6-35b-a3b-nvfp4`, with small self-contained assignments and ORCA completion reports. Supervisor model is `gpt-6-sol` High under delegation policy v2. Record each worker's task/dispatch ID, scope, model, test result, review decision and commit below before delegating its successor. Do not poll running workers; finish the turn and let ORCA wake the supervisor.
 
 ## Pending cross-tool decisions
 
