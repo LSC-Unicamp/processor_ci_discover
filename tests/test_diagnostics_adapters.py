@@ -486,3 +486,31 @@ class TestCandidateExportDiagnostics:
         assert "diagnostics" in cands[0]
         assert len(cands[0]["diagnostics"]) == 1
         assert cands[0]["diagnostics"][0]["category"] == "missing_module"
+
+
+def test_role_selected_export_keeps_structured_diagnostics(tmp_path):
+    from processor_discover.core.api import CandidateResult
+    from processor_discover.core.candidate_export import export_candidates
+
+    candidate = CandidateResult(
+        top_module="CpuCore", top_file="core.sv", roles=["requested"],
+        status="failure", files=["core.sv"],
+    )
+    candidate.diagnostics = [DiagnosticRecord(
+        category="missing_module", raw_message="missing child",
+        candidate_id=candidate.candidate_id, recovery_class="auto_add_file",
+    )]
+    paths = export_candidates(str(tmp_path), "demo", "url", "1800-2023", [candidate])
+    exported = json.loads(open(paths[0], encoding="utf-8").read())
+    assert exported["discovery"]["diagnostics"][0]["candidate_id"] == candidate.candidate_id
+    assert exported["discovery"]["diagnostics"][0]["category"] == "missing_module"
+
+
+def test_unknown_verilator_error_is_retained():
+    diagnostics = build_verilator_diagnostics(
+        "%Error-FUTURECODE: core.sv:3:4: future validation failure\n",
+        _CANDIDATE_ID, _INVOCATION_ID,
+    )
+    assert len(diagnostics) == 1
+    assert diagnostics[0].category == "unknown"
+    assert diagnostics[0].file == "core.sv"

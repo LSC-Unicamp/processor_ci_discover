@@ -1739,9 +1739,13 @@ def build_verilator_diagnostics(
                 continue  # Skip location reference lines
 
             category = _classify_verilator_category(stripped, repo_root)
-            # Skip boilerplate / summary lines that classify as unknown
+            # Skip boilerplate / summary lines, but retain unknown tool errors.
             if category == "unknown":
-                continue
+                if any(token in stripped.lower() for token in (
+                    "exiting due to", "error count", "warning count",
+                    "compile failed", "elaborate failed", "lint failed",
+                )):
+                    continue
 
             recovery = _classify_verilator_recovery(category)
             file, line_num, col_num = _parse_verilator_error_location(stripped, repo_root)
@@ -1864,6 +1868,20 @@ def build_verilator_diagnostics(
                 ))
             continue
 
+    if not diagnostics:
+        for line in log_text.splitlines():
+            stripped = line.strip()
+            lower = stripped.lower()
+            if ("error" in lower and not any(token in lower for token in (
+                "exiting due to", "error count", "compile failed",
+                "elaborate failed", "lint failed",
+            ))):
+                diagnostics.append(DiagnosticRecord(
+                    category="unknown", raw_message=stripped,
+                    candidate_id=candidate_id, invocation_id=invocation_id,
+                    recovery_class="none",
+                ))
+                break
     return diagnostics
 
 
