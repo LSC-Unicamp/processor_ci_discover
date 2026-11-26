@@ -1,0 +1,28 @@
+# Discover supervisor state
+
+Updated: 2026-11-26. Assigned ORCA worktree `/home/gabcro/orca/workspaces/processor_ci_discover/hippocamp`, branch `Phase-1-Refactoring`.
+
+## Verified foundation
+
+- Consolidation commit `7cbc713` includes main `e8e480f`, the Phase 2 report branch `ac167b4`, the formerly dirty Verilator timeout fix, a matching GHDL fix and a focused inherited-stdout regression. Independent full suite: 205 passed in 20.69 s.
+- Dirty old Phase 1 work was preserved in stash `stash@{0}` and `/home/gabcro/Code/Processor_CI/coordination/discover-preservation/`. It is superseded by merged Phase 1 implementation and must not be blindly applied. Original nested worktrees remain intact.
+- Phase 1 checked tasks in `Roadmap.md` are backed by code and regression tests. Phase 2A/B/C have partial HDL implementations but remain open; 2D/2E remain open. The latest status is `docs/phase2-readiness.md` and consolidation rationale is `docs/consolidation-review-2026-11-26.md`.
+- Detailed task contracts: `docs/phase2-implementation-plan.md` for 2A–2E and `docs/remaining-implementation-plan.md` for D3-A through D7-D and DIS-01 through DIS-04. The current cross-tool boundary is `/home/gabcro/Code/Processor_CI/coordination/shared-contract-v0.md`.
+
+## Next eligible worker slices
+
+1. `2A-GEN-EVIDENCE`: one generator-command invocation/evidence path, without changing report schema architecture. Supervisor must inspect current producer and define exact fields/files before assignment.
+2. `2A-REPLAY-FIXTURE`: pinned HDL fixture replay across two checkout roots with ordered command and stable-ID comparison. Avoid overlap with generator evidence worker files.
+3. `2C-OUTPUT-LIMIT-TEST`: add a focused failing subprocess fixture for excessive stdout before implementing the output cap; assign correction after review.
+
+No new Discover implementation worker was launched before consolidation and planning. All implementation workers must use `ic-qwen/qwen3.6-35b-a3b-nvfp4`, with small self-contained assignments and ORCA completion reports. Supervisor model must be `gpt-6-sol` medium. Record each worker's task/dispatch ID, scope, model, test result, review decision and commit below before delegating its successor. Do not poll running workers; finish the turn and let ORCA wake the supervisor.
+
+## Pending cross-tool decisions
+
+- `CFG-01/02` neutral distribution API and 202-config effective-input comparison. No private schema/resolver implementation in Discover.
+- Stage-specific source selection and parameter bindings may be planned/prototyped in report-only form, but publication migration waits for the shared contract.
+- Wrapper owns interface/topology validation. Inspector remains untouched in this phase.
+
+## Active assignments
+
+None yet.

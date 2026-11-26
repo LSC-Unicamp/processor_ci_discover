@@ -1,26 +1,13 @@
-# Phase 2 readiness audit
+# Phase 2 readiness and verified progress — 2026-11-26
 
-Checked against `Roadmap.md` after Phase 1 merge. The roadmap marks only behavior verified by code and tests. The RV-Bench-style configuration gate is source/include checks plus Verilator lint or GHDL analyze and elaborate; smoke simulation is separate.
+Consolidation commit `7cbc713` merged the Phase 2 report and diagnostic work into the assigned Discover child. The merged branch passed `python -m pytest -q`: **205 passed**. Its GHDL/Verilator inherited-stdout timeout regression failed for GHDL before correction and passed for both after correction. See [consolidation review](consolidation-review-2026-11-26.md) for the preservation and merge record.
 
-## Phase 1 follow-up and Phase 2 planning gaps
-
-| Gap | Current evidence | Completion check |
+| Package | Implemented and independently checked | Still required before completion |
 | --- | --- | --- |
-| Candidate identity follow-up | Verilator and GHDL now use top, source set, includes, flags, parameters, and build context; duplicate roles merge. | Add a stable serialized candidate ID and test multi-target repositories with real tools. |
-| Candidate export follow-up | The HDL finalizer now selects at most three role-bearing configs while retaining all attempts in the report. Generated-language paths still use their own one-candidate writer. | Unify these writers and prove stale output cleanup across repeated runs. |
-| Inner command history | Candidate-level attempts and failure logs are retained. The report records only the last command of incremental retries; early failures lack a formal no-command reason. | Phase 2 records each executed command, source/include snapshot, outcome, and a durable log or explicit no-command reason. |
-| Validation detail | HDL and generated RTL paths now distinguish compilation success, failure, and timeout/inconclusive. | Add a stable validation-level enum and separate unavailable-tool, interrupted, and resource-limit outcomes. |
-| Default provenance follow-up | Canonical, role-selected candidates, and generated-language outputs mark `march=rv32i` and `two_memory=false` as defaults. | Verify downstream consumers accept these fields and support explicit overrides when introduced. |
-| Regression matrix | Tests cover requested=first-heuristic dedup, three distinct exports, VHDL no-success, and a real GHDL analyze/elaborate fixture. | Add pinned RV-Bench cases, downstream compatibility fixtures, and multi-target real-tool cases. |
+| 2A report contract | `core/api.py` has candidate/invocation IDs and ordered invocation records; `schemas/report-schema-v1.json` and tests cover HDL reports; `core/output.py` records Git/tool provenance. | Generator command/artifact evidence, report/job digests, source revision pin/replay across two paths, schema checks for all output branches. |
+| 2B diagnostics | Both HDL adapters classify common errors, retain raw logs and have table fixtures in `test_diagnostics_adapters.py`. | End-to-end real failed-tool fixtures, source context and exact candidate/invocation linkage for all errors, false-positive audit. |
+| 2C bounds | Per-command timeout and process-group cleanup now cover partial output and an exited child whose descendants retain stdout. | Total run deadline, output/resource caps, exact stop reason, detached-descendant policy and candidate-limit semantics. |
+| 2D isolation | No accepted isolation adapter. | Bounded disposable execution for Bender/FuseSoC/generator scripts; source/config immutability proof. |
+| 2E CLI | Legacy CLI still returns 0/1 and prints a `Result:` prefix. | Stable JSON/text modes, distinct result codes and consumer migration tests. |
 
-## Phase 2 implementation order
-
-1. Finish the versioned report contract. Reports now record repository commit/dirty state and available Verilator/GHDL versions; add immutable attempt IDs, generator versions, a JSON schema, and serialization tests. Pin source revisions for reproducible reruns. GHDL commands currently reference a temporary work directory that is removed after validation, so record portable replay inputs as well.
-2. Normalize common HDL diagnostics into categories with file/line, source context, candidate ID, and recovery class. Keep raw logs intact.
-3. Make per-attempt timeout and total candidate budget explicit; record timeout/interruption rather than collapsing them into compile failure.
-4. Isolate repository preparation scripts in a bounded workspace with a documented execution policy.
-5. Add stable CLI JSON/text modes and documented exit codes for validated, no-success, blocked, and tool failure.
-
-No Phase 2 checkbox is marked complete yet; this preparation branch adds foundations but not the complete exit criteria above.
-
-See [Phase 2 implementation plan](phase2-implementation-plan.md) for bounded worker tasks, dependency order, and acceptance checks.
+**Gate:** Phase 1 remains validated by the earlier merged implementation and 63-test main baseline; Phase 2 remains open. The HDL gate is source/include existence plus Verilator lint or GHDL analyze and elaborate. Neither successful lint nor the legacy `is_simulable` spelling proves executed simulation. `rv32i` and `two_memory=false` are labeled compatibility assumptions. Detailed next assignments and acceptance cases are in [phase2 implementation plan](phase2-implementation-plan.md); cross-tool additions are in [remaining implementation plan](remaining-implementation-plan.md). The proposed neutral schema/resolver must pass CFG-01/02 legacy effective-input comparison before any production migration.

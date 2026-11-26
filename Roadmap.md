@@ -2,8 +2,8 @@
 
 **Project:** [ProcessorCI Discover](https://github.com/LSC-Unicamp/processor_ci_discover)  
 **Scope:** Discovery, validation, diagnostics, and generation of processor build configurations for the ProcessorCI suite and RV-Bench.  
-**Status:** Phase 1 merged; follow-up completion and Phase 2 preparation
-**Last revised:** 2026-11-25
+**Status:** Phase 1 validated; Phase 2 HDL report/diagnostic foundations consolidated, remaining gates open
+**Last revised:** 2026-11-26
 
 ## 1. Purpose and direction
 
@@ -211,6 +211,8 @@ The agent runner may later be implemented with a chosen agent harness; **no Olla
 
 See [Phase 2 readiness audit](docs/phase2-readiness.md) for the current gaps, dependencies, and acceptance checks.
 
+**Verified state (2026-11-26):** The assigned child at `7cbc713` contains the Phase 2 report schema and ordered invocation records (`core/api.py`, `schemas/report-schema-v1.json`), Verilator/GHDL diagnostic adapters, and bounded subprocess runners. Independent `python -m pytest -q` passed **205 tests**, including an inherited-stdout timeout regression added after a 203-test run exposed an untested GHDL hang. See [consolidation review](docs/consolidation-review-2026-11-26.md). These are partial Phase 2 implementations: generator evidence, end-to-end report replay, a total search budget, execution isolation, and CLI result modes remain open. The unchecked Phase 2 criteria above therefore remain unchecked. Detailed remaining-task contracts are in [Phase 2 implementation plan](docs/phase2-implementation-plan.md).
+
 ### Phase 3— Better processor and dependency discovery (**P1**)
 
 - [ ] Expose ranked candidates with selection scores and reasoning.
@@ -224,6 +226,8 @@ See [Phase 2 readiness audit](docs/phase2-readiness.md) for the current gaps, de
 
 **Exit criteria:** Correct-top identification and RV-Bench-style config validation improve on pinned benchmarks, without selecting unrelated modules simply because they compile.
 
+Detailed tasks `D3-A` through `D3-H` are specified in [remaining implementation plan](docs/remaining-implementation-plan.md).
+
 ### Phase 4 — Unified HDL/generator support (**P2**)
 
 - [ ] Standardize Verilog/SystemVerilog/VHDL candidate and diagnostic outputs.
@@ -234,6 +238,8 @@ See [Phase 2 readiness audit](docs/phase2-readiness.md) for the current gaps, de
 - [ ] Define explicit support boundaries for genuinely mixed-language simulation.
 
 **Exit criteria:** Each supported frontend produces comparable candidate records, including failures.
+
+Detailed tasks `D4-A` through `D4-F` are specified in [remaining implementation plan](docs/remaining-implementation-plan.md).
 
 ### Phase 5 — ProcessorCI suite and RV-Bench integration (**P2**)
 
@@ -246,6 +252,8 @@ See [Phase 2 readiness audit](docs/phase2-readiness.md) for the current gaps, de
 
 **Exit criteria:** Discovery results can be consumed consistently by downstream tools, and regressions are caught on pinned workloads.
 
+Detailed tasks `D5-A` through `D5-F` are specified in [remaining implementation plan](docs/remaining-implementation-plan.md). Contract-dependent tasks wait for CFG-01/02 and the cross-tool effective-input comparison.
+
 ### Phase 6 — External repair agents (**P3**, deferred)
 
 - [ ] Design an agent-neutral diagnose/patch/validate protocol.
@@ -256,12 +264,16 @@ See [Phase 2 readiness audit](docs/phase2-readiness.md) for the current gaps, de
 
 **Exit criteria:** An independently selected agent harness can fix a failed candidate and demonstrate the fix through Discover validation, without becoming a required runtime dependency.
 
+Deferred detailed tasks `D6-A` through `D6-E` are specified in [remaining implementation plan](docs/remaining-implementation-plan.md).
+
 ### Phase 7 — Expanded repository coverage (**P3**, optional)
 
 - [ ] Support multiple CPU implementations/configurations per repository.
 - [ ] Support bounded parameter and build-target sweeps.
 - [ ] Supply optional bus/interface evidence for Wrapper integration (not automatic wrapper generation).
 - [ ] Cache reusable compilation and generation outputs safely.
+
+Optional detailed tasks `D7-A` through `D7-D` are specified in [remaining implementation plan](docs/remaining-implementation-plan.md).
 
 ---
 
@@ -367,7 +379,6 @@ Track **discovery accuracy**, **build success**, and **simulation execution** as
 
 These questions should be answered during Phases 1–2; they do **not** block creating a stable candidate-result/report structure first.
 
-```
 # Configuration consolidation alignment (2026-11 audit)
 
 These tasks extend the candidate-preservation, diagnostics, Verilator lint, generator support and optional agent phases above. The neutral ProcessorCI configuration-contracts package is owned by CFG-01 (bootstrapped by Discover maintainers); Discover consumes its report and effective-input types. Discover owns identity, existing parameter catalogs and **selected design values embedded in one core JSON**. Those values are build inputs, not operational capability claims. RV-Bench consumes the published file as an orchestrator. No candidate is silently promoted into a released core config.
@@ -380,3 +391,5 @@ These tasks extend the candidate-preservation, diagnostics, Verilator lint, gene
 | DIS-04 / P1 | Discover owns `name`, source key/repository, license/description/notes, reviewed preparation/patch records, existing parameter catalogs and selected values embedded in one core JSON. | DIS-01/02 and CFG-01; source/review evidence → one versioned core/preset JSON with shallow design and execution sections. | `name` comes from a validated Discover identity record; preserve exact metadata text; `ibex` and `vexriscv` selected values resolve to typed bindings; 48 unselected/unbound declarations remain catalog review items; no arbitrary knob is promoted to an ISA or bus fact. | Makes the earlier configuration contract and suite integration phases a ProcessorCI-owned publication path. |
 
 Agents remain a bounded, deferred Phase 6 aid for ambiguous ranking or repair. Removing the current Ollama integration and preserving deterministic alternatives remain explicit earlier objectives. Cross-tool sequence: `RV-Bench/docs/audits/configuration-consolidation/roadmap-dependencies.md`.
+
+`DIS-01` through `DIS-04` are cross-tool audit additions, with detailed Discover-owned contracts in [remaining implementation plan](docs/remaining-implementation-plan.md). Their shared schema/resolver dependency is `CFG-01/02`, owned by a future neutral configuration-contracts distribution; Discover and Wrapper must not create competing schemas while that dependency is pending. `rv32i` and `two_memory=false` remain labeled compatibility/bootstrap assumptions, never validated architectural facts.
