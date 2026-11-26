@@ -34,7 +34,7 @@ Updated: 2026-11-26. Assigned ORCA worktree `/home/gabcro/orca/workspaces/proces
 
 ## Verified foundation
 
-- Latest accepted slice: `DIS-P2A-019` adds repository-relative source SHA-256 evidence to report provenance for generated RTL and invocation source snapshots, with explicit unavailable values. Red fixture `ebcc656`, ticket/gate `12054dd`, assignment `835aebb` and corrected implementation `5585383` are committed. Full Phase 2A remains open.
+- Active assignment: `DIS-P2A-020`, ORCA task `task_2920b0a29583`, dispatch `ctx_6695a3a53fe0`, OpenCode model `ic-qwen/qwen3.6-35b-a3b-nvfp4` with verified explicit thinking. Scope: only `_handle_dependency_manager`'s optional Bender preparation evidence producer in `core/config_generator.py`; dependencies red fixture `67f2520` and ticket/gate `b612874`. Supervisor diff review, focused/full tests, outcome and implementation commit pending. Full Phase 2A remains open.
 
 - Consolidation commit `7cbc713` includes main `e8e480f`, the Phase 2 report branch `ac167b4`, the formerly dirty Verilator timeout fix, a matching GHDL fix and a focused inherited-stdout regression. Independent full suite: 205 passed in 20.69 s.
 - Dirty old Phase 1 work was preserved in stash `stash@{0}` and `/home/gabcro/Code/Processor_CI/coordination/discover-preservation/`. It is superseded by merged Phase 1 implementation and must not be blindly applied. Original nested worktrees remain intact.
