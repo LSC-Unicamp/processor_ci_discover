@@ -42,7 +42,7 @@ Updated: 2026-11-26. Assigned ORCA worktree `/home/gabcro/orca/workspaces/proces
 
 ## Verified foundation
 
-- Latest accepted slice: `DIS-P2A-023` attaches Bender preparation evidence to both Bluespec saved-report paths while retaining separate BSC/Verilator candidate records and manifest digests. Red fixture `cab1891`, ticket/gate `cc40be4`, assignment `64ca604` and implementation `6d0b146` are committed. Chisel/FuseSoC wiring and full Phase 2A remain open.
+- Active assignment: `DIS-P2A-024`, ORCA task `task_ee9c5f42c5e5`, dispatch `ctx_e25385be041f`, OpenCode model `ic-qwen/qwen3.6-35b-a3b-nvfp4` with verified explicit thinking. Scope: Bender preparation handoff to both Chisel report calls in `core/config_generator.py`; dependencies red fixture `993719f` and ticket/gate `cfc3301`. Supervisor diff review, focused/full tests, outcome and implementation commit pending. FuseSoC and full Phase 2A remain open.
 
 - Consolidation commit `7cbc713` includes main `e8e480f`, the Phase 2 report branch `ac167b4`, the formerly dirty Verilator timeout fix, a matching GHDL fix and a focused inherited-stdout regression. Independent full suite: 205 passed in 20.69 s.
 - Dirty old Phase 1 work was preserved in stash `stash@{0}` and `/home/gabcro/Code/Processor_CI/coordination/discover-preservation/`. It is superseded by merged Phase 1 implementation and must not be blindly applied. Original nested worktrees remain intact.
