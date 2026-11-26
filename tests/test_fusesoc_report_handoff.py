@@ -12,11 +12,49 @@ import jsonschema
 from processor_discover.core.api import CandidateInvocationRecord, CandidateResult
 from processor_discover.core.config_generator import generate_processor_config
 
+_EXPECTED_REPLAY = [
+    "fusesoc", "--cores-root", ".", "run", "--setup", "--no-export",
+    "--work-root", "__WORKDIR__", "--target", "default", "demo",
+]
 
-def test_fusesoc_failure_reaches_report_with_provenance(tmp_path):
-    """A failed FuseSoC setup produces one report-level preparation invocation
-    with correct fields, and the report provenance digest covers demo.core."""
-    repo = tmp_path / "demo_repo"
+
+def _build_fake_run(executed_argv):
+    """Return a ``subprocess.run`` side-effect that captures FuseSoC argv."""
+    _orig_subprocess_run = subprocess.run
+
+    def fake_run(argv, **kwargs):
+        if len(argv) >= 2 and argv[1] == "--cores-root" and "run" in argv and "--setup" in argv:
+            executed_argv.append(list(argv))
+            return CompletedProcess(argv, 7, "", "setup failed\n")
+        return _orig_subprocess_run(argv, **kwargs)
+
+    return fake_run
+
+
+def _simulate(**kwargs):
+    lint = CandidateInvocationRecord(
+        command="verilator",
+        argv=["verilator", "--lint-only", "Top.sv"],
+        input_files=["Top.sv"],
+        source_files=["Top.sv"],
+        raw_log="missing module\n",
+        exit_code=1,
+        outcome="failure",
+    )
+    kwargs["context"].candidates.append(CandidateResult(
+        top_module="Top",
+        files=["Top.sv"],
+        status="failure",
+        invocations=[lint],
+        repo_root=kwargs["repo_root"],
+    ))
+    return ["Top.sv"], [], "missing module\n", "Top", False
+
+
+def _run_one(tmp_path, repo_name):
+    """Run the full pipeline for one repo and return (report, manifest, executed_argv)."""
+    executed_argv: list = []
+    repo = tmp_path / repo_name
     repo.mkdir()
     manifest = repo / "demo.core"
     manifest.write_text(
@@ -26,38 +64,8 @@ def test_fusesoc_failure_reaches_report_with_provenance(tmp_path):
         "    toplevel: Top\n"
     )
     (repo / "Top.sv").write_text("module Top; Missing child(); endmodule\n")
-    output = tmp_path / "out"
-    output.mkdir()
-
-    executed_argv: list = []
-    _orig_subprocess_run = subprocess.run
-
-    def fake_run(argv, **kwargs):
-        # Only the FuseSoC setup call should return failure; delegate
-        # everything else (e.g. version probes) to the real subprocess.run.
-        if len(argv) >= 2 and argv[1] == "--cores-root" and "run" in argv and "--setup" in argv:
-            executed_argv.append(list(argv))
-            return CompletedProcess(argv, 7, "", "setup failed\n")
-        return _orig_subprocess_run(argv, **kwargs)
-
-    def simulate(**kwargs):
-        lint = CandidateInvocationRecord(
-            command="verilator",
-            argv=["verilator", "--lint-only", "Top.sv"],
-            input_files=["Top.sv"],
-            source_files=["Top.sv"],
-            raw_log="missing module\n",
-            exit_code=1,
-            outcome="failure",
-        )
-        kwargs["context"].candidates.append(CandidateResult(
-            top_module="Top",
-            files=["Top.sv"],
-            status="failure",
-            invocations=[lint],
-            repo_root=kwargs["repo_root"],
-        ))
-        return ["Top.sv"], [], "missing module\n", "Top", False
+    output = tmp_path / "out" / repo_name
+    output.mkdir(parents=True)
 
     with patch(
         "processor_discover.core.config_generator.shutil.which",
@@ -65,11 +73,11 @@ def test_fusesoc_failure_reaches_report_with_provenance(tmp_path):
     ):
         with patch(
             "processor_discover.core.config_generator.subprocess.run",
-            side_effect=fake_run,
+            side_effect=_build_fake_run(executed_argv),
         ):
             with patch(
                 "processor_discover.core.config_generator.interactive_simulate_and_minimize",
-                side_effect=simulate,
+                side_effect=_simulate,
             ):
                 generate_processor_config(
                     "https://example.invalid/demo",
@@ -80,10 +88,19 @@ def test_fusesoc_failure_reaches_report_with_provenance(tmp_path):
                     add_to_config=False,
                 )
 
-    # No usable candidate config should exist
-    assert not (output / "demo.json").exists()
+    report_path = output / "discovery" / "demo" / "report.json"
+    report = json.loads(report_path.read_text())
+    return report, manifest, executed_argv
 
-    report = json.loads((output / "discovery" / "demo" / "report.json").read_text())
+
+def test_fusesoc_failure_reaches_report_with_provenance(tmp_path):
+    """A failed FuseSoC setup produces one report-level preparation invocation
+    with correct fields, and the report provenance digest covers demo.core."""
+    report, manifest, executed_argv = _run_one(tmp_path, "demo_repo")
+
+    # No usable candidate config should exist
+    assert not (tmp_path / "out" / "demo_repo" / "demo.json").exists()
+
     schema = json.loads((Path(__file__).resolve().parents[1] / "schemas" / "report-schema-v1.json").read_text())
     jsonschema.validate(report, schema)
 
@@ -108,10 +125,63 @@ def test_fusesoc_failure_reaches_report_with_provenance(tmp_path):
     lint = lint_invocations[0]
     assert lint["command"] == "verilator"
     assert lint["invocation_index"] == 1
-    # Lint invocation_id must be distinct from preparation invocation_id
     assert lint["invocation_id"] != prep["invocation_id"]
 
     # --- provenance ---
     source_digests = report["provenance"]["source_digests"]
     assert "demo.core" in source_digests
     assert source_digests["demo.core"] == sha256(manifest.read_bytes()).hexdigest()
+
+
+def test_fusesoc_replay_normalized_across_roots(tmp_path):
+    """Two separate repo roots with identical .core/RTL produce matching
+    replay_argv, replay_fingerprint and invocation_id, while keeping their
+    own absolute --cores-root and --work-root in the exact argv."""
+    report_a, manifest_a, argv_a = _run_one(tmp_path, "root_alpha")
+    report_b, manifest_b, argv_b = _run_one(tmp_path, "root_beta")
+
+    # Identical source bytes → identical source digests
+    assert manifest_a.read_bytes() == manifest_b.read_bytes()
+    assert report_a["provenance"]["source_digests"] == report_b["provenance"]["source_digests"]
+
+    prep_a = report_a["preparation_invocations"][0]
+    prep_b = report_b["preparation_invocations"][0]
+
+    # Each report retains its own absolute --cores-root and temp --work-root
+    assert argv_a[0][0] == argv_b[0][0]  # same fusesoc binary path
+    assert "--cores-root" in prep_a["argv"]
+    assert "--cores-root" in prep_b["argv"]
+    cores_a = prep_a["argv"][prep_a["argv"].index("--cores-root") + 1]
+    cores_b = prep_b["argv"][prep_b["argv"].index("--cores-root") + 1]
+    assert cores_a != cores_b  # different absolute paths
+    work_a = prep_a["argv"][prep_a["argv"].index("--work-root") + 1]
+    work_b = prep_b["argv"][prep_b["argv"].index("--work-root") + 1]
+    assert work_a != work_b  # different temp dirs
+
+    # Both exact argv match the captured subprocess call
+    assert prep_a["argv"] == argv_a[0]
+    assert prep_b["argv"] == argv_b[0]
+
+    # Normalised replay_argv is identical for both
+    assert prep_a["replay_argv"] == _EXPECTED_REPLAY
+    assert prep_b["replay_argv"] == _EXPECTED_REPLAY
+
+    # replay_fingerprint and invocation_id match across roots
+    assert prep_a["replay_fingerprint"] == prep_b["replay_fingerprint"]
+    assert prep_a["invocation_id"] == prep_b["invocation_id"]
+
+    # Ordered invocation_index is stable
+    assert prep_a["invocation_index"] == prep_b["invocation_index"] == 1
+
+    # Candidate lint IDs remain independent and stable
+    lint_a = report_a["candidates"][0]["invocations"][0]
+    lint_b = report_b["candidates"][0]["invocations"][0]
+    assert lint_a["invocation_id"] == lint_b["invocation_id"]
+    assert lint_a["invocation_id"] != prep_a["invocation_id"]
+
+    # Schema validation and no-usable-config still hold
+    schema = json.loads((Path(__file__).resolve().parents[1] / "schemas" / "report-schema-v1.json").read_text())
+    jsonschema.validate(report_a, schema)
+    jsonschema.validate(report_b, schema)
+    assert not (tmp_path / "out" / "root_alpha" / "demo.json").exists()
+    assert not (tmp_path / "out" / "root_beta" / "demo.json").exists()

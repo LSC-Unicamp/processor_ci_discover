@@ -1439,13 +1439,34 @@ def generate_processor_config(
     if deps_fetched:
         print_green(f"[DEPS] Dependencies fetched - rescanning files and includes...")
 
-    # Convert Bender preparation evidence to report-level records.
+    # Convert Bender / FuseSoC preparation evidence to report-level records.
     preparation_invocations: List[CandidateInvocationRecord] = []
     for evid in preparation_evidence:
+        argv = list(evid.get("argv", []))
+        replay_argv: List[str]
+        if evid.get("command") == "fusesoc" and len(argv) == 11:
+            # Detect the exact FuseSoC setup shape:
+            #   [fusesoc, --cores-root, <path>, run, --setup, --no-export,
+            #    --work-root, <work>, --target, <target>, <vlnv>]
+            if (argv[1] == "--cores-root"
+                    and argv[3] == "run"
+                    and argv[4] == "--setup"
+                    and argv[5] == "--no-export"
+                    and argv[6] == "--work-root"
+                    and argv[8] == "--target"):
+                replay_argv = list(argv)
+                replay_argv[0] = "fusesoc"
+                replay_argv[2] = "."
+                replay_argv[7] = "__WORKDIR__"
+            else:
+                replay_argv = list(argv)
+        else:
+            replay_argv = list(argv)
         preparation_invocations.append(
             CandidateInvocationRecord(
                 command=evid.get("command", "bender"),
-                argv=list(evid.get("argv", [])),
+                argv=argv,
+                replay_argv=replay_argv,
                 input_files=list(evid.get("input_files", [])),
                 source_files=list(evid.get("input_files", [])),
                 include_dirs=list(evid.get("include_dirs", [])),
