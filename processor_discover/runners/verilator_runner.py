@@ -88,6 +88,7 @@ def _run(
     cwd: str,
     timeout: int = 300,
     invocations: Optional[List["CandidateInvocationRecord"]] = None,
+    source_files: Optional[List[str]] = None,
 ) -> Tuple[int, str]:
     """Run a subprocess command with wall-clock timeout and clean reaping.
 
@@ -125,7 +126,7 @@ def _run(
         proc = subprocess.Popen(cmd, **kwargs)  # type: ignore[arg-type]
         pgid = proc.pid if os.name == "posix" else None
     except FileNotFoundError:
-        _record_missing(cmd, invocations)
+        _record_missing(cmd, invocations, source_files)
         return 127, f"[UNAVAILABLE] {cmd[0]}: executable not found"
 
     start = time.monotonic()
@@ -164,7 +165,7 @@ def _run(
         _kill_process_group(proc, pgid)
         _record_invocation(
             cmd, err_msg, 1, "failure",
-            f"{type(exc).__name__}: {exc}", invocations,
+            f"{type(exc).__name__}: {exc}", invocations, source_files,
         )
         return 1, err_msg
 
@@ -194,7 +195,7 @@ def _run(
         reason = "Compilation succeeded"
 
     _record_invocation(
-        cmd, raw_log, rc, outcome, reason, invocations,
+        cmd, raw_log, rc, outcome, reason, invocations, source_files,
     )
 
     return rc, raw_log
@@ -211,6 +212,7 @@ def _record_invocation(
     outcome: str,
     reason: str,
     invocations: Optional[List["CandidateInvocationRecord"]],
+    source_files: Optional[List[str]] = None,
 ) -> None:
     """Append a :class:`~processor_discover.core.api.CandidateInvocationRecord`."""
     from ..core.api import CandidateInvocationRecord
@@ -226,6 +228,7 @@ def _record_invocation(
             command=cmd[0] if cmd else "",
             argv=list(cmd),
             input_files=input_files,
+            source_files=list(source_files) if source_files else [],
             raw_log=raw_log,
             exit_code=exit_code,
             outcome=outcome,
@@ -336,7 +339,7 @@ def _read_with_timeout(
     return b"".join(chunks).decode("utf-8", errors="replace")
 
 
-def _record_missing(cmd: List[str], invocations) -> None:
+def _record_missing(cmd: List[str], invocations, source_files=None) -> None:
     """Record a missing-executable invocation when *cmd[0]* not found."""
     if invocations is None:
         return
@@ -350,6 +353,7 @@ def _record_missing(cmd: List[str], invocations) -> None:
             command=cmd[0] if cmd else "",
             argv=list(cmd),
             input_files=input_files,
+            source_files=list(source_files) if source_files else [],
             raw_log="",
             exit_code=127,
             outcome="unavailable",
@@ -2310,7 +2314,7 @@ def compile_incremental(
 
         print_blue(f"[INCREMENTAL] Files: {', '.join(current_files)}")
 
-        rc, output = _run(cmd, repo_root, timeout, invocations=invocations)
+        rc, output = _run(cmd, repo_root, timeout, invocations=invocations, source_files=current_files)
         last_log = output
 
         # Check for SystemVerilog keyword conflicts on first iteration
@@ -2335,7 +2339,7 @@ def compile_incremental(
                         module_graph,
                     )
                     print_blue(f"[INCREMENTAL] Retrying with Verilog mode")
-                    rc, output = _run(cmd, repo_root, timeout, invocations=invocations)
+                    rc, output = _run(cmd, repo_root, timeout, invocations=invocations, source_files=current_files)
                     last_log = output
 
         # Check if compilation is actually successful (rc==0 AND no errors in output)
