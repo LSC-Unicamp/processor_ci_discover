@@ -1453,6 +1453,41 @@ def generate_processor_config(
             if not config:
                 # Empty result (None or {}) — remove stale output and return early
                 _remove_stale_core_output(config_path, repo_name)
+
+                # Build a failed CandidateResult from the no-config result
+                candidate_result = CandidateResult(
+                    top_module=None,
+                    top_file=None,
+                    roles=[],
+                    heuristic_rank=0,
+                    status="failure",
+                    files=[],
+                    include_dirs=[],
+                    extra_flags=[],
+                    parameters={},
+                    compile_command=[],
+                    exit_code=None,
+                    errors=["Bluespec generation produced no RTL configuration"],
+                    log_path=None,
+                    invocations=[],
+                    repo_root=destination_path,
+                )
+
+                report = build_discovery_report(
+                    repo_name=repo_name,
+                    repository_url=url,
+                    candidates=[candidate_result],
+                    successful_candidate=None,
+                    output_json=None,
+                    repo_root=destination_path,
+                )
+                try:
+                    save_discovery_report(
+                        report, os.path.join(config_path, "discovery", repo_name), repo_name
+                    )
+                except Exception as exc:
+                    print(f"[ERROR] Failed to save discovery report: {exc}", file=sys.stderr)
+
                 if not local_repo:
                     remove_repo(repo_name)
                 return {}
