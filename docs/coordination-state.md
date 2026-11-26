@@ -8,6 +8,8 @@ Gate review (2026-11-26, task `task_cf3934571ae5`, dispatch `ctx_526302d14c46`):
 
 Provider check before further dispatch: ORCA CLI `1.4.274`, OpenCode `2.4.1`; installed model list contains `ic-qwen/qwen3.6-35b-a3b-nvfp4`. Effective `~/.config/opencode/opencode.json` selects that model, sets context 65,536 and output 8,192, `chat_template_kwargs.enable_thinking=true`, temperature 0.6, top-p 0.95, top-k 20, presence/repetition penalties 0/1. An authenticated direct request to its configured local vLLM endpoint returned both nonempty `reasoning` and `content` with a normal stop. ORCA launch receipt from the main coordinator confirms this supervisor as `gpt-6-sol` High; no new Qwen worker was dispatched for this gate.
 
+Pre-DIS-P2A-010 overlap and provider audit: `orca orchestration run-list` showed five nonlegacy runs. `worker-list` for each found zero active dispatches in this assigned Discover worktree; previous duplicate `ctx_395edf90778e` and DIS-P2A-009 `ctx_f6bc79caffeb` are stopped/exited. ORCA `1.4.274`, OpenCode `2.4.1`, installed Qwen model, effective explicit thinking body and 65,536 context were rechecked; a fresh authenticated vLLM request returned nonempty `reasoning` and `content` with normal stop. The next implementation-only ticket is `docs/worker-tickets/DIS-P2A-010.md`, limited to explicit unavailable tool-version provenance in `core/output.py` and one new focused test file. No new core schema or resolver is proposed.
+
 Updated: 2026-11-26. Assigned ORCA worktree `/home/gabcro/orca/workspaces/processor_ci_discover/hippocamp`, branch `Phase-1-Refactoring`.
 
 ## Verified foundation
