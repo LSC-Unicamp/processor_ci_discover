@@ -2141,14 +2141,7 @@ def generate_processor_config(
         )
     if config_file is None:
         print_yellow("[WARN] Config rejected (not usable); skipping main output")
-        # Remove stale output from a prior successful run
-        stale = os.path.join(config_path, f"{repo_name}.json")
-        if os.path.exists(stale):
-            try:
-                os.remove(stale)
-                print_green(f"[LOG] Removed stale config: {stale}")
-            except Exception:
-                pass
+        _remove_stale_core_output(config_path, repo_name)
 
     if add_to_config and is_usable_config(output_json):
         central_config_path = os.path.join(config_path, "config.json")
