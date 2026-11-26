@@ -1517,8 +1517,10 @@ def generate_processor_config(
     # Check if this is a Chisel project
     elif extension == ".scala":
         print_green("[LOG] Processando projeto Chisel\n")
-        lint_evidence: List[Dict[str, Any]] = []
-        config = process_chisel_project(destination_path, repo_name)
+        invocation_evidence: List[Dict[str, Any]] = []
+        config = process_chisel_project(
+            destination_path, repo_name, invocation_evidence=invocation_evidence
+        )
 
         if not config:
             print_red("[ERROR] Failed to process Chisel project")
@@ -1528,7 +1530,9 @@ def generate_processor_config(
 
         # Add repository URL
         config["repository"] = url
-        normalize_generated_config(config, destination_path, invocation_sink=lint_evidence)
+        normalize_generated_config(
+            config, destination_path, invocation_sink=invocation_evidence
+        )
         config["discovery"]["max_candidates"] = run_context.max_candidates
 
         # Save configuration
@@ -1563,18 +1567,21 @@ def generate_processor_config(
 
         # Discovery report
         try:
-            last_invocation = lint_evidence[-1] if lint_evidence else None
-            exit_code = last_invocation.get("exit_code") if last_invocation else None
+            verilator_invocations = [
+                e for e in invocation_evidence if e.get("command") == "verilator"
+            ]
+            last_verilator = verilator_invocations[-1] if verilator_invocations else None
+            exit_code = last_verilator.get("exit_code") if last_verilator else None
             status = config["discovery"]["candidate_status"]
             errors: List[str] = []
             if not config["discovery"]["has_successful_candidate"]:
-                errors = [e["reason"] for e in lint_evidence if e.get("reason") and e.get("outcome") != "success"]
+                errors = [e["reason"] for e in invocation_evidence if e.get("reason") and e.get("outcome") != "success"]
                 gate_reason = config["discovery"]["validation_gate"].get("evidence")
                 if gate_reason and gate_reason not in errors:
                     errors.append(gate_reason)
 
             invocations: List[CandidateInvocationRecord] = []
-            for evid in lint_evidence:
+            for evid in invocation_evidence:
                 invocations.append(
                     CandidateInvocationRecord(
                         command=evid.get("command", "verilator"),
