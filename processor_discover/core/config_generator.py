@@ -1279,6 +1279,38 @@ def determine_language_version(
     return base_version
 
 
+def _remove_stale_core_output(config_path: str, repo_name: str) -> None:
+    """Remove stale canonical output for *repo_name* in *config_path*.
+
+    Only removes regular files or symlinks at the expected paths.  Missing
+    paths are silently ignored.  The central ``config.json`` directory
+    itself is never removed, nor are sibling entries.  Symlinks are removed
+    as symlinks (their targets are not followed).
+    """
+    stale = os.path.join(config_path, f"{repo_name}.json")
+    if os.path.isfile(stale) or os.path.islink(stale):
+        try:
+            os.remove(stale)
+        except OSError as exc:
+            print(
+                f"[ERROR] Failed to remove stale config: {stale}: {exc}",
+                file=sys.stderr,
+            )
+
+    central_dir = os.path.join(config_path, "config.json")
+    if os.path.isdir(central_dir) and not os.path.islink(central_dir):
+        stale_central = os.path.join(central_dir, f"{repo_name}.json")
+        if os.path.isfile(stale_central) or os.path.islink(stale_central):
+            try:
+                os.remove(stale_central)
+            except OSError as exc:
+                print(
+                    f"[ERROR] Failed to remove stale central config: "
+                    f"{stale_central}: {exc}",
+                    file=sys.stderr,
+                )
+
+
 def generate_processor_config(
     url: str,
     config_path: str,
@@ -1524,6 +1556,7 @@ def generate_processor_config(
 
         if not config:
             print_red("[ERROR] Failed to process Chisel project")
+            _remove_stale_core_output(config_path, repo_name)
 
             # Build a failed CandidateResult from invocation evidence
             invocations: List[CandidateInvocationRecord] = []
@@ -1622,6 +1655,9 @@ def generate_processor_config(
         if config_file is not None and add_to_config and is_usable_config(config):
             central_config_path = os.path.join(config_path, "config.json")
             save_config(central_config_path, config, repo_name)
+
+        if config_file is None:
+            _remove_stale_core_output(config_path, repo_name)
 
         # Discovery block for Chisel
 

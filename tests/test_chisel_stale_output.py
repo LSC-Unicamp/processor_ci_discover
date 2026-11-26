@@ -64,3 +64,28 @@ def test_failed_chisel_rerun_removes_stale_core_outputs(tmp_path, failure, expec
     report = json.loads((output / "discovery" / "demo" / "report.json").read_text())
     assert report["successful_candidate"] is None
     assert report["candidates"][0]["exit_code"] == expected_exit
+
+
+def test_failed_chisel_does_not_follow_symlinked_central_index(tmp_path):
+    (tmp_path / "Top.scala").write_text("object Top\n")
+    output = tmp_path / "output"
+    output.mkdir()
+    (output / "demo.json").write_text("stale canonical\n")
+    external_index = tmp_path / "external-index"
+    external_index.mkdir()
+    external_entry = external_index / "demo.json"
+    external_entry.write_text("external core\n")
+    (output / "config.json").symlink_to(external_index, target_is_directory=True)
+
+    with patch("processor_discover.core.config_generator.process_chisel_project", return_value=None), patch(
+        "subprocess.run", return_value=Mock(returncode=1, stdout="", stderr="")
+    ), patch("shutil.which", return_value=None):
+        generate_processor_config(
+            "https://example.invalid/demo", str(output), local_repo=str(tmp_path),
+            core_name="demo", add_to_config=False,
+        )
+
+    assert not (output / "demo.json").exists()
+    assert external_entry.read_text() == "external core\n"
+    assert (output / "config.json").is_symlink()
+    assert (output / "discovery" / "demo" / "report.json").exists()
