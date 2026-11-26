@@ -123,7 +123,17 @@
         "repository_dirty": {
           "type": ["boolean", "null"]
         },
-        "tool_versions": { "type": "object" }
+        "tool_versions": { "type": "object" },
+        "source_digests": {
+          "type": "object",
+          "additionalProperties": {
+            "oneOf": [
+              { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+              { "const": "unavailable" }
+            ]
+          },
+          "description": "SHA-256 hex digest of each source file's raw bytes, keyed by repo-relative POSIX path.  The literal \"unavailable\" marks absent, nonregular, or symlinks escaping the repository."
+        }
       }
     }
   },

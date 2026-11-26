@@ -38,6 +38,14 @@ def test_source_digests_stable_across_roots_and_sensitive_to_bytes(tmp_path):
     assert reports[0].provenance["source_digests"] == expected
     assert reports[1].provenance["source_digests"] == expected
 
+    alias = tmp_path / "checkout_alias"
+    alias.symlink_to(roots[0], target_is_directory=True)
+    aliased = _report(
+        alias, [str(alias / "rtl" / "CpuCore.v")],
+        [str(alias / "src" / "CpuCore.bsv")],
+    )
+    assert aliased.provenance["source_digests"] == expected
+
     (roots[1] / "src" / "CpuCore.bsv").write_bytes(b"module mkChanged(); endmodule\n")
     changed = _report(roots[1], ["rtl/CpuCore.v"], ["src/CpuCore.bsv"])
     assert changed.provenance["source_digests"]["rtl/CpuCore.v"] == expected["rtl/CpuCore.v"]
@@ -50,12 +58,25 @@ def test_missing_and_escaping_sources_are_not_hashed(tmp_path):
     outside = tmp_path / "outside.sv"
     outside.write_text("private outside source\n")
     (root / "escape.sv").symlink_to(outside)
+    outside_dir = tmp_path / "external"
+    outside_dir.mkdir()
+    (outside_dir / "nested.sv").write_text("private nested source\n")
+    (root / "linked_dir").symlink_to(outside_dir, target_is_directory=True)
 
-    report = _report(root, ["missing.sv", "escape.sv"], [str(outside)])
+    report = _report(root, ["missing.sv", "escape.sv", "linked_dir/nested.sv"], [str(outside)])
     assert report.provenance["source_digests"] == {
         "escape.sv": "unavailable",
+        "linked_dir/nested.sv": "unavailable",
         "missing.sv": "unavailable",
     }
+
+
+def test_report_without_repo_root_keeps_empty_provenance():
+    report = build_discovery_report(
+        repo_name="demo", repository_url="https://example.invalid/demo",
+        candidates=[CandidateResult(top_module="CpuCore", files=["rtl/CpuCore.sv"])],
+    )
+    assert report.provenance == {}
 
 
 def test_source_digest_schema_rejects_invalid_value(tmp_path):

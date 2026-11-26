@@ -1,15 +1,35 @@
 """Output helpers for generated processor discovery configs."""
 
+import hashlib
 import shutil
 import subprocess
 from pathlib import Path
 
 from ..core.api import DiscoveryReport
 
+_CHUNK_SIZE = 1 << 20  # 1 MiB
 
-def collect_provenance(repo_root: str) -> dict:
-    """Record the source revision, available tool versions, and discover version."""
-    root = Path(repo_root)
+
+def _compute_sha256(path: Path) -> str:
+    """Return the lowercase hex SHA-256 digest of *path* using bounded chunks."""
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        while True:
+            chunk = fh.read(_CHUNK_SIZE)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def collect_provenance(repo_root: str, source_files: list[str] | None = None) -> dict:
+    """Record the source revision, available tool versions, and discover version.
+
+    When *source_files* is provided, also compute SHA-256 byte digests for
+    each in-repository path and attach them under the ``source_digests`` key.
+    """
+    root_path = Path(repo_root).absolute()
+    root = root_path.resolve()
     provenance: dict = {
         "repository_revision": None,
         "repository_dirty": None,
@@ -57,6 +77,39 @@ def collect_provenance(repo_root: str) -> dict:
                     provenance["tool_versions"][tool] = lines[0]
         except (OSError, subprocess.TimeoutExpired):
             pass
+
+    source_digests: dict[str, str] = {}
+    for raw_path in source_files or []:
+        if not raw_path:
+            continue
+        try:
+            path = Path(raw_path)
+            if path.is_absolute():
+                try:
+                    relative = path.relative_to(root_path)
+                except ValueError:
+                    relative = path.relative_to(root)
+            else:
+                relative = path
+        except (TypeError, ValueError):
+            # Never expose paths outside the checkout in the report.
+            continue
+        if not relative.parts or ".." in relative.parts:
+            continue
+        key = relative.as_posix()
+        if key in source_digests:
+            continue
+        try:
+            target = (root / relative).resolve()
+            # Check every component, including symlinked parent directories.
+            if target.is_relative_to(root) and target.is_file():
+                source_digests[key] = _compute_sha256(target)
+            else:
+                source_digests[key] = "unavailable"
+        except (OSError, RuntimeError):
+            source_digests[key] = "unavailable"
+    provenance["source_digests"] = dict(sorted(source_digests.items()))
+
     return provenance
 
 
@@ -116,13 +169,28 @@ def build_discovery_report(
         provenance information; individual ``CandidateResult`` objects must
         carry their own ``repo_root`` for ``candidate_id`` normalisation.
     """
+    provenance: dict
+    if repo_root:
+        # Gather paths in candidate order: each CandidateResult.files,
+        # then each invocation's source_files in invocation order.
+        source_files: list[str] = []
+        for candidate in candidates:
+            for f in candidate.files:
+                source_files.append(f)
+            for invocation in candidate.invocations:
+                for f in invocation.source_files:
+                    source_files.append(f)
+        provenance = collect_provenance(repo_root, source_files=source_files)
+    else:
+        provenance = {}
+
     report = DiscoveryReport(
         repo_name=repo_name,
         repository_url=repository_url,
         candidates=candidates,
         successful_candidate=successful_candidate,
         output_json=output_json,
-        provenance=collect_provenance(repo_root) if repo_root else {},
+        provenance=provenance,
     )
     return report
 
