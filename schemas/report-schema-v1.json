@@ -135,6 +135,11 @@
           "description": "SHA-256 hex digest of each source file's raw bytes, keyed by repo-relative POSIX path.  The literal \"unavailable\" marks absent, nonregular, or symlinks escaping the repository."
         }
       }
+    },
+    "preparation_invocations": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/candidate_invocation_record" },
+      "description": "Report-level preparation invocation records (e.g., Bender checkout before any candidate exists)."
     }
   },
   "definitions": {

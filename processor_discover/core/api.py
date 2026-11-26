@@ -452,6 +452,8 @@ class DiscoveryReport:
     output_json : dict[str, Any] | None
         The final ``config/<repo_name>.json`` payload (same structure
         expected by existing downstream consumers).
+    preparation_invocations : list[CandidateInvocationRecord]
+        Ordered preparation commands run before candidate selection.
     """
 
     repo_name: str = ""
@@ -462,8 +464,20 @@ class DiscoveryReport:
     successful_candidate: Optional[CandidateResult] = None
     output_json: Optional[Dict[str, Any]] = None
     provenance: Dict[str, Any] = field(default_factory=dict)
+    preparation_invocations: List[CandidateInvocationRecord] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
+        import json
+
+        for i, inv in enumerate(self.preparation_invocations, 1):
+            inv.invocation_index = i
+            inv.invocation_id = sha256(
+                json.dumps(
+                    [self.repository_url, self.repo_name, "preparation", i],
+                    separators=(",", ":"),
+                ).encode("utf-8")
+            ).hexdigest()
+
         return {
             "report_schema_version": self.report_schema_version,
             "repo_name": self.repo_name,
@@ -477,6 +491,7 @@ class DiscoveryReport:
             ),
             "output_json": self.output_json,
             "provenance": self.provenance,
+            "preparation_invocations": [inv.to_dict() for inv in self.preparation_invocations],
         }
 
 
