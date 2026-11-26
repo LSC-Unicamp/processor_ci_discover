@@ -2759,6 +2759,33 @@ def _handle_dependency_manager(
         import yaml
 
         core_path = os.path.join(destination_path, fusesoc_core)
+
+        def _append_evidence(
+            argv: List[str],
+            raw_log: str,
+            exit_code: int | None,
+            outcome: str,
+            reason: str,
+        ) -> None:
+            if invocation_evidence is not None:
+                invocation_evidence.append(
+                    {
+                        "command": "fusesoc",
+                        "argv": list(argv),
+                        "cwd": None,
+                        "input_files": [fusesoc_core],
+                        "raw_log": raw_log,
+                        "exit_code": exit_code,
+                        "outcome": outcome,
+                        "reason": reason,
+                    }
+                )
+
+        def _decode(val) -> str:
+            if isinstance(val, bytes):
+                return val.decode("utf-8", errors="replace")
+            return val if val else ""
+
         try:
             core_text = open(core_path, encoding="utf-8").read()
             if core_text.startswith("CAPI=2:"):
@@ -2790,38 +2817,79 @@ def _handle_dependency_manager(
             if not fusesoc and os.path.exists(sibling_fusesoc):
                 fusesoc = sibling_fusesoc
             if not fusesoc or not vlnv:
-                print_yellow("[DEPS] FuseSoC executable or core name unavailable")
+                missing = "fusesoc executable" if not fusesoc else "core VLNV name"
+                print_yellow(f"[DEPS] FuseSoC {missing} unavailable")
+                _append_evidence(
+                    [], "", None, "unavailable",
+                    f"FuseSoC {missing} unavailable",
+                )
                 return False
 
             generated_flist = os.path.join(destination_path, ".fusesoc_flist")
             if os.path.exists(generated_flist):
                 os.remove(generated_flist)
 
+            fusesoc_argv = [
+                fusesoc,
+                "--cores-root",
+                os.path.abspath(destination_path),
+                "run",
+                "--setup",
+                "--no-export",
+                "--work-root",
+                "<work>",
+                "--target",
+                target,
+                vlnv,
+            ]
+
             with tempfile.TemporaryDirectory(prefix="processor-ci-fusesoc-") as work:
+                fusesoc_argv[7] = work
                 env = os.environ.copy()
                 env["XDG_CACHE_HOME"] = os.path.join(work, "cache")
-                result = subprocess.run(
-                    [
-                        fusesoc,
-                        "--cores-root",
-                        os.path.abspath(destination_path),
-                        "run",
-                        "--setup",
-                        "--no-export",
-                        "--work-root",
-                        work,
-                        "--target",
-                        target,
-                        vlnv,
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=120,
-                    env=env,
-                )
-                if result.returncode != 0:
-                    print_yellow(f"[DEPS] FuseSoC setup failed: {result.stderr[-500:]}")
+                try:
+                    result = subprocess.run(
+                        fusesoc_argv,
+                        capture_output=True,
+                        text=True,
+                        timeout=120,
+                        env=env,
+                    )
+                    log_out = _decode(result.stdout) + _decode(result.stderr)
+                    if result.returncode == 0:
+                        _append_evidence(
+                            fusesoc_argv, log_out, 0, "success", "",
+                        )
+                    else:
+                        _append_evidence(
+                            fusesoc_argv, log_out, result.returncode, "failure",
+                            "fusesoc setup returned non-zero exit code",
+                        )
+                        print_yellow(f"[DEPS] FuseSoC setup failed: {result.stderr[-500:]}")
+                        return False
+                except subprocess.TimeoutExpired as exc:
+                    raw_out = _decode(exc.output) + _decode(exc.stderr)
+                    _append_evidence(
+                        fusesoc_argv, raw_out, None, "timeout",
+                        "fusesoc setup timed out",
+                    )
+                    print_yellow(f"[DEPS] FuseSoC setup timed out")
                     return False
+                except FileNotFoundError:
+                    _append_evidence(
+                        fusesoc_argv, "", None, "unavailable",
+                        "fusesoc executable not found at expected path",
+                    )
+                    print_yellow("[DEPS] FuseSoC executable disappeared")
+                    return False
+                except OSError as exc:
+                    _append_evidence(
+                        fusesoc_argv, "", None, "failure",
+                        f"fusesoc setup failed: {exc}",
+                    )
+                    print_yellow(f"[DEPS] FuseSoC setup error: {exc}")
+                    return False
+
                 edam_files = [
                     os.path.join(work, name)
                     for name in os.listdir(work)
@@ -2854,7 +2922,7 @@ def _handle_dependency_manager(
                         f"[DEPS] FuseSoC resolved {len(source_files)} HDL files (target={target})"
                     )
                     return True
-        except (OSError, subprocess.TimeoutExpired, yaml.YAMLError) as exc:
+        except (OSError, yaml.YAMLError) as exc:
             print_yellow(f"[DEPS] FuseSoC setup error: {exc}")
         return False
 
