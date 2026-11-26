@@ -650,3 +650,89 @@ def test_verilator_interrupted_invocation(verilator_run, tmp_path):
         assert rc == 1
         assert len(invocations) == 1
         assert invocations[0].outcome == "interrupted"
+
+
+# ---------------------------------------------------------------------------
+# 15. Output-flood regression — unbounded stdout accumulation (red today)
+# ---------------------------------------------------------------------------
+
+# Payload: 1.1 MiB of deterministic padding — reliably exceeds 1 MiB cap
+_PAYLOAD_BYTES = int(1.1 * 1024 * 1024)   # 1153434 bytes
+# The planned cap that future implementation should enforce.
+_MAX_OUTPUT_BYTES = 1 * 1024 * 1024       # 1 MiB
+
+
+def test_ghdl_output_flood(ghdl_run, tmp_path):
+    """Regression: output must be capped at 1 MiB with 'output_limit' outcome.
+
+    The child writes ~1.1 MiB of deterministic lines and exits 0.  The
+    current ``_run`` has no cap, so the invocation records
+    ``outcome == "success"`` and the full payload is returned — making
+    this test **RED**.
+
+    When a future 1 MiB cap is implemented:
+    - Outcome becomes ``"output_limit"`` (test green)
+    - stdout is truncated to ≤ 1 MiB (test green)
+    - Prefix of payload is preserved (test green)
+    """
+    from processor_discover.core.api import CandidateInvocationRecord
+
+    line = "A" * 120 + "\n"
+    payload = line * (_PAYLOAD_BYTES // len(line) + 2)
+    script = _python_script(
+        tmp_path, "flood.py",
+        'import sys\n'
+        f'sys.stdout.write({repr(payload + "TAIL_SENTINEL\\n")})\n'
+        'sys.exit(0)\n',
+    )
+    invocations: List[CandidateInvocationRecord] = []
+    rc, out = ghdl_run(
+        [sys.executable, str(script)],
+        cwd=str(tmp_path),
+        timeout=30,
+        invocations=invocations,
+    )
+    assert len(invocations) == 1
+    assert len(out.encode("utf-8")) <= _MAX_OUTPUT_BYTES, (
+        f"Expected ≤{_MAX_OUTPUT_BYTES} bytes but got {len(out.encode('utf-8'))}"
+    )
+    assert rc != 0
+    assert invocations[0].outcome == "output_limit"
+    assert out.startswith("A" * 120)
+    assert "TAIL_SENTINEL" in out
+    assert "[OUTPUT_LIMIT]" in out
+
+
+def test_verilator_output_flood(verilator_run, tmp_path):
+    """Regression: Verilator runner must cap subprocess stdout at 1 MiB.
+
+    Same payload as ``test_ghdl_output_flood`` — deterministic 1.1 MiB —
+    so that the test fails (red) today and flips green when a 1 MiB cap
+    is introduced.
+    """
+    from processor_discover.core.api import CandidateInvocationRecord
+
+    line = "A" * 120 + "\n"
+    payload = line * (_PAYLOAD_BYTES // len(line) + 2)
+    script = _python_script(
+        tmp_path, "flood.py",
+        'import sys\n'
+        f'sys.stdout.write({repr(payload + "TAIL_SENTINEL\\n")})\n'
+        'sys.exit(0)\n',
+    )
+    invocations: List[CandidateInvocationRecord] = []
+    rc, out = verilator_run(
+        [sys.executable, str(script)],
+        cwd=str(tmp_path),
+        timeout=30,
+        invocations=invocations,
+    )
+    assert len(invocations) == 1
+    assert len(out.encode("utf-8")) <= _MAX_OUTPUT_BYTES, (
+        f"Expected ≤{_MAX_OUTPUT_BYTES} bytes but got {len(out.encode('utf-8'))}"
+    )
+    assert rc != 0
+    assert invocations[0].outcome == "output_limit"
+    assert out.startswith("A" * 120)
+    assert "TAIL_SENTINEL" in out
+    assert "[OUTPUT_LIMIT]" in out
