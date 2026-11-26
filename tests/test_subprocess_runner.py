@@ -653,27 +653,20 @@ def test_verilator_interrupted_invocation(verilator_run, tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# 15. Output-flood regression — unbounded stdout accumulation (red today)
+# 15. Output-flood regression — bounded stdout with retained evidence
 # ---------------------------------------------------------------------------
 
 # Payload: 1.1 MiB of deterministic padding — reliably exceeds 1 MiB cap
 _PAYLOAD_BYTES = int(1.1 * 1024 * 1024)   # 1153434 bytes
-# The planned cap that future implementation should enforce.
+# The retained stdout cap enforced by both runners.
 _MAX_OUTPUT_BYTES = 1 * 1024 * 1024       # 1 MiB
 
 
 def test_ghdl_output_flood(ghdl_run, tmp_path):
     """Regression: output must be capped at 1 MiB with 'output_limit' outcome.
 
-    The child writes ~1.1 MiB of deterministic lines and exits 0.  The
-    current ``_run`` has no cap, so the invocation records
-    ``outcome == "success"`` and the full payload is returned — making
-    this test **RED**.
-
-    When a future 1 MiB cap is implemented:
-    - Outcome becomes ``"output_limit"`` (test green)
-    - stdout is truncated to ≤ 1 MiB (test green)
-    - Prefix of payload is preserved (test green)
+    The child writes ~1.1 MiB and exits. The runner retains a bounded
+    prefix and tail, records ``output_limit``, and returns nonzero.
     """
     from processor_discover.core.api import CandidateInvocationRecord
 
@@ -706,9 +699,7 @@ def test_ghdl_output_flood(ghdl_run, tmp_path):
 def test_verilator_output_flood(verilator_run, tmp_path):
     """Regression: Verilator runner must cap subprocess stdout at 1 MiB.
 
-    Same payload as ``test_ghdl_output_flood`` — deterministic 1.1 MiB —
-    so that the test fails (red) today and flips green when a 1 MiB cap
-    is introduced.
+    Same deterministic payload and bounded evidence contract as GHDL.
     """
     from processor_discover.core.api import CandidateInvocationRecord
 
@@ -745,13 +736,13 @@ def test_verilator_output_flood(verilator_run, tmp_path):
 # The output-limit cap (1 MiB).  Same cap that flood tests above target.
 _OUTPUT_LIMIT_CAP: int = 1 * 1024 * 1024  # 1,048,576
 
-# Below-cap payloads — must classify as **success** (current runner has no cap).
+# Below-cap payloads must classify as success.
 # 950,000 bytes guards DIS-P2C-003: previously 950,000 bytes was classified
 # as output_limit prematurely.
 _EXACTLY_950K: int = 950_000
 # Exactly at the cap boundary — 1 MiB must succeed, not truncate.
 _EXACTLY_CAP: int = 1 * 1024 * 1024  # 1,048,576
-# Just over the cap — currently unimplemented output_limit → expected RED.
+# Just over the cap must classify as output_limit.
 _OVER_CAP: int = 1 * 1024 * 1024 + 1  # 1,048,577
 
 
@@ -831,19 +822,11 @@ def test_output_limit_boundary_at_cap_passes(request, tmp_path, runner_fixture):
     )
 
 
-# -- over cap: 1,048,577 bytes — expected RED ===============================
+# -- over cap: 1,048,577 bytes ==============================================
 
 @pytest.mark.parametrize("runner_fixture", ["ghdl_run", "verilator_run"])
-def test_output_limit_boundary_over_cap_fails_red(request, tmp_path, runner_fixture):
-    """1,048,577 bytes = cap+1 — currently unimplemented output_limit so
-    this test is expected RED (failing).
-
-    When output_limit is eventually implemented the assertions below will
-    become:
-      - rc != 0  (non-zero return code)
-      - outcome == "output_limit"
-      - retained output <= cap with ``[OUTPUT_LIMIT]`` marker
-    """
+def test_output_limit_boundary_over_cap_is_limited(request, tmp_path, runner_fixture):
+    """At cap+1, the runner reports output_limit and retains at most 1 MiB."""
     from processor_discover.core.api import CandidateInvocationRecord
 
     runner = request.getfixturevalue(runner_fixture)
@@ -857,9 +840,7 @@ def test_output_limit_boundary_over_cap_fails_red(request, tmp_path, runner_fixt
         invocations=invocations,
     )
 
-    # Over-cap output should trigger output_limit.
-    # Currently the runner has no cap → rc==0, outcome=="success", so these
-    # assertions fail (RED).  Flip to green when output_limit is implemented.
+    # Over-cap output must trigger output_limit.
     assert rc != 0, (
         f"Over-cap output should return non-zero rc, got {rc}"
     )
