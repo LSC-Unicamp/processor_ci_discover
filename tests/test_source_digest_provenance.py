@@ -37,6 +37,7 @@ def test_source_digests_stable_across_roots_and_sensitive_to_bytes(tmp_path):
     }
     assert reports[0].provenance["source_digests"] == expected
     assert reports[1].provenance["source_digests"] == expected
+    assert reports[0].to_dict()["report_id"] == reports[1].to_dict()["report_id"]
 
     alias = tmp_path / "checkout_alias"
     alias.symlink_to(roots[0], target_is_directory=True)
@@ -50,6 +51,36 @@ def test_source_digests_stable_across_roots_and_sensitive_to_bytes(tmp_path):
     changed = _report(roots[1], ["rtl/CpuCore.v"], ["src/CpuCore.bsv"])
     assert changed.provenance["source_digests"]["rtl/CpuCore.v"] == expected["rtl/CpuCore.v"]
     assert changed.provenance["source_digests"]["src/CpuCore.bsv"] != expected["src/CpuCore.bsv"]
+    assert changed.to_dict()["report_id"] != reports[0].to_dict()["report_id"]
+
+
+def test_report_identity_evidence_status_and_core_input(tmp_path):
+    import json
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "design.core").write_text("CAPI=2:\n")
+    first = CandidateInvocationRecord(
+        command="ghdl", argv=["ghdl", "--workdir=/tmp/a"],
+        outcome="unavailable", reason="ghdl executable missing", cwd="/tmp/a",
+        artifact_digests={"generated.v": "a" * 64},
+    )
+    candidate = CandidateResult(top_module="Top", invocations=[first], status="inconclusive", repo_root=str(root))
+    report = build_discovery_report("demo", "", [candidate], repo_root=str(root), core_input_path="design.core")
+    data = report.to_dict()
+    saved = json.loads(open(save_discovery_report(report, str(tmp_path / "out"), "demo")).read())
+    assert saved["report_id"] == data["report_id"]
+    assert data["final_status"] == "blocked"
+    assert data["core_input_digest"] == sha256(b"CAPI=2:\n").hexdigest()
+    assert data["artifact_references"][0]["path"] == "generated.v"
+    inv = data["candidates"][0]["invocations"][0]
+    assert inv["argv"][-1] == "--workdir=/tmp/a"
+    assert inv["replay_argv"][-1] == "--workdir=__WORKDIR__"
+    assert inv["not_run_reason"] == "ghdl executable missing"
+    first.argv[-1] = "--workdir=/tmp/b"
+    first.cwd = "/tmp/b"
+    assert report.to_dict()["report_id"] == data["report_id"]
+    assert build_discovery_report("demo", "", [], repo_root=str(root)).to_dict()["final_status"] == "no_success"
 
 
 def test_missing_and_escaping_sources_are_not_hashed(tmp_path):

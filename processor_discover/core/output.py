@@ -150,6 +150,7 @@ def build_discovery_report(
     output_json: dict | None = None,
     repo_root: str | None = None,
     preparation_invocations: list["CandidateInvocationRecord"] | None = None,
+    core_input_path: str | None = None,
 ) -> DiscoveryReport:
     """Build a ``DiscoveryReport`` from the collected candidate results.
 
@@ -215,7 +216,18 @@ def build_discovery_report(
         output_json=output_json,
         provenance=provenance,
         preparation_invocations=list(preparation_invocations or []),
+        repo_root=str(Path(repo_root).resolve()) if repo_root else None,
     )
+    if core_input_path and repo_root:
+        root = Path(repo_root).resolve()
+        core_path = Path(core_input_path)
+        target = (root / core_path).resolve() if not core_path.is_absolute() else core_path.resolve()
+        if target.is_relative_to(root) and target.is_file():
+            report.core_input_digest = _compute_sha256(target)
+        else:
+            report.core_input_digest = "unavailable"
+    elif core_input_path:
+        report.core_input_digest = "unavailable"
     return report
 
 

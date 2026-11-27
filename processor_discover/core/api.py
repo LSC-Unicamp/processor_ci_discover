@@ -70,7 +70,7 @@ def compute_candidate_id(
 # The third element mirrors the ``_WORKDIR_RE`` compiled pattern in
 # ``ghdl_runner.py`` so that both modules stay in sync.
 _WORKDIR_PATTERNS: list[tuple[str, str, str]] = [
-    (r"^--workdir=.*?ghdl_work_.+", "--workdir=__WORKDIR__", r"^--workdir=.*?ghdl_work_.+"),
+    (r"^--workdir=.+", "--workdir=__WORKDIR__", r"^--workdir=.+"),
 ]
 
 
@@ -229,6 +229,7 @@ class CandidateInvocationRecord:
     artifact_digests: Dict[str, str] = field(default_factory=dict)
     cleanup_limitation: Optional[str] = None
     isolation_mode: Optional[str] = None
+    not_run_reason: Optional[str] = None
 
     def __post_init__(self) -> None:
         # When replay_argv is not supplied, derive it from the exact argv.
@@ -273,6 +274,8 @@ class CandidateInvocationRecord:
             payload["artifact_digests"] = self.artifact_digests
         if self.isolation_mode is not None:
             payload["isolation_mode"] = self.isolation_mode
+        if self.outcome in ("skipped", "unavailable") and self.exit_code is None:
+            payload["not_run_reason"] = self.not_run_reason or self.reason or "command was not launched"
         return payload
 
 
@@ -498,6 +501,10 @@ class DiscoveryReport:
     preparation_invocations: List[CandidateInvocationRecord] = field(default_factory=list)
     stop_reason: str = "none"
     untried_candidates: List[Dict[str, str]] = field(default_factory=list)
+    report_kind: str = "discovery"
+    producer: str = "processor_discover"
+    core_input_digest: Optional[str] = None  # None absent, "unavailable" when requested but unreadable
+    repo_root: Optional[str] = field(default=None, repr=False)
 
     def to_dict(self) -> Dict[str, Any]:
         import json
@@ -511,12 +518,35 @@ class DiscoveryReport:
                 ).encode("utf-8")
             ).hexdigest()
 
-        return {
+        candidates = [c.to_dict() for c in self.candidates]
+        preparation = [inv.to_dict() for inv in self.preparation_invocations]
+        artifacts = [
+            {"invocation_id": inv["invocation_id"], "path": path, "sha256": digest}
+            for inv in preparation + [i for c in candidates for i in c.get("invocations", [])]
+            for path, digest in sorted(inv.get("artifact_digests", {}).items())
+        ]
+        outcomes = [i.get("outcome") for i in preparation + [i for c in candidates for i in c.get("invocations", [])]]
+        if self.successful_candidate is not None:
+            final_status = "success"
+        elif self.stop_reason != "none" or any(c.get("status") == "inconclusive" for c in candidates) or any(o in ("unavailable", "timeout", "blocked") for o in outcomes):
+            final_status = "blocked"
+        else:
+            final_status = "no_success"
+        data = {
             "report_schema_version": self.report_schema_version,
+            "report_kind": self.report_kind,
+            "producer": self.producer,
+            "producer_version": self.provenance.get("discover_version", "unavailable"),
+            "final_status": final_status,
+            "source_revision": self.provenance.get("repository_revision") or "unavailable",
+            "source_dirty": self.provenance.get("repository_dirty"),
+            "core_input_digest": self.core_input_digest,
+            "tool_versions": self.provenance.get("tool_versions", {"verilator": "unavailable", "ghdl": "unavailable"}),
+            "artifact_references": artifacts,
             "repo_name": self.repo_name,
             "repository_url": self.repository_url,
             "schema_version": self.schema_version,
-            "candidates": [c.to_dict() for c in self.candidates],
+            "candidates": candidates,
             "successful_candidate": (
                 self.successful_candidate.to_dict()
                 if self.successful_candidate
@@ -524,10 +554,37 @@ class DiscoveryReport:
             ),
             "output_json": self.output_json,
             "provenance": self.provenance,
-            "preparation_invocations": [inv.to_dict() for inv in self.preparation_invocations],
+            "preparation_invocations": preparation,
             "stop_reason": self.stop_reason,
             "untried_candidates": self.untried_candidates,
         }
+        import json
+        def normalize(value):
+            if isinstance(value, str) and self.repo_root:
+                return value.replace(self.repo_root, "__REPO__")
+            return value
+        def invocation_identity(inv):
+            return {key: normalize(inv.get(key)) for key in ("command", "outcome", "exit_code", "reason", "not_run_reason")} | {
+                "replay_argv": [normalize(arg) for arg in inv.get("replay_argv", [])],
+                "input_files": [normalize(p) for p in inv.get("input_files", [])],
+                "source_files": [normalize(p) for p in inv.get("source_files", [])],
+                "include_dirs": [normalize(p) for p in inv.get("include_dirs", [])],
+                "artifacts": inv.get("artifact_digests", {}),
+            }
+        identity = {
+            "kind": self.report_kind, "version": self.report_schema_version,
+            "repo_name": self.repo_name, "repository_url": self.repository_url,
+            "source_revision": data["source_revision"], "source_dirty": data["source_dirty"],
+            "source_digests": self.provenance.get("source_digests", {}),
+            "core_input_digest": self.core_input_digest,
+            "final_status": final_status, "stop_reason": self.stop_reason,
+            "candidates": [{"id": c["candidate_id"], "status": c.get("status"),
+                            "invocations": [invocation_identity(i) for i in c.get("invocations", [])]}
+                           for c in candidates],
+            "preparation": [invocation_identity(i) for i in preparation],
+        }
+        data["report_id"] = sha256(json.dumps(identity, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
+        return data
 
 
 @dataclass

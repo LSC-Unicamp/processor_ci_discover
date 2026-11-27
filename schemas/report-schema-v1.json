@@ -5,6 +5,16 @@
   "type": "object",
   "required": ["report_schema_version", "repo_name", "candidates"],
   "properties": {
+    "report_kind": {"const": "discovery"},
+    "report_id": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "producer": {"const": "processor_discover"},
+    "producer_version": {"type": "string"},
+    "final_status": {"enum": ["success", "no_success", "blocked"]},
+    "source_revision": {"type": "string"},
+    "source_dirty": {"type": ["boolean", "null"]},
+    "core_input_digest": {"oneOf": [{"type": "null"}, {"const": "unavailable"}, {"type": "string", "pattern": "^[0-9a-f]{64}$"}]},
+    "tool_versions": {"type": "object", "additionalProperties": {"type": "string"}},
+    "artifact_references": {"type": "array", "items": {"type": "object", "required": ["invocation_id", "path", "sha256"], "properties": {"invocation_id": {"type": "string"}, "path": {"type": "string"}, "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}}},
     "report_schema_version": {
       "type": "string",
       "enum": ["1.0"],
@@ -241,6 +251,7 @@
           "type": ["string", "null"],
           "description": "Working directory at the time the invocation was executed."
         },
+        "not_run_reason": {"type": "string", "minLength": 1},
         "elapsed_seconds": {
           "type": "number",
           "minimum": 0,
