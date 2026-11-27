@@ -2633,6 +2633,42 @@ def _categorize_files(files: list, repo_name: str, destination_path: str) -> tup
     )
 
 
+def _publish_bender_flist(destination_path: str, content: bytes) -> None:
+    """Replace a validated file list without writing through an existing link."""
+    root_fd = os.open(destination_path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    temp_name = None
+    try:
+        try:
+            info = os.stat(".bender_flist", dir_fd=root_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            if not stat.S_ISREG(info.st_mode):
+                raise ArtifactRejected("Bender output path is not a regular file")
+        for _ in range(8):
+            temp_name = f".bender_flist.{os.urandom(12).hex()}.tmp"
+            try:
+                fd = os.open(temp_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                             0o600, dir_fd=root_fd)
+                break
+            except FileExistsError:
+                continue
+        else:
+            raise OSError("could not allocate Bender manifest temporary file")
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(content)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temp_name, ".bender_flist", src_dir_fd=root_fd, dst_dir_fd=root_fd)
+            temp_name = None
+        finally:
+            if temp_name is not None:
+                os.unlink(temp_name, dir_fd=root_fd)
+    finally:
+        os.close(root_fd)
+
+
 def _handle_dependency_manager(
     destination_path: str,
     repo_name: str,
@@ -2716,6 +2752,8 @@ def _handle_dependency_manager(
             if outcome == "timeout" and context is not None:
                 if reason != "run deadline exhausted before launch":
                     context.stop_reason = "run_timeout" if budget_limited else "command_timeout"
+            elif outcome == "output_limit" and context is not None:
+                context.stop_reason = "output_limit"
             if invocation_evidence is not None:
                 invocation_evidence.append(
                     {
@@ -2914,10 +2952,13 @@ def _handle_dependency_manager(
                     return False
                 # The file list is the only artifact promoted.  All referenced
                 # sources already exist in the unchanged original checkout.
-                flist_output = Path(destination_path) / ".bender_flist"
-                if flist_output.is_symlink():
-                    raise ArtifactRejected("Bender output path is a symlink")
-                flist_output.write_text(content)
+                try:
+                    _publish_bender_flist(destination_path, content.encode("utf-8"))
+                except (OSError, ArtifactRejected) as exc:
+                    if invocation_evidence is not None:
+                        invocation_evidence[-1].update(
+                            outcome="failure", reason=f"Bender file-list publication rejected: {exc}")
+                    return False
                 if invocation_evidence is not None:
                     invocation_evidence[-1]["artifact_digests"] = {
                         ".bender_flist": sha256(content.encode()).hexdigest()}

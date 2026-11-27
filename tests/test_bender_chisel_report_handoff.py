@@ -4,19 +4,16 @@ import json
 from hashlib import sha256
 from unittest.mock import patch
 
-import pytest
-
 from processor_discover.core.config_generator import generate_processor_config
 
 
-@pytest.mark.parametrize("producer_result", ["empty", "generated_incomplete"])
-def test_chisel_report_retains_bender_preparation(tmp_path, producer_result):
+def test_chisel_report_retains_blocked_bender_preparation(tmp_path):
     manifest = tmp_path / "Bender.yml"
     manifest.write_bytes(b"package:\n  name: demo\n")
     (tmp_path / "Top.scala").write_text("class Top extends Module {}\n")
     output = tmp_path / "out"
 
-    def prepare(destination, repo_name, top_override=None, target=None, invocation_evidence=None):
+    def prepare(destination, repo_name, top_override=None, target=None, invocation_evidence=None, **kwargs):
         if invocation_evidence is not None:
             invocation_evidence.append({
                 "command": "bender", "argv": ["bender", "--version"],
@@ -26,23 +23,19 @@ def test_chisel_report_retains_bender_preparation(tmp_path, producer_result):
             })
         return False
 
-    generated = None if producer_result == "empty" else {
-        "name": "demo", "folder": "demo", "files": [],
-        "top_module": "Top", "is_simulable": False,
-    }
     with patch("processor_discover.core.config_generator._handle_dependency_manager", side_effect=prepare), patch(
-        "processor_discover.core.config_generator.process_chisel_project", return_value=generated
-    ):
+        "processor_discover.core.config_generator.process_chisel_project"
+    ) as producer:
         generate_processor_config(
             "https://example.invalid/demo", str(output), local_repo=str(tmp_path),
             core_name="demo", add_to_config=False,
         )
+    producer.assert_not_called()
 
     assert not (output / "demo.json").exists()
     report = json.loads((output / "discovery" / "demo" / "report.json").read_text())
     assert report["successful_candidate"] is None
-    assert len(report["candidates"]) == 1
-    assert report["candidates"][0]["status"] == "failure"
+    assert report["candidates"] == []
     preparation = report["preparation_invocations"]
     assert len(preparation) == 1
     assert preparation[0]["argv"] == ["bender", "--version"]

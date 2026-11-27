@@ -2,7 +2,10 @@
 
 import json
 from hashlib import sha256
+from pathlib import Path
 from unittest.mock import patch
+
+from jsonschema import validate
 
 from processor_discover.core.config_generator import generate_processor_config
 
@@ -40,6 +43,7 @@ def test_bender_preparation_failure_reports_without_lint_or_config(tmp_path):
 
     assert not (output / "demo.json").exists()
     report = json.loads((output / "discovery" / "demo" / "report.json").read_text())
+    validate(report, json.loads(Path("schemas/report-schema-v1.json").read_text()))
     preparation = report["preparation_invocations"]
     assert [record["argv"] for record in preparation] == [
         ["bender", "--version"], ["bender", "checkout", "--dir", "."],

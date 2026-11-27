@@ -1,6 +1,7 @@
 """Bender commands run only in disposable preparation sandboxes."""
 
 import hashlib
+import os
 import subprocess
 from pathlib import Path
 from unittest.mock import patch
@@ -68,3 +69,37 @@ def test_bender_blocked_and_escape_leave_checkout_unchanged(tmp_path):
         assert not (tmp_path / ".bender_flist").exists()
         assert (tmp_path / "rtl" / "Cpu.sv").read_text() == "module Cpu; endmodule\n"
         assert evidence[-1]["outcome"] in ("unavailable", "failure")
+
+
+def test_bender_publication_does_not_write_through_existing_links(tmp_path):
+    _fixture(tmp_path)
+    sentinel = tmp_path.parent / "outside.txt"
+    sentinel.write_text("KEEP\n")
+    output = tmp_path / ".bender_flist"
+
+    def execute(argv, **kwargs):
+        data = b"" if argv[1] == "checkout" else b"rtl/Cpu.sv\n"
+        return _result(data)
+
+    def prepare(evidence):
+        with patch("processor_discover.core.config_generator.subprocess.run",
+                   return_value=subprocess.CompletedProcess([], 0, "v1\n", "")), \
+             patch("processor_discover.core.config_generator.run_preparation_command",
+                   side_effect=execute):
+            return _handle_dependency_manager(str(tmp_path), "demo", invocation_evidence=evidence)
+
+    os.link(sentinel, output)
+    evidence = []
+    assert prepare(evidence)
+    assert sentinel.read_text() == "KEEP\n"
+    assert output.read_text() == "rtl/Cpu.sv\n"
+    assert evidence[-1]["outcome"] == "success"
+
+    output.unlink()
+    output.symlink_to(sentinel)
+    evidence = []
+    assert not prepare(evidence)
+    assert sentinel.read_text() == "KEEP\n"
+    assert output.is_symlink()
+    assert [item["argv"][1] for item in evidence] == ["--version", "checkout", "script"]
+    assert evidence[-1]["outcome"] == "failure"

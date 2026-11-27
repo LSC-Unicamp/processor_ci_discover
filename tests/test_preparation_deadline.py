@@ -43,6 +43,23 @@ def test_bender_partial_checkout_timeout_keeps_prior_probe(tmp_path):
     assert context.stop_reason == "run_timeout"
 
 
+def test_bender_output_limit_records_the_stopping_limit(tmp_path):
+    (tmp_path / "Bender.yml").write_text("name: demo\n")
+    context = _context(tmp_path, 5)
+    evidence = []
+    result = PreparationCommandResult("output_limit", None, b"x", 1024 * 1024 + 1,
+                                      0.1, True, ())
+    with patch("processor_discover.core.config_generator.subprocess.run",
+               return_value=subprocess.CompletedProcess([], 0, "v1\n", "")), \
+         patch("processor_discover.core.config_generator.run_preparation_command",
+               return_value=result):
+        assert not _handle_dependency_manager(str(tmp_path), "demo", invocation_evidence=evidence,
+                                              context=context)
+    assert [entry["outcome"] for entry in evidence] == ["success", "output_limit"]
+    assert context.stop_reason == "output_limit"
+    assert not (tmp_path / ".bender_flist").exists()
+
+
 def test_chisel_expired_before_generator_keeps_no_launch_evidence(tmp_path):
     app = tmp_path / "Main.scala"
     app.write_text("object Main extends App\n")
