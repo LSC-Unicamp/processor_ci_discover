@@ -1172,6 +1172,7 @@ def _try_compile_with_iterations(
     max_iterations: int = 50,
     invocation_evidence: Optional[List[Dict[str, Any]]] = None,
     context=None,
+    execution_runner=None,
 ) -> Tuple[bool, str, str, str, List[str], List[str], str]:
     """Try to compile a specific candidate file with full iterative dependency resolution.
 
@@ -1246,7 +1247,7 @@ def _try_compile_with_iterations(
     # Join all paths with colon
     full_search_path = ":".join(search_path_components)
     cmd.extend(["-p", full_search_path])
-    cmd.append(top_module_file)
+    cmd.append(os.path.relpath(top_module_file, directory) if execution_runner else top_module_file)
 
     # Iterative compilation: try to resolve missing packages (like Verilator's incremental)
     added_paths = set(search_path_components)
@@ -1280,9 +1281,10 @@ def _try_compile_with_iterations(
         run_budget_limited = remaining is not None and remaining <= timeout
         evidence_record: Optional[Dict[str, Any]] = None
         try:
-            result = subprocess.run(
-                cmd, cwd=directory, capture_output=True, text=True, timeout=effective_timeout
-            )
+            result = (execution_runner(cmd, directory, effective_timeout)
+                      if execution_runner is not None else
+                      subprocess.run(cmd, cwd=directory, capture_output=True, text=True,
+                                     timeout=effective_timeout))
 
             log_output = result.stdout + result.stderr
             last_log = log_output
@@ -1301,9 +1303,13 @@ def _try_compile_with_iterations(
                         else "Compilation returned non-zero exit code"
                     ),
                 }
+                if execution_runner is not None:
+                    evidence_record.update(result.evidence)
+                    if result.outcome not in {"success", "failure"}:
+                        evidence_record["outcome"] = "unavailable" if result.outcome == "blocked" else result.outcome
 
             # Check for success
-            if result.returncode == 0:
+            if result.returncode == 0 and (execution_runner is None or result.outcome == "success"):
                 verilog_file = f"{top_module}.v"
                 print(
                     f"[INFO] ✓ Compilation successful after {iteration + 1} iteration(s)!"
@@ -1315,14 +1321,17 @@ def _try_compile_with_iterations(
                     )
                     invocation_evidence.append(evidence_record)
                 return (
-                    True,
-                    verilog_file,
-                    log_output,
-                    cmd_str,
-                    defines,
-                    list(added_paths),
-                    top_module_rel_dir,
+                    True, verilog_file, log_output, cmd_str, defines,
+                    list(added_paths), top_module_rel_dir,
                 )
+
+            if execution_runner is not None and result.outcome in {"blocked", "unavailable", "timeout", "output_limit", "resource_limit"}:
+                if context is not None and result.outcome in {"timeout", "output_limit", "resource_limit"}:
+                    context.stop_reason = ("run_timeout" if run_budget_limited and result.outcome == "timeout" else
+                                           "command_timeout" if result.outcome == "timeout" else result.outcome)
+                if invocation_evidence is not None and evidence_record is not None:
+                    invocation_evidence.append(evidence_record)
+                return False, "", log_output, cmd_str, defines, list(added_paths), ""
 
             # Parse errors to find missing dependencies
             errors = parse_bsc_errors(log_output)
@@ -1716,7 +1725,8 @@ def _try_compile_with_iterations(
                 cmd.extend(["-D", define])
 
             # Add search path and source file
-            cmd.extend(["-p", full_search_path, top_module_file])
+            cmd.extend(["-p", full_search_path,
+                        os.path.relpath(top_module_file, directory) if execution_runner else top_module_file])
 
         except subprocess.TimeoutExpired as timeout_err:
             if context is not None:
@@ -1811,6 +1821,7 @@ def compile_to_verilog(
     search_paths: List[str] = None,
     invocation_evidence: Optional[List[Dict[str, Any]]] = None,
     context=None,
+    execution_runner=None,
 ) -> Tuple[bool, str, str, str, List[str], List[str], str]:
     """Compile Bluespec to Verilog using bsc compiler.
 
@@ -1911,8 +1922,11 @@ def compile_to_verilog(
                 max_iterations=50,
                 invocation_evidence=invocation_evidence,
                 context=context,
+                execution_runner=execution_runner,
             )
 
+            if invocation_evidence and invocation_evidence[-1].get("outcome") in {"blocked", "unavailable", "timeout", "output_limit", "resource_limit", "skipped"}:
+                return result
             if context is not None and context.stop_reason in {"run_timeout", "command_timeout"}:
                 return result
             if result[0]:  # Success
@@ -1959,6 +1973,7 @@ def compile_to_verilog(
         max_iterations=50,
         invocation_evidence=invocation_evidence,
         context=context,
+        execution_runner=execution_runner,
     )
 
 
@@ -1967,6 +1982,7 @@ def process_bluespec_project(
     repo_name: str = None,
     invocation_evidence: Optional[List[Dict[str, Any]]] = None,
     context=None,
+    execution_runner=None,
 ) -> Dict:
     """Process a Bluespec project end-to-end.
 
@@ -2011,7 +2027,8 @@ def process_bluespec_project(
 
     # Step 6: Compile to Verilog
     success, verilog_file, log, final_cmd, defines, search_paths, top_module_rel_dir = (
-        compile_to_verilog(directory, top_module, bsv_files, invocation_evidence=invocation_evidence, context=context)
+        compile_to_verilog(directory, top_module, bsv_files, invocation_evidence=invocation_evidence, context=context,
+                           execution_runner=execution_runner)
     )
 
     # Use the actual command that successfully compiled (includes all defines and search paths)

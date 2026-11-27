@@ -54,6 +54,9 @@ import shutil
 import subprocess
 import re
 import stat
+import hashlib
+import tempfile
+from types import SimpleNamespace
 from pathlib import Path
 from typing import Any, Dict, List
 from .config import (
@@ -129,6 +132,11 @@ def _build_bluespec_candidate_result(
                 outcome=evid.get("outcome", "failure"),
                 reason=evid.get("reason", ""),
                 cwd=evid.get("cwd"),
+                artifact_digests=dict(evid.get("artifact_digests", {})),
+                elapsed_seconds=evid.get("elapsed_seconds"),
+                output_truncated=evid.get("output_truncated", False),
+                output_bytes_seen=evid.get("output_bytes_seen"),
+                output_limit_bytes=evid.get("output_limit_bytes"),
             )
         )
 
@@ -1566,15 +1574,98 @@ def generate_processor_config(
     if extension == ".bsv":
         print_green("[LOG] Processando projeto Bluespec\n")
         invocation_evidence: List[Dict[str, Any]] = []
-        config = process_bluespec_project(destination_path, repo_name, invocation_evidence=invocation_evidence, **({"context": run_context} if run_context.deadline is not None else {}))
+        # BSC sees only a disposable writable checkout. Its argv still uses
+        # source-relative inputs, so the recorded command can be replayed.
+        with tempfile.TemporaryDirectory(prefix="processor-ci-bluespec-") as work:
+            stage = Path(work)
+            try:
+                shutil.copytree(destination_path, stage, dirs_exist_ok=True,
+                                symlinks=True, ignore=shutil.ignore_patterns(".git"))
+                protected_config = Path(config_path) if Path(config_path).is_dir() else Path(destination_path)
+
+                def _run_bsc(argv, cwd, limit):
+                    # No prior retry's RTL may satisfy a later invocation.
+                    old_output = stage / (argv[argv.index("-g") + 1] + ".v")
+                    if old_output.is_file() or old_output.is_symlink():
+                        old_output.unlink()
+                    if not shutil.which("bsc"):
+                        return SimpleNamespace(returncode=None, stdout="", stderr="bsc unavailable",
+                                               outcome="unavailable", evidence={"reason": "bsc unavailable"})
+                    try:
+                        result = run_preparation_command(
+                            argv, repo_root=Path(destination_path), config_root=protected_config,
+                            scratch_root=stage, timeout_seconds=limit, output_limit_bytes=1024 * 1024)
+                    except ValueError as exc:
+                        return SimpleNamespace(returncode=None, stdout="", stderr=str(exc),
+                                               outcome="blocked", evidence={"reason": "sandbox root validation failed"})
+                    outcome = result.outcome if result.sandbox_started else "blocked"
+                    return SimpleNamespace(
+                        returncode=result.exit_code if outcome in {"success", "failure"} else None,
+                        stdout=result.output.decode("utf-8", "replace"), stderr="",
+                        outcome=outcome,
+                        evidence={"elapsed_seconds": result.elapsed_seconds,
+                                  "output_bytes_seen": result.output_bytes_seen,
+                                  "output_limit_bytes": 1024 * 1024,
+                                  "output_truncated": outcome == "output_limit",
+                                  "isolation_mode": "bubblewrap" if result.sandbox_started else "blocked"})
+
+                config = process_bluespec_project(str(stage), repo_name,
+                    invocation_evidence=invocation_evidence, execution_runner=_run_bsc,
+                    **({"context": run_context} if run_context.deadline is not None else {}))
+                if config and "error" not in config and invocation_evidence and invocation_evidence[-1].get("outcome") == "success":
+                    top = config.get("top_module", "")
+                    artifact = top + ".v"
+                    if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", top):
+                        raise ArtifactRejected("unsafe generated module name")
+                    digest = digest_preparation_artifact(stage, artifact, max_bytes=16 * 1024 * 1024)
+                    root_fd = os.open(stage, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                    try:
+                        fd = os.open(artifact, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=root_fd)
+                        try:
+                            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                                raise ArtifactRejected("generated RTL is not regular")
+                            data = bytearray()
+                            while len(data) <= 16 * 1024 * 1024:
+                                chunk = os.read(fd, min(65536, 16 * 1024 * 1024 + 1 - len(data)))
+                                if not chunk:
+                                    break
+                                data.extend(chunk)
+                            if len(data) > 16 * 1024 * 1024 or hashlib.sha256(data).hexdigest() != digest:
+                                raise ArtifactRejected("generated RTL changed or exceeded byte cap")
+                        finally:
+                            os.close(fd)
+                    finally:
+                        os.close(root_fd)
+                    expected = Path(config["files"][0])
+                    if expected.is_absolute() or ".." in expected.parts or expected.name != artifact:
+                        raise ArtifactRejected("unsafe generated output path")
+                    target = Path(destination_path) / expected
+                    parent = target.parent
+                    if not parent.is_dir() or not parent.resolve().is_relative_to(Path(destination_path).resolve()):
+                        raise ArtifactRejected("generated output directory escapes checkout")
+                    if any(p.is_symlink() for p in [parent, *parent.parents] if p == Path(destination_path) or Path(destination_path) in p.parents):
+                        raise ArtifactRejected("generated output directory is a symlink")
+                    with tempfile.NamedTemporaryFile(dir=parent, prefix=".bsc-", delete=False) as output:
+                        temporary = Path(output.name)
+                        output.write(data)
+                        output.flush()
+                        os.fsync(output.fileno())
+                    try:
+                        os.replace(temporary, target)
+                    finally:
+                        temporary.unlink(missing_ok=True)
+                    invocation_evidence[-1]["artifact_digests"] = {expected.as_posix(): digest}
+            except (ArtifactRejected, OSError, ValueError) as exc:
+                invocation_evidence.append({"command": "bsc", "argv": [], "input_files": [],
+                                            "exit_code": None, "outcome": "unavailable",
+                                            "reason": str(exc), "raw_log": ""})
+                config = {}
 
         if not config or "error" in config:
             print_yellow(
                 "[WARNING] Failed to process Bluespec project or compilation failed"
             )
-            if not config:
-                # Empty result (None or {}) — remove stale output and return early
-                _remove_stale_core_output(config_path, repo_name)
+            if not config or "error" in config:
 
                 # Build a failed CandidateResult from the no-config result
                 candidate_result = CandidateResult(
@@ -1582,7 +1673,8 @@ def generate_processor_config(
                     top_file=None,
                     roles=[],
                     heuristic_rank=0,
-                    status="inconclusive" if run_context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted", "resource_limit"} else "failure",
+                    status="inconclusive" if run_context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted", "resource_limit"} or
+                           (invocation_evidence and invocation_evidence[-1].get("outcome") in {"unavailable", "timeout", "output_limit"}) else "failure",
                     files=[],
                     include_dirs=[],
                     extra_flags=[],
@@ -1591,7 +1683,8 @@ def generate_processor_config(
                     exit_code=None,
                     errors=["Bluespec generation produced no RTL configuration"],
                     log_path=None,
-                    invocations=[],
+                    invocations=_build_bluespec_candidate_result(
+                        invocation_evidence, "", [], None, [], "failure", "", []).invocations,
                     repo_root=destination_path,
                 )
 

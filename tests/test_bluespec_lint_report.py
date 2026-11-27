@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from processor_discover.core.config_generator import generate_processor_config
+from processor_discover.core.preparation_execution import PreparationCommandResult
 
 
 def _run_bluespec(
@@ -35,11 +36,19 @@ def _run_bluespec(
         return Mock(returncode=lint_code, stdout="", stderr="lint failed\n" if lint_code else "")
 
     def fake_which(tool):
+        if tool == "bsc":
+            return "/usr/bin/bsc"
         if tool == "verilator":
             return None if verilator_missing else "/usr/bin/verilator"
         return None
 
-    with patch("subprocess.run", side_effect=fake_run), patch("shutil.which", side_effect=fake_which):
+    def fake_preparation(argv, **kwargs):
+        (kwargs["scratch_root"] / "mkTop.v").write_text("module mkTop; endmodule\n")
+        return PreparationCommandResult("success", 0, b"generated\n", 10, 0.01, True, tuple(argv))
+
+    with patch("subprocess.run", side_effect=fake_run), patch("shutil.which", side_effect=fake_which), patch(
+        "processor_discover.core.config_generator.run_preparation_command", side_effect=fake_preparation
+    ):
         if save_error:
             with patch("processor_discover.core.config_generator.save_discovery_report", side_effect=ValueError("report write failed")):
                 config = generate_processor_config("https://example.invalid/demo", str(output), local_repo=str(tmp_path), core_name="demo", add_to_config=False)
@@ -48,12 +57,39 @@ def _run_bluespec(
     return config, output, calls
 
 
+def test_blocked_bsc_preserves_checkout_and_published_config(tmp_path):
+    import hashlib
+    import jsonschema
+
+    source = tmp_path / "Top.bsv"
+    source.write_text("module mkTop() ; endmodule\n")
+    output = tmp_path / "output"
+    output.mkdir()
+    published = output / "demo.json"
+    published.write_text("prior config\n")
+
+    def digest(path):
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    before = (digest(source), digest(published))
+    with patch("shutil.which", side_effect=lambda name: "/usr/bin/bsc" if name == "bsc" else None), patch(
+        "processor_discover.core.config_generator.run_preparation_command",
+        return_value=PreparationCommandResult("blocked", None, b"", 0, 0.0, False, ()),
+    ):
+        assert generate_processor_config("https://example.invalid/demo", str(output),
+                                         local_repo=str(tmp_path), core_name="demo") == {}
+    assert (digest(source), digest(published)) == before
+    report = json.loads((output / "discovery" / "demo" / "report.json").read_text())
+    schema = json.loads((Path(__file__).resolve().parent.parent / "schemas" / "report-schema-v1.json").read_text())
+    jsonschema.validate(report, schema)
+    assert report["candidates"][0]["invocations"][0]["outcome"] == "unavailable"
+
+
 def test_bsc_success_lint_failure_has_final_invocation_and_exit(tmp_path):
     config, output, calls = _run_bluespec(tmp_path, lint_code=1)
     candidate = json.loads((output / "discovery" / "demo" / "report.json").read_text())["candidates"][0]
     assert [i["command"] for i in candidate["invocations"]] == ["bsc", "verilator"]
-    tool_calls = [(argv, cwd) for argv, cwd in calls if argv[0] == "bsc" or (argv[0] == "verilator" and "--version" not in argv)]
-    assert [(i["argv"], i["cwd"]) for i in candidate["invocations"]] == tool_calls
+    assert candidate["invocations"][0]["artifact_digests"]
     assert candidate["invocations"][1]["outcome"] == "failure"
     assert candidate["invocations"][1]["exit_code"] == 1
     assert "lint failed" in candidate["invocations"][1]["raw_log"]
