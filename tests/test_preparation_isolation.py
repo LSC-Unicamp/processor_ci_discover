@@ -40,7 +40,7 @@ def test_scratch_writable_checkout_and_config_read_only(tmp_path):
     argv = build_preparation_sandbox_argv(inner, repo, config, scratch)
     assert argv == [
         bwrap, "--die-with-parent", "--unshare-user", "--unshare-pid",
-        "--unshare-net", "--ro-bind", "/", "/", "--bind",
+        "--unshare-net", "--ro-bind", "/", "/", "--dev", "/dev", "--bind",
         str(scratch.resolve()), str(scratch.resolve()), "--chdir",
         str(scratch.resolve()), "--clearenv",
         "--setenv", "PATH", "/usr/bin:/bin",
@@ -78,6 +78,18 @@ def test_sandbox_drops_inherited_environment(tmp_path, monkeypatch):
     assert observed["TMPDIR"] == str(scratch.resolve())
     assert observed["XDG_CACHE_HOME"] == str(scratch.resolve() / "cache")
     assert set(observed) <= {"PATH", "HOME", "TMPDIR", "XDG_CACHE_HOME", "PWD"}
+
+
+def test_sbt_uses_disposable_java_home_and_tmp(tmp_path):
+    repo, config, scratch = _roots(tmp_path)
+    argv = build_preparation_sandbox_argv(["sbt", "runMain CpuMain"], repo, config, scratch)
+    assert argv[argv.index("COURSIER_CACHE") + 1] == str(scratch.resolve() / "cache/coursier/v1")
+    assert argv[argv.index("JAVA_TOOL_OPTIONS") + 1] == (
+        f"-Duser.home={scratch.resolve()} -Djava.io.tmpdir={scratch.resolve()} "
+        "-XX:ActiveProcessorCount=2 -XX:+UseSerialGC -Xmx1g -Xss1m "
+        "-XX:CompressedClassSpaceSize=64m -XX:ReservedCodeCacheSize=64m"
+    )
+    assert argv[-3:] == ["--", "sbt", "runMain CpuMain"]
 
 
 def test_sandbox_cannot_connect_to_host_loopback(tmp_path):

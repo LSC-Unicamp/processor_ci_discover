@@ -35,6 +35,28 @@ def test_sbt_success_records_exact_argv_and_generated_file(tmp_path):
     assert evidence[0]["reason"]
 
 
+def test_sbt_pinned_java_home_is_in_saved_argv(tmp_path, monkeypatch):
+    main_app = tmp_path / "Main.scala"
+    main_app.write_text("object Main extends App\n")
+    (tmp_path / "build.sbt").write_text('scalaVersion := "2.13.10"\n')
+    (tmp_path / "project").mkdir()
+    (tmp_path / "project" / "build.properties").write_text("sbt.version=1.9.6\n")
+    monkeypatch.setenv("DISCOVER_CHISEL_JAVA_HOME", "/usr/lib/jvm/java-17-openjdk")
+    evidence = []
+
+    def run(argv, directory, timeout):
+        assert argv == ["sbt", "-java-home", "/usr/lib/jvm/java-17-openjdk", "runMain Main"]
+        (tmp_path / "Cpu.v").write_text("module Cpu; endmodule\n")
+        return SimpleNamespace(outcome="success", exit_code=0, output=b"generated\n",
+                               output_bytes_seen=10, elapsed_seconds=0.1, sandbox_started=True)
+
+    success, _, _ = emit_verilog(str(tmp_path), str(main_app),
+                                 invocation_evidence=evidence, execution_runner=run)
+    assert success
+    assert evidence[0]["argv"] == ["sbt", "-java-home", "/usr/lib/jvm/java-17-openjdk", "runMain Main"]
+    assert evidence[0]["input_files"] == ["Main.scala", "build.sbt", "project/build.properties"]
+
+
 def test_mill_nonzero_keeps_failed_command_and_output(tmp_path):
     (tmp_path / "build.sc").write_text("object core extends MillModule\n")
     main_app = tmp_path / "Main.scala"
@@ -56,7 +78,7 @@ def test_mill_nonzero_keeps_failed_command_and_output(tmp_path):
     assert result == (False, "", "partial\nfailed\n")
     assert len(evidence) == 1
     assert evidence[0]["argv"] == ["mill", "core.runMain", "pkg.Main"]
-    assert evidence[0]["input_files"] == ["Main.scala"]
+    assert evidence[0]["input_files"] == ["Main.scala", "build.sc"]
     assert (evidence[0]["exit_code"], evidence[0]["outcome"], evidence[0]["raw_log"]) == (
         7, "failure", "partial\nfailed\n",
     )

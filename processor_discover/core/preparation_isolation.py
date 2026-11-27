@@ -10,8 +10,9 @@ but read-only, only the validated scratch directory is writable, and
 network is unshared.  This is write/network isolation, **not**
 confidentiality isolation.
 
-The builder clears inherited environment variables and supplies four
-fixed variables (``PATH``, ``HOME``, ``TMPDIR``, ``XDG_CACHE_HOME``).
+The builder clears inherited environment variables and supplies fixed
+variables for executable lookup and disposable home/cache paths. SBT and Mill
+also receive bounded JVM settings for their scratch-local boot state.
 Callers must still enforce output limits, time bounds, and actual
 producer routing before any repository script is considered isolated.
 """
@@ -288,6 +289,7 @@ def build_preparation_sandbox_argv(
     * ``--unshare-net`` — network namespace unshare (no network).
     * ``--ro-bind / /`` — entire host filesystem read-only from
       inside the sandbox.
+    * ``--dev /dev`` — private writable standard devices for JVM startup.
     * ``--bind <scratch> <scratch>`` — the scratch directory is
       writable inside the sandbox.
     * ``--chdir <scratch>`` — working directory is scratch.
@@ -296,6 +298,9 @@ def build_preparation_sandbox_argv(
     * ``--setenv HOME <scratch>`` — ``HOME`` points to scratch.
     * ``--setenv TMPDIR <scratch>`` — ``TMPDIR`` points to scratch.
     * ``--setenv XDG_CACHE_HOME <scratch>/cache`` — cache dir under scratch.
+    * For SBT/Mill, ``--setenv JAVA_TOOL_OPTIONS ...`` — the JVM uses the
+      disposable home and temporary directory for locks and sockets, with
+      bounded heap and processor settings for startup under the resource cap.
     * ``-- <inner argv>`` — the inner command.
 
     Host files are readable but read-only (via ``--ro-bind / /``);
@@ -304,8 +309,7 @@ def build_preparation_sandbox_argv(
     confidentiality isolation.
 
     The builder clears inherited environment variables and supplies
-    four fixed variables (``PATH``, ``HOME``, ``TMPDIR``,
-    ``XDG_CACHE_HOME``).
+    fixed variables for executable lookup and disposable home/cache paths.
 
     Callers must still enforce output limits, time bounds, and actual
     producer routing before any repository script is considered
@@ -406,6 +410,8 @@ def build_preparation_sandbox_argv(
         "--ro-bind",
         "/",
         "/",
+        "--dev",
+        "/dev",
         "--bind",
         str(scratch_resolved),
         str(scratch_resolved),
@@ -424,8 +430,16 @@ def build_preparation_sandbox_argv(
         "--setenv",
         "XDG_CACHE_HOME",
         str(scratch_resolved / "cache"),
-        "--",
     ]
+    if Path(argv[0]).name in {"sbt", "mill"}:
+        result.extend([
+            "--setenv", "COURSIER_CACHE", str(scratch_resolved / "cache" / "coursier" / "v1"),
+            "--setenv", "JAVA_TOOL_OPTIONS",
+            (f"-Duser.home={scratch_resolved} -Djava.io.tmpdir={scratch_resolved} "
+             "-XX:ActiveProcessorCount=2 -XX:+UseSerialGC -Xmx1g -Xss1m "
+             "-XX:CompressedClassSpaceSize=64m -XX:ReservedCodeCacheSize=64m"),
+        ])
+    result.append("--")
     result.extend(argv)
 
     return result

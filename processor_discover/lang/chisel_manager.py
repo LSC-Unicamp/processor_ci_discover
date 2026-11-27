@@ -28,6 +28,7 @@ import os
 import re
 import glob
 import json
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from ..core.heuristics import (
@@ -1784,15 +1785,20 @@ def emit_verilog(
         # SBT command: sbt "runMain package.ClassName"
         command_name = "sbt"
         argv = [f"runMain {main_class}"]
+        # A coordinator-pinned JDK is an effective build input. Keep it in
+        # the inner argv so the saved command replays with the same runtime.
+        java_home = os.environ.get("DISCOVER_CHISEL_JAVA_HOME")
+        if java_home:
+            argv = ["-java-home", java_home, *argv]
         print(f"[INFO] Running SBT to generate Verilog (main class: {main_class})...")
 
-    def _record(evidence_list, command_name, argv, cwd, raw_log, exit_code, outcome, reason, input_rel):
+    def _record(evidence_list, command_name, argv, cwd, raw_log, exit_code, outcome, reason, input_files):
         """Append one evidence dict to the optional sink."""
         evidence_list.append({
             "command": command_name,
             "argv": argv,
             "cwd": cwd,
-            "input_files": [input_rel],
+            "input_files": list(input_files),
             "raw_log": raw_log,
             "exit_code": exit_code,
             "outcome": outcome,
@@ -1802,6 +1808,15 @@ def emit_verilog(
     # Determine input file path relative to repo_root or directory
     main_app_path = main_app if os.path.isabs(main_app) else os.path.join(directory, main_app)
     input_rel = os.path.relpath(main_app_path, repo_root or directory).replace(os.sep, "/")
+    input_files = [input_rel]
+    build_inputs = [Path(directory) / ("build.sc" if build_tool == "mill" else "build.sbt")]
+    if build_tool == "sbt":
+        build_inputs.append(Path(directory) / "project" / "build.properties")
+    for build_input in build_inputs:
+        if build_input.is_file():
+            relative = os.path.relpath(build_input, repo_root or directory).replace(os.sep, "/")
+            if relative not in input_files:
+                input_files.append(relative)
 
     full_argv = [command_name] + argv
     remaining = context.remaining() if context else None
@@ -1809,7 +1824,7 @@ def emit_verilog(
         stop_message = f"{context.stop_reason} stopped generation before launch"
         if invocation_evidence is not None:
             _record(invocation_evidence, command_name, full_argv, directory,
-                    "", None, "skipped", stop_message, input_rel)
+                    "", None, "skipped", stop_message, input_files)
         return False, "", stop_message
     effective_timeout = timeout if remaining is None else min(timeout, remaining)
     run_budget_limited = remaining is not None and remaining <= timeout
@@ -1823,7 +1838,7 @@ def emit_verilog(
             if invocation_evidence is not None:
                 _record(invocation_evidence, command_name, full_argv, directory,
                         log_output, result.exit_code, outcome,
-                        "generation command completed" if outcome == "success" else f"{command_name} {outcome}", input_rel)
+                        "generation command completed" if outcome == "success" else f"{command_name} {outcome}", input_files)
                 invocation_evidence[-1].update(
                     isolation_mode="bubblewrap" if result.sandbox_started else
                                    ("not_started" if outcome == "unavailable" else "blocked"),
@@ -1845,7 +1860,7 @@ def emit_verilog(
         except Exception as exc:
             if invocation_evidence is not None:
                 _record(invocation_evidence, command_name, full_argv, directory,
-                        "", None, "blocked", str(exc), input_rel)
+                        "", None, "blocked", str(exc), input_files)
                 invocation_evidence[-1]["isolation_mode"] = "blocked"
             return False, "", str(exc)
     try:
@@ -1864,7 +1879,7 @@ def emit_verilog(
                 log_output, result.returncode,
                 "success" if result.returncode == 0 else "failure",
                 "generation command completed" if result.returncode == 0 else f"{command_name} exited with code {result.returncode}",
-                input_rel,
+                input_files,
             )
 
         if result.returncode == 0:
@@ -1918,19 +1933,19 @@ def emit_verilog(
             partial_log = _text(exc.stdout) + _text(exc.stderr)
             _record(invocation_evidence, command_name, full_argv, directory,
                     partial_log, None, "timeout",
-                    f"execution timed out after {effective_timeout} seconds", input_rel)
+                    f"execution timed out after {effective_timeout} seconds", input_files)
         return False, "", "Timeout"
     except FileNotFoundError as e:
         print(f"[ERROR] {command_name} not found: {e}")
         if invocation_evidence is not None:
             _record(invocation_evidence, command_name, full_argv, directory,
-                    "", None, "unavailable", str(e), input_rel)
+                    "", None, "unavailable", str(e), input_files)
         return False, "", str(e)
     except Exception as e:
         print(f"[ERROR] {command_name} execution failed: {e}")
         if invocation_evidence is not None:
             _record(invocation_evidence, command_name, full_argv, directory,
-                    "", None, "failure", str(e), input_rel)
+                    "", None, "failure", str(e), input_files)
         return False, "", str(e)
 
 
