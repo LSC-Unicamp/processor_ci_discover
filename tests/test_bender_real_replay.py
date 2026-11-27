@@ -43,6 +43,7 @@ def test_bender_saved_preparation_replays_across_roots(tmp_path):
         assert not (output / "demo.json").exists()
 
     a, b = reports
+    assert a["report_id"] == b["report_id"]
     pa, pb = a["preparation_invocations"], b["preparation_invocations"]
     assert [p["replay_argv"] for p in pa] == [p["replay_argv"] for p in pb]
     assert [p["invocation_id"] for p in pa] == [p["invocation_id"] for p in pb]
