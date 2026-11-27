@@ -1,6 +1,6 @@
 # Discover project progress checklist
 
-Snapshot: 2026-11-26, accepted implementation through `e914fb3`. Source of scope: [Roadmap](../Roadmap.md), [Phase 2 plan](phase2-implementation-plan.md), [later-phase plan](remaining-implementation-plan.md), and [coordination evidence](coordination-state.md). The latest broad milestone baseline recorded by the supervisor is 324 passing tests at `5a2e35c`; later focused checks are listed in coordination.
+Snapshot: 2026-11-26, accepted implementation through `e9d30a3`. Source of scope: [Roadmap](../Roadmap.md), [Phase 2 plan](phase2-implementation-plan.md), [later-phase plan](remaining-implementation-plan.md), and [coordination evidence](coordination-state.md). The latest broad milestone baseline recorded by the supervisor is 324 passing tests at `5a2e35c`; later focused checks are listed in coordination.
 
 **How to read and maintain this:** `[x]` means the stated, narrow result was accepted at the cited commit. `[ ]` means its acceptance gate remains open, even if some code or tests exist. A checked sub-item never checks its parent phase automatically. After each accepted implementation/feature commit, the Discover supervisor updates the affected item, commit evidence, remaining gate and snapshot HEAD. Use focused feature validation under [testing policy v3](/home/gabcro/Code/Processor_CI/coordination/testing-policy-v3.md); update milestone status only after its full acceptance criteria pass. Do not check an item from worker self-report alone. Keep Inspector outside this work.
 
@@ -59,7 +59,8 @@ Snapshot: 2026-11-26, accepted implementation through `e914fb3`. Source of scope
 - [x] Clear inherited preparation environment and supply fixed `PATH`, `HOME`, `TMPDIR` and `XDG_CACHE_HOME` in the Bubblewrap command builder. `8772c59`; 4 focused tests passed, including inherited-variable rejection. This remains a builder prerequisite; no producer uses it yet.
 - [x] Prove the Bubblewrap command builder denies a reachable host loopback port in one bounded sandbox check. `98dcafd`; this is a builder check, with no producer routed through it.
 - [x] Prove a symlink from writable scratch to a host-writable outside sibling cannot write through the read-only host mount. `e914fb3`; one focused sandbox check, with no producer routed through the builder.
-- [ ] Validate output artifact paths against symlinks/traversal and the explicit allowed output directory; prove fail-closed behavior when isolation is unavailable at execution time.
+- [x] Add a bounded SHA-256 artifact reader anchored to scratch, rejecting absolute/traversal paths, symlink components, nonregular files and files over the caller's byte cap. `e9d30a3`; 8 focused tests passed. No producer uses it yet.
+- [ ] Call artifact validation after a sandboxed child exits and prove fail-closed behavior when isolation is unavailable at execution time.
 - [ ] Stage pinned sources in a disposable workspace and enforce wall-time/output/resource limits, recording isolation mode and artifacts.
 - [ ] Route Bender, FuseSoC, Chisel and Bluespec repository-owned commands through the bounded adapter without mutating the checkout or central config.
 - [ ] Validate a safe generated RTL output and a malicious outside-write attempt at the assembled feature checkpoint; then decide Phase 2D acceptance.
