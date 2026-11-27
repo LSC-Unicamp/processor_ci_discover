@@ -1171,6 +1171,7 @@ def _try_compile_with_iterations(
     search_paths: List[str] = None,
     max_iterations: int = 50,
     invocation_evidence: Optional[List[Dict[str, Any]]] = None,
+    context=None,
 ) -> Tuple[bool, str, str, str, List[str], List[str], str]:
     """Try to compile a specific candidate file with full iterative dependency resolution.
 
@@ -1266,10 +1267,21 @@ def _try_compile_with_iterations(
 
     for iteration in range(max_iterations):
         cmd_str = " ".join(cmd)
+        remaining = context.remaining() if context else None
+        if remaining is not None and remaining <= 0:
+            context.stop_reason = "run_timeout"
+            if invocation_evidence is not None:
+                invocation_evidence.append({"argv": list(cmd), "cwd": directory,
+                    "input_files": normalised_files, "exit_code": None,
+                    "outcome": "timeout", "raw_log": "",
+                    "reason": "run deadline exhausted before launch"})
+            return False, "", "Run deadline exhausted", cmd_str, defines, list(added_paths), ""
+        effective_timeout = timeout if remaining is None else min(timeout, remaining)
+        run_budget_limited = remaining is not None and remaining <= timeout
         evidence_record: Optional[Dict[str, Any]] = None
         try:
             result = subprocess.run(
-                cmd, cwd=directory, capture_output=True, text=True, timeout=timeout
+                cmd, cwd=directory, capture_output=True, text=True, timeout=effective_timeout
             )
 
             log_output = result.stdout + result.stderr
@@ -1707,6 +1719,8 @@ def _try_compile_with_iterations(
             cmd.extend(["-p", full_search_path, top_module_file])
 
         except subprocess.TimeoutExpired as timeout_err:
+            if context is not None:
+                context.stop_reason = "run_timeout" if run_budget_limited else "command_timeout"
             if invocation_evidence is not None:
                 # Decode partial bytes safely (stdout/stderr may be bytes)
                 def _safe_decode(v: object) -> str:
@@ -1725,13 +1739,13 @@ def _try_compile_with_iterations(
                         "outcome": "timeout",
                         "raw_log": _safe_decode(getattr(timeout_err, "stdout", ""))
                         + _safe_decode(getattr(timeout_err, "stderr", "")),
-                        "reason": f"Compilation timed out after {timeout} seconds",
+                        "reason": f"Compilation timed out after {effective_timeout} seconds",
                     }
                 )
             return (
                 False,
                 "",
-                f"Compilation timed out after {timeout} seconds",
+                f"Compilation timed out after {effective_timeout} seconds",
                 cmd_str,
                 defines,
                 list(added_paths),
@@ -1796,6 +1810,7 @@ def compile_to_verilog(
     timeout: int = 300,
     search_paths: List[str] = None,
     invocation_evidence: Optional[List[Dict[str, Any]]] = None,
+    context=None,
 ) -> Tuple[bool, str, str, str, List[str], List[str], str]:
     """Compile Bluespec to Verilog using bsc compiler.
 
@@ -1895,8 +1910,11 @@ def compile_to_verilog(
                 search_paths,
                 max_iterations=50,
                 invocation_evidence=invocation_evidence,
+                context=context,
             )
 
+            if context is not None and context.stop_reason in {"run_timeout", "command_timeout"}:
+                return result
             if result[0]:  # Success
                 print(f"[INFO]   ✓ Candidate {idx+1} compiled successfully!")
                 return result
@@ -1940,6 +1958,7 @@ def compile_to_verilog(
         search_paths,
         max_iterations=50,
         invocation_evidence=invocation_evidence,
+        context=context,
     )
 
 
@@ -1947,6 +1966,7 @@ def process_bluespec_project(
     directory: str,
     repo_name: str = None,
     invocation_evidence: Optional[List[Dict[str, Any]]] = None,
+    context=None,
 ) -> Dict:
     """Process a Bluespec project end-to-end.
 
@@ -1991,7 +2011,7 @@ def process_bluespec_project(
 
     # Step 6: Compile to Verilog
     success, verilog_file, log, final_cmd, defines, search_paths, top_module_rel_dir = (
-        compile_to_verilog(directory, top_module, bsv_files, invocation_evidence=invocation_evidence)
+        compile_to_verilog(directory, top_module, bsv_files, invocation_evidence=invocation_evidence, context=context)
     )
 
     # Use the actual command that successfully compiled (includes all defines and search paths)

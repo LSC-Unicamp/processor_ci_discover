@@ -154,6 +154,7 @@ def normalize_generated_config(
     config: dict,
     repo_root: str | None = None,
     invocation_sink: list | None = None,
+    context: RunContext | None = None,
 ) -> dict:
     """Apply the shared contract and validate generated RTL when a checkout is available.
 
@@ -177,7 +178,7 @@ def normalize_generated_config(
             command += [f"-I{path}" for path in config.get("include_dirs", [])]
             command += list(config.get("extra_flags", []))
             command += list(config["sim_files"])
-            if not shutil.which("verilator"):
+            if not (context is not None and context.remaining() == 0) and not shutil.which("verilator"):
                 status = "inconclusive"
                 evidence = "Verilator is unavailable for generated RTL validation"
                 if invocation_sink is not None:
@@ -193,57 +194,71 @@ def normalize_generated_config(
                         "cwd": repo_root,
                     })
             else:
-                try:
-                    result = subprocess.run(command, cwd=repo_root, capture_output=True, text=True, timeout=240)
-                    success = result.returncode == 0
-                    status = "compilation_success" if success else "failure"
-                    raw_log = (result.stdout or "") + (result.stderr or "")
-                    evidence = raw_log.strip() or "Verilator lint completed"
-                    if invocation_sink is not None:
-                        invocation_sink.append({
-                            "command": "verilator",
-                            "argv": list(command),
-                            "input_files": list(config["sim_files"]),
-                            "include_dirs": list(config.get("include_dirs", [])),
-                            "raw_log": raw_log,
-                            "exit_code": result.returncode,
-                            "outcome": "success" if success else "failure",
-                            "reason": "" if success else evidence,
-                            "cwd": repo_root,
-                        })
-                except subprocess.TimeoutExpired as exc:
+                remaining = context.remaining() if context else None
+                if remaining is not None and remaining <= 0:
+                    context.stop_reason = "run_timeout"
                     status = "inconclusive"
-                    evidence = "Verilator lint timed out after 240 seconds"
+                    evidence = "run deadline exhausted before generated RTL lint"
                     if invocation_sink is not None:
-                        def _decode(value):
-                            return value.decode("utf-8", errors="replace") if isinstance(value, bytes) else (value or "")
+                        invocation_sink.append({"command": "verilator", "argv": list(command),
+                            "input_files": list(config["sim_files"]), "include_dirs": list(config.get("include_dirs", [])),
+                            "raw_log": "", "exit_code": None, "outcome": "timeout", "reason": evidence, "cwd": repo_root})
+                else:
+                    lint_timeout = min(240, remaining) if remaining is not None else 240
+                    run_limited = remaining is not None and remaining <= 240
+                    try:
+                        result = subprocess.run(command, cwd=repo_root, capture_output=True, text=True, timeout=lint_timeout)
+                        success = result.returncode == 0
+                        status = "compilation_success" if success else "failure"
+                        raw_log = (result.stdout or "") + (result.stderr or "")
+                        evidence = raw_log.strip() or "Verilator lint completed"
+                        if invocation_sink is not None:
+                            invocation_sink.append({
+                                "command": "verilator",
+                                "argv": list(command),
+                                "input_files": list(config["sim_files"]),
+                                "include_dirs": list(config.get("include_dirs", [])),
+                                "raw_log": raw_log,
+                                "exit_code": result.returncode,
+                                "outcome": "success" if success else "failure",
+                                "reason": "" if success else evidence,
+                                "cwd": repo_root,
+                            })
+                    except subprocess.TimeoutExpired as exc:
+                        status = "inconclusive"
+                        evidence = f"Verilator lint timed out after {lint_timeout} seconds"
+                        if context is not None:
+                            context.stop_reason = "run_timeout" if run_limited else "command_timeout"
+                        if invocation_sink is not None:
+                            def _decode(value):
+                                return value.decode("utf-8", errors="replace") if isinstance(value, bytes) else (value or "")
 
-                        invocation_sink.append({
-                            "command": "verilator",
-                            "argv": list(command),
-                            "input_files": list(config["sim_files"]),
-                            "include_dirs": list(config.get("include_dirs", [])),
-                            "raw_log": _decode(exc.stdout) + _decode(exc.stderr),
-                            "exit_code": None,
-                            "outcome": "timeout",
-                            "reason": evidence,
-                            "cwd": repo_root,
-                        })
-                except FileNotFoundError as exc:
-                    status = "inconclusive"
-                    evidence = f"Verilator is unavailable: {exc}"
-                    if invocation_sink is not None:
-                        invocation_sink.append({
-                            "command": "verilator",
-                            "argv": list(command),
-                            "input_files": list(config["sim_files"]),
-                            "include_dirs": list(config.get("include_dirs", [])),
-                            "raw_log": "",
-                            "exit_code": None,
-                            "outcome": "unavailable",
-                            "reason": evidence,
-                            "cwd": repo_root,
-                        })
+                            invocation_sink.append({
+                                "command": "verilator",
+                                "argv": list(command),
+                                "input_files": list(config["sim_files"]),
+                                "include_dirs": list(config.get("include_dirs", [])),
+                                "raw_log": _decode(exc.stdout) + _decode(exc.stderr),
+                                "exit_code": None,
+                                "outcome": "timeout",
+                                "reason": evidence,
+                                "cwd": repo_root,
+                            })
+                    except FileNotFoundError as exc:
+                        status = "inconclusive"
+                        evidence = f"Verilator is unavailable: {exc}"
+                        if invocation_sink is not None:
+                            invocation_sink.append({
+                                "command": "verilator",
+                                "argv": list(command),
+                                "input_files": list(config["sim_files"]),
+                                "include_dirs": list(config.get("include_dirs", [])),
+                                "raw_log": "",
+                                "exit_code": None,
+                                "outcome": "unavailable",
+                                "reason": evidence,
+                                "cwd": repo_root,
+                            })
     config["is_simulable"] = success
     config["discovery"] = {
         "schema_version": "2.0",
@@ -1472,7 +1487,7 @@ def generate_processor_config(
     deps_fetched = _handle_dependency_manager(
         destination_path, repo_name, top_module_override, run_context.dependency_target,
         invocation_evidence=preparation_evidence,
-        config_root=config_path,
+        **({"config_root": config_path, "context": run_context} if run_context.deadline is not None else {}),
     )
     run_context.cache["dependency_manifest"] = deps_fetched
     if deps_fetched:
@@ -1534,7 +1549,7 @@ def generate_processor_config(
     if extension == ".bsv":
         print_green("[LOG] Processando projeto Bluespec\n")
         invocation_evidence: List[Dict[str, Any]] = []
-        config = process_bluespec_project(destination_path, repo_name, invocation_evidence=invocation_evidence)
+        config = process_bluespec_project(destination_path, repo_name, invocation_evidence=invocation_evidence, **({"context": run_context} if run_context.deadline is not None else {}))
 
         if not config or "error" in config:
             print_yellow(
@@ -1572,6 +1587,7 @@ def generate_processor_config(
                     repo_root=destination_path,
                     preparation_invocations=preparation_invocations,
                 )
+                report.stop_reason = run_context.stop_reason
                 try:
                     save_discovery_report(
                         report, os.path.join(config_path, "discovery", repo_name), repo_name
@@ -1588,7 +1604,7 @@ def generate_processor_config(
 
         # Add repository URL
         config["repository"] = url
-        normalize_generated_config(config, destination_path, invocation_sink=invocation_evidence)
+        normalize_generated_config(config, destination_path, invocation_sink=invocation_evidence, context=run_context)
 
         # Save configuration
         print_green("[LOG] Salvando configuração\n")
@@ -1667,6 +1683,7 @@ def generate_processor_config(
                 repo_root=destination_path,
                 preparation_invocations=preparation_invocations,
             )
+            report.stop_reason = run_context.stop_reason
             save_discovery_report(report, os.path.join(config_path, "discovery", repo_name), repo_name)
         except Exception as exc:
             print(f"[ERROR] Failed to save discovery report: {exc}", file=sys.stderr)
@@ -1682,7 +1699,7 @@ def generate_processor_config(
         print_green("[LOG] Processando projeto Chisel\n")
         invocation_evidence: List[Dict[str, Any]] = []
         config = process_chisel_project(
-            destination_path, repo_name, invocation_evidence=invocation_evidence
+            destination_path, repo_name, invocation_evidence=invocation_evidence, **({"context": run_context} if run_context.deadline is not None else {})
         )
 
         if not config:
@@ -1755,6 +1772,7 @@ def generate_processor_config(
                 preparation_invocations=preparation_invocations,
             )
             try:
+                report.stop_reason = run_context.stop_reason
                 save_discovery_report(report, os.path.join(config_path, "discovery", repo_name), repo_name)
             except Exception as exc:
                 print(f"[ERROR] Failed to save discovery report: {exc}", file=sys.stderr)
@@ -1766,7 +1784,7 @@ def generate_processor_config(
         # Add repository URL
         config["repository"] = url
         normalize_generated_config(
-            config, destination_path, invocation_sink=invocation_evidence
+            config, destination_path, invocation_sink=invocation_evidence, context=run_context
         )
         config["discovery"]["max_candidates"] = run_context.max_candidates
 
@@ -1860,6 +1878,7 @@ def generate_processor_config(
                 repo_root=destination_path,
                 preparation_invocations=preparation_invocations,
             )
+            report.stop_reason = run_context.stop_reason
             save_discovery_report(report, os.path.join(config_path, "discovery", repo_name), repo_name)
         except Exception:
             pass
@@ -2604,9 +2623,25 @@ def _handle_dependency_manager(
     dependency_target: str | None = None,
     invocation_evidence: List[Dict[str, Any]] | None = None,
     config_root: str | None = None,
+    context: RunContext | None = None,
 ) -> bool:
     """Detect and run dependency managers (Bender, FuseSoC) to fetch external dependencies."""
     import tempfile
+
+    budget_limited = False
+
+    def _budgeted_timeout(limit: float, argv: list[str], cwd: str | None, record) -> float:
+        nonlocal budget_limited
+        remaining = context.remaining() if context else None
+        if remaining is not None and remaining <= 0:
+            context.stop_reason = "run_timeout"
+            record(argv, cwd, "", None, "timeout", "run deadline exhausted before launch")
+            raise _PreparationDeadlineExhausted()
+        budget_limited = remaining is not None and remaining <= limit
+        return limit if remaining is None else min(limit, remaining)
+
+    class _PreparationDeadlineExhausted(Exception):
+        pass
 
     bender_yml = os.path.join(destination_path, "Bender.yml")
     bender_found = os.path.exists(bender_yml)
@@ -2661,6 +2696,9 @@ def _handle_dependency_manager(
             outcome: str,
             reason: str,
         ) -> None:
+            if outcome == "timeout" and context is not None:
+                if reason != "run deadline exhausted before launch":
+                    context.stop_reason = "run_timeout" if budget_limited else "command_timeout"
             if invocation_evidence is not None:
                 invocation_evidence.append(
                     {
@@ -2683,7 +2721,7 @@ def _handle_dependency_manager(
         # --- version probe ---
         try:
             result = subprocess.run(
-                ["bender", "--version"], capture_output=True, text=True, timeout=5
+                ["bender", "--version"], capture_output=True, text=True, timeout=_budgeted_timeout(5, ["bender", "--version"], None, _append_evidence)
             )
             if result.returncode != 0:
                 log_out = _decode(result.stdout) + _decode(result.stderr)
@@ -2709,6 +2747,8 @@ def _handle_dependency_manager(
                     "success",
                     "",
                 )
+        except _PreparationDeadlineExhausted:
+            return False
         except FileNotFoundError:
             _append_evidence(
                 ["bender", "--version"],
@@ -2750,7 +2790,7 @@ def _handle_dependency_manager(
                 cwd=destination_path,
                 capture_output=True,
                 text=True,
-                timeout=300,
+                timeout=_budgeted_timeout(300, ["bender", "checkout", "--dir", bender_rel_dir], destination_path, _append_evidence),
             )
 
             if result.returncode == 0:
@@ -2786,7 +2826,7 @@ def _handle_dependency_manager(
                         cwd=destination_path,
                         capture_output=True,
                         text=True,
-                        timeout=30,
+                        timeout=_budgeted_timeout(30, flist_command, destination_path, _append_evidence),
                     )
                     log_flist = _decode(result_flist.stdout) + _decode(result_flist.stderr)
                     has_flist = result_flist.returncode == 0 and bool(result_flist.stdout)
@@ -2811,6 +2851,8 @@ def _handle_dependency_manager(
                             f.write(result_flist.stdout)
                         print_green(f"[DEPS] Saved Bender file list to .bender_flist")
 
+                    return True
+                except _PreparationDeadlineExhausted:
                     return True
                 except subprocess.TimeoutExpired as exc:
                     _append_evidence(
@@ -2845,6 +2887,8 @@ def _handle_dependency_manager(
                 checkout_recorded = True
                 return False
 
+        except _PreparationDeadlineExhausted:
+            return False
         except subprocess.TimeoutExpired as exc:
             print_yellow(f"[DEPS] Bender checkout timed out")
             raw_out = _decode(exc.output) + _decode(exc.stderr)
@@ -2867,6 +2911,10 @@ def _handle_dependency_manager(
                 )
             print_yellow(f"[DEPS] Error running Bender: {e}")
             return False
+
+    # A stopped Bender branch cannot launch a second preparation tool.
+    if context is not None and context.stop_reason in {"run_timeout", "command_timeout"}:
+        return False
 
     # Check for FuseSoC
     fusesoc_cores = [
@@ -2989,13 +3037,18 @@ def _handle_dependency_manager(
                     if config_root and Path(config_root).exists()
                     else Path(destination_path)
                 )
+                if context is not None and context.remaining() == 0:
+                    _append_evidence(fusesoc_inner_argv, "", None, "timeout", "run deadline exhausted before launch")
+                    return False
+                setup_remaining = context.remaining() if context else None
+                setup_run_limited = setup_remaining is not None and setup_remaining <= 120.0
                 try:
                     result = run_preparation_command(
                         fusesoc_inner_argv,
                         repo_root=Path(destination_path),
                         config_root=config_root_path,
                         scratch_root=work_path,
-                        timeout_seconds=120.0,
+                        timeout_seconds=(context.command_timeout(120.0) if context else 120.0),
                         output_limit_bytes=1024 * 1024,  # 1 MB
                     )
                 except ValueError:
@@ -3032,6 +3085,8 @@ def _handle_dependency_manager(
                     "output_bytes_seen": result.output_bytes_seen,
                     "output_limit_bytes": 1024 * 1024,
                 })
+                if effective_outcome == "timeout" and context is not None:
+                    context.stop_reason = "run_timeout" if setup_run_limited else "command_timeout"
                 if effective_outcome != "success":
                     print_yellow(f"[DEPS] FuseSoC setup {reason}: {raw_out[-500:]}")
                     return False

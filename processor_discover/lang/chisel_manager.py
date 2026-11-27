@@ -1698,6 +1698,7 @@ def emit_verilog(
     build_tool: str = "sbt",
     invocation_evidence: List[Dict[str, Any]] | None = None,
     repo_root: str | None = None,
+    context=None,
 ) -> Tuple[bool, str, str]:
     """Run SBT or Mill to emit Verilog from the main App.
 
@@ -1801,14 +1802,23 @@ def emit_verilog(
     main_app_path = main_app if os.path.isabs(main_app) else os.path.join(directory, main_app)
     input_rel = os.path.relpath(main_app_path, repo_root or directory).replace(os.sep, "/")
 
+    full_argv = [command_name] + argv
+    remaining = context.remaining() if context else None
+    if remaining is not None and remaining <= 0:
+        context.stop_reason = "run_timeout"
+        if invocation_evidence is not None:
+            _record(invocation_evidence, command_name, full_argv, directory,
+                    "", None, "timeout", "run deadline exhausted before launch", input_rel)
+        return False, "", "Run deadline exhausted"
+    effective_timeout = timeout if remaining is None else min(timeout, remaining)
+    run_budget_limited = remaining is not None and remaining <= timeout
     try:
-        full_argv = [command_name] + argv
         result = subprocess.run(
             full_argv,
             cwd=directory,
             capture_output=True,
             text=True,
-            timeout=timeout,
+            timeout=effective_timeout,
         )
 
         log_output = (result.stdout or "") + (result.stderr or "")
@@ -1862,7 +1872,9 @@ def emit_verilog(
             return False, "", log_output
 
     except subprocess.TimeoutExpired as exc:
-        print(f"[ERROR] {command_name} execution timed out after {timeout} seconds")
+        if context is not None:
+            context.stop_reason = "run_timeout" if run_budget_limited else "command_timeout"
+        print(f"[ERROR] {command_name} execution timed out after {effective_timeout} seconds")
         if invocation_evidence is not None:
             def _text(value):
                 return value.decode("utf-8", errors="replace") if isinstance(value, bytes) else (value or "")
@@ -1870,7 +1882,7 @@ def emit_verilog(
             partial_log = _text(exc.stdout) + _text(exc.stderr)
             _record(invocation_evidence, command_name, full_argv, directory,
                     partial_log, None, "timeout",
-                    f"execution timed out after {timeout} seconds", input_rel)
+                    f"execution timed out after {effective_timeout} seconds", input_rel)
         return False, "", "Timeout"
     except FileNotFoundError as e:
         print(f"[ERROR] {command_name} not found: {e}")
@@ -1890,6 +1902,7 @@ def process_chisel_project(
     directory: str,
     repo_name: str = None,
     invocation_evidence: List[Dict[str, Any]] | None = None,
+    context=None,
 ) -> Dict:
     """Process a Chisel/SpinalHDL project end-to-end.
 
@@ -1975,6 +1988,7 @@ def process_chisel_project(
                 build_tool=build_tool,
                 invocation_evidence=invocation_evidence,
                 repo_root=directory,
+                context=context,
             )
 
             if success:
@@ -1983,6 +1997,8 @@ def process_chisel_project(
                 final_top_module = instantiated_module
                 break
             else:
+                if context is not None and context.stop_reason in {"run_timeout", "command_timeout"}:
+                    return None
                 print(f"[WARNING] App {app_name} failed, trying next candidate...")
                 # Show a snippet of the error
                 if "ClassNotFoundException" in log:
@@ -2001,12 +2017,15 @@ def process_chisel_project(
 
     # Step 8: If no existing App worked, generate a new one
     if not success:
+        if context is not None and context.stop_reason in {"run_timeout", "command_timeout"}:
+            return None
         print(f"[INFO] Generating new main App for {top_module}")
         main_app = generate_main_app(directory, top_module, modules, hdl_type)
         success, verilog_file, log = emit_verilog(
             build_directory, main_app, build_tool=build_tool,
             invocation_evidence=invocation_evidence,
             repo_root=directory,
+            context=context,
         )
 
         if not success:
