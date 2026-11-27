@@ -1,6 +1,6 @@
 # Discover project progress checklist
 
-Snapshot: 2026-11-26, accepted implementation through `c983be1`. Source of scope: [Roadmap](../Roadmap.md), [Phase 2 plan](phase2-implementation-plan.md), [later-phase plan](remaining-implementation-plan.md), and [coordination evidence](coordination-state.md). The latest broad milestone baseline recorded by the supervisor is 324 passing tests at `5a2e35c`; later focused checks are listed in coordination.
+Snapshot: 2026-11-27, accepted implementation through `2872f31`. Source of scope: [Roadmap](../Roadmap.md), [Phase 2 plan](phase2-implementation-plan.md), [later-phase plan](remaining-implementation-plan.md), and [coordination evidence](coordination-state.md). The latest broad milestone baseline recorded by the supervisor is 324 passing tests at `5a2e35c`; later focused checks are listed in coordination.
 
 **How to read and maintain this:** `[x]` means the stated, narrow result was accepted at the cited commit. `[ ]` means its acceptance gate remains open, even if some code or tests exist. A checked sub-item never checks its parent phase automatically. After each accepted implementation/feature commit, the Discover supervisor updates the affected item, commit evidence, remaining gate and snapshot HEAD. Use focused feature validation under [testing policy v3](/home/gabcro/Code/Processor_CI/coordination/testing-policy-v3.md); update milestone status only after its full acceptance criteria pass. Do not check an item from worker self-report alone. Keep Inspector outside this work.
 
@@ -42,6 +42,7 @@ Snapshot: 2026-11-26, accepted implementation through `c983be1`. Source of scope
 
 - [x] Classify common Verilator/GHDL missing module, include/package, macro, order, parameter/port, unsupported/vendor and tool errors while preserving raw diagnostics. Existing adapter fixtures; `dfe44d0` boundary review.
 - [x] Restrict diagnostic source excerpts to paths inside the pinned checkout, including traversal, absolute outside path and symlink escape cases. `dfe44d0`.
+- [x] Bind failed GHDL analyze, retry and elaborate diagnostics to each producing invocation, retaining the full raw line and category/recovery parsing. `1b152a1`; focused worker evidence includes one real failed GHDL run. Verilator binding and complete severity coverage remain open.
 - [ ] Bind every recognized diagnostic to the exact candidate and invocation, with bounded source context, severity/location and recovery class; retain unknown lines without invented certainty.
 - [ ] Validate one real failed Verilator and GHDL run end to end and audit false-positive categories before checking the Phase 2 diagnostics milestone.
 
@@ -65,6 +66,7 @@ Snapshot: 2026-11-26, accepted implementation through `c983be1`. Source of scope
 - [x] Route FuseSoC `run --setup --no-export` through the bounded runner with 120-second wall and 1 MiB output limits, schema-valid blocked/timeout/output-limit/tool-failure evidence, and stable inner argv replay identity. `49cef72`; 8 focused tests and one pinned real replay passed. Bender, Chisel and Bluespec still require integration; FuseSoC host-side file-list writing and post-exit artifact validation remain open.
 - [x] Validate the single FuseSoC EDAM in scratch after sandbox exit with the bounded digest helper, a no-symlink bounded second read and content match; reject missing, ambiguous, symlinked, changed or oversized EDAM before parsing or file-list publication. `47c8eba`; 7 focused tests and one pinned real replay passed. Source artifacts and host-side `.fusesoc_flist` publication remain open.
 - [x] Validate each FuseSoC EDAM HDL source against the repository with a 16 MiB regular-file, no-symlink digest boundary before writing `.fusesoc_flist`; reject scratch-only generated and outside paths with failed preparation evidence. `613feed`; 8 focused tests and one pinned real replay passed. Publishing generated sources and isolating the host-side file-list write remain open.
+- [x] Reject unsafe `.fusesoc_flist` targets, atomically publish the bounded file list, and consume it only with the successful current preparation digest. `2872f31`; worker reported 13 focused passes and one environment skip; supervisor's pinned FuseSoC 2.4.6 replay passed. Generated-source support and remaining producers remain open.
 - [ ] Call artifact validation after a sandboxed child exits and fail closed if the actual preparation command cannot establish isolation.
 - [ ] Stage pinned sources in a disposable workspace and enforce wall-time/output/resource limits, recording isolation mode and artifacts.
 - [ ] Route Bender, FuseSoC, Chisel and Bluespec repository-owned commands through the bounded adapter without mutating the checkout or central config.
