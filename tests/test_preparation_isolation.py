@@ -105,6 +105,40 @@ def test_sandbox_cannot_connect_to_host_loopback(tmp_path):
     assert result.stdout.strip() == "network denied"
 
 
+def test_sandbox_cannot_write_through_scratch_symlink(tmp_path):
+    if shutil.which("bwrap") is None:
+        pytest.skip("Bubblewrap is unavailable")
+    repo, config, scratch = _roots(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    link = scratch / "escape"
+    link.symlink_to(outside, target_is_directory=True)
+    # Prove the symlink target is host-writable before sandboxing.
+    probe = link / "host_probe"
+    probe.write_text("probe-data")
+    assert (outside / "host_probe").read_text() == "probe-data"
+    probe.unlink()
+    script = (
+        "from pathlib import Path\n"
+        "import sys\n"
+        "try:\n"
+        "    Path(sys.argv[1]).write_text('escaped')\n"
+        "    print('write succeeded')\n"
+        "    sys.exit(0)\n"
+        "except OSError:\n"
+        "    print('write denied')\n"
+        "    sys.exit(7)\n"
+    )
+    inner = [sys.executable, "-c", script, str(link / "created")]
+    argv = build_preparation_sandbox_argv(inner, repo, config, scratch)
+    result = subprocess.run(argv, capture_output=True, text=True, timeout=10)
+    if result.returncode != 0 and "Operation not permitted" in result.stderr:
+        pytest.skip("Bubblewrap user namespaces are unavailable")
+    assert result.returncode == 7, result.stderr
+    assert result.stdout.strip() == "write denied"
+    assert not (outside / "created").exists()
+
+
 def test_rejects_invalid_command_and_overlapping_scratch(tmp_path):
     repo, config, scratch = _roots(tmp_path)
     for bad_argv in ([], "/bin/true", ["/bin/echo", "bad\x00arg"]):
