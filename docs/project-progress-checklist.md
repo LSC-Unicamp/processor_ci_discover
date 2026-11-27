@@ -1,6 +1,6 @@
 # Discover project progress checklist
 
-Snapshot: 2026-11-27, accepted implementation through `5f46162`. Source of scope: [Roadmap](../Roadmap.md), [Phase 2 plan](phase2-implementation-plan.md), [later-phase plan](remaining-implementation-plan.md), and [coordination evidence](coordination-state.md). The latest broad Phase 2C checkpoint is 372 passing tests and 1 skipped; later focused checks are listed in coordination.
+Snapshot: 2026-11-27, accepted implementation through `a439e1a`. Source of scope: [Roadmap](../Roadmap.md), [Phase 2 plan](phase2-implementation-plan.md), [later-phase plan](remaining-implementation-plan.md), and [coordination evidence](coordination-state.md). The latest broad Phase 2C checkpoint is 372 passing tests and 1 skipped; later focused checks are listed in coordination.
 
 **How to read and maintain this:** `[x]` means the stated, narrow result was accepted at the cited commit. `[ ]` means its acceptance gate remains open, even if some code or tests exist. A checked sub-item never checks its parent phase automatically. After each accepted implementation/feature commit, the Discover supervisor updates the affected item, commit evidence, remaining gate and snapshot HEAD. Use focused feature validation under [testing policy v3](/home/gabcro/Code/Processor_CI/coordination/testing-policy-v3.md); update milestone status only after its full acceptance criteria pass. Do not check an item from worker self-report alone. Keep Inspector outside this work.
 
@@ -71,10 +71,11 @@ Snapshot: 2026-11-27, accepted implementation through `5f46162`. Source of scope
 - [x] Reject unsafe `.fusesoc_flist` targets, atomically publish the bounded file list, and consume it only with the successful current preparation digest. `2872f31`; worker reported 13 focused passes and one environment skip; supervisor's pinned FuseSoC 2.4.6 replay passed. Generated-source support and remaining producers remain open.
 - [x] Route Bender checkout and script/file-list commands through the bounded no-network adapter from a disposable source copy; retain ordered inner argv, deadline and output-limit evidence, reject unsafe source references, and atomically publish a validated file list without writing through existing links. `5133cba`, `15d9fc6`; 15 focused Bender/adapter/handoff tests and a real Bender sandbox case passed. External dependency fetching remains unavailable under the no-network policy and fails without usable config publication.
 - [x] Block cloned repository config hooks before host execution, and set finite CPU/address-space limits in the shared Bubblewrap preparation child. `5f46162`; 23 focused worker tests passed, and supervisor confirmed inherited limits inside a real sandbox plus an unchanged real Bender path. The blocked clone hook does not yet create report-level evidence or execute safely in scratch.
-- [ ] Complete post-exit artifact validation and fail-closed isolation for the remaining generator paths.
-- [ ] Apply disposable source staging and the bounded adapter's wall-time/output/resource policy to Chisel and Bluespec generation, recording isolation mode and artifacts.
-- [ ] Route remaining Chisel and Bluespec repository-owned commands through the bounded adapter without mutating the checkout or central config.
-- [ ] Validate a safe generated RTL output and a malicious outside-write attempt at the assembled feature checkpoint; then decide Phase 2D acceptance.
+- [x] Stage Bluespec sources before BSC, execute ordered retries through the bounded Bubblewrap adapter, validate one generated RTL artifact after exit, and atomically publish it only after successful validation. `2e8276f`, `a439e1a`; 26 focused Bluespec/report/deadline tests passed, including preserved stale-core invalidation and a blocked-isolation report. A bounded real sandbox probe produced RTL that passed Verilator lint while its attempted outside source write was denied and the saved report validated against schema v1.
+- [ ] Complete post-exit artifact validation and fail-closed isolation for the remaining Chisel generator path.
+- [ ] Apply disposable source staging and the bounded adapter's wall-time/output/resource policy to Chisel generation, recording isolation mode and artifacts in the report for all preparation paths.
+- [ ] Route remaining Chisel repository-owned commands through the bounded adapter without mutating the checkout or central config; record blocked clone-hook evidence.
+- [ ] Complete assembled safe generated RTL and malicious outside-write validation across the remaining paths, then decide Phase 2D acceptance.
 
 ## Phase 2E — stable CLI and migration (open)
 
