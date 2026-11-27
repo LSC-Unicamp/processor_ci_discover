@@ -1268,12 +1268,11 @@ def _try_compile_with_iterations(
     for iteration in range(max_iterations):
         cmd_str = " ".join(cmd)
         remaining = context.remaining() if context else None
-        if remaining is not None and remaining <= 0:
-            context.stop_reason = "run_timeout"
+        if context is not None and (remaining == 0 or context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted"}):
             if invocation_evidence is not None:
                 invocation_evidence.append({"argv": list(cmd), "cwd": directory,
                     "input_files": normalised_files, "exit_code": None,
-                    "outcome": "timeout", "raw_log": "",
+                    "outcome": "skipped", "raw_log": "",
                     "reason": "run deadline exhausted before launch"})
             return False, "", "Run deadline exhausted", cmd_str, defines, list(added_paths), ""
         effective_timeout = timeout if remaining is None else min(timeout, remaining)

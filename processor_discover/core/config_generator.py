@@ -178,7 +178,11 @@ def normalize_generated_config(
             command += [f"-I{path}" for path in config.get("include_dirs", [])]
             command += list(config.get("extra_flags", []))
             command += list(config["sim_files"])
-            if not (context is not None and context.remaining() == 0) and not shutil.which("verilator"):
+            stopped = context is not None and (
+                context.remaining() == 0 or context.stop_reason in
+                {"run_timeout", "command_timeout", "output_limit", "interrupted"}
+            )
+            if not stopped and not shutil.which("verilator"):
                 status = "inconclusive"
                 evidence = "Verilator is unavailable for generated RTL validation"
                 if invocation_sink is not None:
@@ -195,14 +199,13 @@ def normalize_generated_config(
                     })
             else:
                 remaining = context.remaining() if context else None
-                if remaining is not None and remaining <= 0:
-                    context.stop_reason = "run_timeout"
+                if stopped:
                     status = "inconclusive"
-                    evidence = "run deadline exhausted before generated RTL lint"
+                    evidence = f"{context.stop_reason} stopped generated RTL lint before launch"
                     if invocation_sink is not None:
                         invocation_sink.append({"command": "verilator", "argv": list(command),
                             "input_files": list(config["sim_files"]), "include_dirs": list(config.get("include_dirs", [])),
-                            "raw_log": "", "exit_code": None, "outcome": "timeout", "reason": evidence, "cwd": repo_root})
+                            "raw_log": "", "exit_code": None, "outcome": "skipped", "reason": evidence, "cwd": repo_root})
                 else:
                     lint_timeout = min(240, remaining) if remaining is not None else 240
                     run_limited = remaining is not None and remaining <= 240
@@ -1565,7 +1568,7 @@ def generate_processor_config(
                     top_file=None,
                     roles=[],
                     heuristic_rank=0,
-                    status="failure",
+                    status="inconclusive" if run_context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted"} else "failure",
                     files=[],
                     include_dirs=[],
                     extra_flags=[],
@@ -1655,7 +1658,7 @@ def generate_processor_config(
                 exit_code = None
             discovery = config["discovery"]
             status = discovery["candidate_status"]
-            if last_invocation and last_invocation.get("outcome") in {"timeout", "unavailable"}:
+            if run_context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted"} or (last_invocation and last_invocation.get("outcome") in {"timeout", "unavailable"}):
                 status = "inconclusive"
             errors: List[str] = []
             if not discovery["has_successful_candidate"]:
@@ -1729,7 +1732,7 @@ def generate_processor_config(
             inconclusive_outcomes = {"timeout", "unavailable", "interrupted", "output_limit"}
             status = (
                 "inconclusive"
-                if any(e.get("outcome") in inconclusive_outcomes for e in invocation_evidence)
+                if run_context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted"} or any(e.get("outcome") in inconclusive_outcomes for e in invocation_evidence)
                 else "failure"
             )
 
@@ -2635,7 +2638,7 @@ def _handle_dependency_manager(
         remaining = context.remaining() if context else None
         if remaining is not None and remaining <= 0:
             context.stop_reason = "run_timeout"
-            record(argv, cwd, "", None, "timeout", "run deadline exhausted before launch")
+            record(argv, cwd, "", None, "skipped", "run deadline exhausted before launch")
             raise _PreparationDeadlineExhausted()
         budget_limited = remaining is not None and remaining <= limit
         return limit if remaining is None else min(limit, remaining)
@@ -2853,7 +2856,7 @@ def _handle_dependency_manager(
 
                     return True
                 except _PreparationDeadlineExhausted:
-                    return True
+                    return False
                 except subprocess.TimeoutExpired as exc:
                     _append_evidence(
                         flist_command, destination_path,
@@ -2861,7 +2864,7 @@ def _handle_dependency_manager(
                         "bender script timed out",
                     )
                     print_yellow(f"[DEPS] Could not generate flist: {exc}")
-                    return True
+                    return False if context is not None else True
                 except Exception as e:
                     if flist_attempted and not flist_recorded:
                         _append_evidence(
@@ -3038,7 +3041,7 @@ def _handle_dependency_manager(
                     else Path(destination_path)
                 )
                 if context is not None and context.remaining() == 0:
-                    _append_evidence(fusesoc_inner_argv, "", None, "timeout", "run deadline exhausted before launch")
+                    _append_evidence(fusesoc_inner_argv, "", None, "skipped", "run deadline exhausted before launch")
                     return False
                 setup_remaining = context.remaining() if context else None
                 setup_run_limited = setup_remaining is not None and setup_remaining <= 120.0

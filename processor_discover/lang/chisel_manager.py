@@ -1804,11 +1804,10 @@ def emit_verilog(
 
     full_argv = [command_name] + argv
     remaining = context.remaining() if context else None
-    if remaining is not None and remaining <= 0:
-        context.stop_reason = "run_timeout"
+    if context is not None and (remaining == 0 or context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted"}):
         if invocation_evidence is not None:
             _record(invocation_evidence, command_name, full_argv, directory,
-                    "", None, "timeout", "run deadline exhausted before launch", input_rel)
+                    "", None, "skipped", "run deadline exhausted before launch", input_rel)
         return False, "", "Run deadline exhausted"
     effective_timeout = timeout if remaining is None else min(timeout, remaining)
     run_budget_limited = remaining is not None and remaining <= timeout

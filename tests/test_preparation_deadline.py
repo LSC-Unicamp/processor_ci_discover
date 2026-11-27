@@ -23,7 +23,7 @@ def test_bender_expired_before_version_does_not_launch(tmp_path):
         assert not _handle_dependency_manager(str(tmp_path), "demo", invocation_evidence=evidence, context=context)
     run.assert_not_called()
     assert context.stop_reason == "run_timeout"
-    assert [(e["argv"], e["outcome"], e["raw_log"]) for e in evidence] == [(["bender", "--version"], "timeout", "")]
+    assert [(e["argv"], e["outcome"], e["raw_log"]) for e in evidence] == [(["bender", "--version"], "skipped", "")]
 
 
 def test_bender_partial_checkout_timeout_keeps_prior_probe(tmp_path):
@@ -51,7 +51,7 @@ def test_chisel_expired_before_generator_keeps_no_launch_evidence(tmp_path):
         result = emit_verilog(str(tmp_path), str(app), invocation_evidence=evidence, context=context)
     run.assert_not_called()
     assert result[0] is False
-    assert evidence[0]["outcome"] == "timeout"
+    assert evidence[0]["outcome"] == "skipped"
     assert context.stop_reason == "run_timeout"
 
 
@@ -65,5 +65,19 @@ def test_generated_lint_expired_preserves_inconclusive_evidence(tmp_path):
     run.assert_not_called()
     assert config["discovery"]["candidate_status"] == "inconclusive"
     assert not config["discovery"]["has_successful_candidate"]
-    assert evidence[0]["outcome"] == "timeout"
+    assert evidence[0]["outcome"] == "skipped"
     assert context.stop_reason == "run_timeout"
+
+
+def test_prior_preparation_timeout_cannot_promote_generated_config(tmp_path):
+    (tmp_path / "Cpu.v").write_text("module Cpu; endmodule\n")
+    context = _context(tmp_path, 5)
+    context.stop_reason = "command_timeout"
+    evidence = []
+    config = {"is_simulable": True, "files": ["Cpu.v"], "top_module": "Cpu"}
+    with patch("subprocess.run") as run:
+        normalize_generated_config(config, str(tmp_path), evidence, context=context)
+    run.assert_not_called()
+    assert config["discovery"]["candidate_status"] == "inconclusive"
+    assert not config["discovery"]["has_successful_candidate"]
+    assert evidence[0]["outcome"] == "skipped"
