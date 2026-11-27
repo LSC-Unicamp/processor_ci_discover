@@ -12,6 +12,7 @@ import pytest
 from processor_discover.core.preparation_isolation import (
     IsolationUnavailable,
     build_preparation_sandbox_argv,
+    require_preparation_sandbox_runtime,
 )
 
 
@@ -57,6 +58,7 @@ def test_scratch_writable_checkout_and_config_read_only(tmp_path):
     assert (config / "protected").read_text() == "config"
     assert not (repo / "created").exists()
     assert not (config / "created").exists()
+    require_preparation_sandbox_runtime(repo, config, scratch)
 
 
 def test_sandbox_drops_inherited_environment(tmp_path, monkeypatch):
@@ -254,3 +256,15 @@ def test_digest_rejects_overlarge_file_and_fifo(tmp_path):
     os.mkfifo(str(fifo_path))
     with pytest.raises(ArtifactRejected):
         digest_preparation_artifact(scratch, "test_fifo", max_bytes=4096)
+
+
+def test_require_preparation_sandbox_runtime_fails_on_exit_nonzero(tmp_path):
+    """A backend that exists yet returns non-zero raises IsolationUnavailable."""
+    fake = tmp_path / "failing-bwrap"
+    fake.write_text("#!/bin/sh\nexit 42\n", encoding="utf-8")
+    fake.chmod(0o755)
+    repo, config, scratch = _roots(tmp_path)
+    with pytest.raises(IsolationUnavailable, match=r"exit 42"):
+        require_preparation_sandbox_runtime(
+            repo, config, scratch, bwrap_path=str(fake)
+        )

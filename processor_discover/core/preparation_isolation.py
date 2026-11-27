@@ -2,7 +2,8 @@
 
 This module constructs the exact argv list that a caller must pass to
 ``subprocess.run`` (or equivalent) to execute a preparation command
-inside a Bubblewrap sandbox.  It does **not** execute any command itself.
+inside a Bubblewrap sandbox. A bounded runtime preflight executes only
+``/bin/true``; no repository command is executed here.
 
 The mount policy for this slice is explicit: host files are readable
 but read-only, only the validated scratch directory is writable, and
@@ -21,6 +22,7 @@ import hashlib
 import os
 import shutil
 import stat
+import subprocess
 from pathlib import Path
 from typing import Sequence
 
@@ -414,3 +416,71 @@ def build_preparation_sandbox_argv(
     result.extend(argv)
 
     return result
+
+
+def require_preparation_sandbox_runtime(
+    repo_root: Path,
+    config_root: Path,
+    scratch_root: Path,
+    *,
+    bwrap_path: str | None = None,
+) -> None:
+    """Bounded runtime preflight for the preparation Bubblewrap builder.
+
+    Invokes ``/bin/true`` inside the builder's sandbox and raises
+    :class:`IsolationUnavailable` on any runtime failure.
+
+    Parameters
+    ----------
+    repo_root : Path
+        Path to the repository root.  Must resolve to an existing directory.
+    config_root : Path
+        Path to the central config index root.  Must resolve to an existing
+        directory.
+    scratch_root : Path
+        Path to the writable scratch directory.  Must resolve to an existing
+        directory.  Must not equal, contain, or be contained by either
+        *repo_root* or *config_root*.
+    bwrap_path : str | None
+        Path to the Bubblewrap binary.  When *None* (default) the helper
+        resolves it via ``shutil.which("bwrap")``.
+
+    Raises
+    ------
+    ValueError
+        If any root is invalid (propagated from the builder).
+    IsolationUnavailable
+        If Bubblewrap is missing (propagated from the builder) or the
+        sandboxed probe command exits with a non-zero status, times out,
+        or raises an ``OSError`` at runtime.
+
+    Notes
+    -----
+    * The preflight has a **fixed five-second wall timeout**.
+    * All stdout/stderr is discarded.
+    * It proves only that the current backend can start a sandboxed
+      command; it does **not** certify that later, actual commands will
+      succeed.
+    * No host fallback is attempted — a failure is always raised.
+    """
+    probe_argv = build_preparation_sandbox_argv(
+        ["/bin/true"], repo_root, config_root, scratch_root, bwrap_path=bwrap_path
+    )
+    try:
+        result = subprocess.run(
+            probe_argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise IsolationUnavailable(
+            "preparation sandbox runtime unavailable"
+        ) from exc
+
+    if result.returncode != 0:
+        raise IsolationUnavailable(
+            f"preparation sandbox runtime unavailable (exit {result.returncode})"
+        )
