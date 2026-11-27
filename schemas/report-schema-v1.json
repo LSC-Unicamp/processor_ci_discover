@@ -214,7 +214,7 @@
         },
         "outcome": {
           "type": "string",
-          "enum": ["success", "failure", "timeout", "skipped", "unavailable", "interrupted", "output_limit", "resource_limit"],
+          "enum": ["success", "failure", "timeout", "skipped", "unavailable", "interrupted", "output_limit", "resource_limit", "blocked"],
           "description": "Outcome label for this invocation.  \"unavailable\" when the executable is not found; \"interrupted\" when the subprocess was killed by an external signal (e.g. Ctrl-C).  \"output_limit\" when the tool output was truncated at a configured byte limit."
         },
         "reason": {
@@ -222,6 +222,7 @@
           "description": "Explanation, especially for skipped invocations."
         },
         "cleanup_limitation": {"type": ["string", "null"], "description": "Detached-session descendants may remain after process-group cleanup."},
+        "isolation_mode": {"type": "string", "enum": ["bubblewrap", "blocked", "not_started"], "description": "Repository preparation sandbox used, or why it was not started."},
         "output_truncated": {
           "type": "boolean",
           "description": "Whether the tool output was truncated at the configured byte limit."

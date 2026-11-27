@@ -203,6 +203,9 @@ class CandidateInvocationRecord:
     artifact_digests : dict[str, str]
         Repository-relative emitted artifact path to exact lowercase SHA-256
         of bytes written. Not included in invocation identity or fingerprint.
+    isolation_mode : str or None
+        Isolation used for repository-owned preparation, or ``blocked`` when
+        the sandbox could not be established. Omitted for ordinary HDL tools.
     """
 
     command: str = ""
@@ -225,6 +228,7 @@ class CandidateInvocationRecord:
     elapsed_seconds: Optional[float] = None
     artifact_digests: Dict[str, str] = field(default_factory=dict)
     cleanup_limitation: Optional[str] = None
+    isolation_mode: Optional[str] = None
 
     def __post_init__(self) -> None:
         # When replay_argv is not supplied, derive it from the exact argv.
@@ -267,6 +271,8 @@ class CandidateInvocationRecord:
             payload["elapsed_seconds"] = self.elapsed_seconds
         if self.artifact_digests:
             payload["artifact_digests"] = self.artifact_digests
+        if self.isolation_mode is not None:
+            payload["isolation_mode"] = self.isolation_mode
         return payload
 
 
