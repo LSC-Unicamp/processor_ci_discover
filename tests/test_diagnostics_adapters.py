@@ -785,6 +785,14 @@ def test_severity_evidence_and_vendor_false_positives():
         "info: compiling xilinx_pcie", _CANDIDATE_ID, _INVOCATION_ID)
     assert [d.severity for d in g] == ["warning", "error", "error"]
     assert g[-1].file is None and g[-1].line is None
+    warning_detail = build_verilator_diagnostics(
+        "%Warning-FOO: core.sv:1:1: error detail", _CANDIDATE_ID, _INVOCATION_ID)
+    assert len(warning_detail) == 1
+    assert (warning_detail[0].category, warning_detail[0].severity) == ("unknown", "warning")
+    vendor_error = build_ghdl_diagnostics(
+        "error: module xilinx_pcie not found", _CANDIDATE_ID, _INVOCATION_ID)
+    assert len(vendor_error) == 1
+    assert vendor_error[0].category == "vendor_ip_dependency"
 
 
 def test_severity_schema_accepts_old_record():

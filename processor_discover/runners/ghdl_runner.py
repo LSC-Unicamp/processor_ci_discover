@@ -1663,7 +1663,7 @@ def build_ghdl_diagnostics(
             continue
 
         # Vendor IP dependency — only on error-context lines
-        if (re.search(r"[\"']\S*(?:intel|xilinx|altera|nvidia|quartus|vivado|ip_core|aldec)\S*[\"']", lower_stripped)
+        if (re.search(r"\b[\w.-]*(?:intel|xilinx|altera|nvidia|quartus|vivado|ip_core|aldec)[\w.-]*\b", lower_stripped)
                 and any(kw in lower_stripped for kw in ("not found", "missing", "undefined", "no declaration"))):
             key = ("vendor_ip_dependency", None, None, None, stripped)
             if key not in seen:

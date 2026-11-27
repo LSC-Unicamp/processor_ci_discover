@@ -2091,7 +2091,7 @@ def build_verilator_diagnostics(
                 continue  # Skip location reference lines
 
             category = _classify_verilator_category(stripped, repo_root)
-            if severity == "warning" and category == "unknown":
+            if severity == "warning" and category == "unknown" and "error" not in stripped.lower():
                 continue
             # Skip boilerplate / summary lines, but retain unknown tool errors.
             if category == "unknown":
