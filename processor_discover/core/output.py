@@ -188,6 +188,22 @@ def build_discovery_report(
             for f in inv.source_files:
                 source_files.append(f)
         provenance = collect_provenance(repo_root, source_files=source_files)
+        # Preparation tools may execute repository code even for --version.
+        # Record an explicit unavailable version unless an already captured
+        # bounded version invocation supplies one; never probe them on host.
+        preparation_tools = {"bender", "fusesoc", "bsc", "sbt", "mill"}
+        records = list(preparation_invocations or []) + [
+            inv for candidate in candidates for inv in candidate.invocations
+        ]
+        for inv in records:
+            tool = inv.command.split(" ", 1)[0]
+            if tool not in preparation_tools:
+                continue
+            provenance["tool_versions"].setdefault(tool, "unavailable")
+            if inv.argv == [tool, "--version"] and inv.outcome == "success":
+                version_line = next((line.strip() for line in inv.raw_log.splitlines() if line.strip()), "")
+                if version_line:
+                    provenance["tool_versions"][tool] = version_line
     else:
         provenance = {}
 

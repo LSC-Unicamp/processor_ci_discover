@@ -97,6 +97,7 @@ def test_chisel_staged_output_lints_after_denied_outside_write(tmp_path, output_
     assert config["discovery"]["has_successful_candidate"] is True
     assert [i["command"] for i in report["candidates"][0]["invocations"]] == ["sbt", "sbt", "verilator"]
     assert [i["isolation_mode"] for i in report["candidates"][0]["invocations"][:2]] == ["bubblewrap", "bubblewrap"]
+    assert report["provenance"]["tool_versions"]["sbt"] == "unavailable"
     assert report["candidates"][0]["invocations"][1]["artifact_digests"]["Cpu.v"] == hashlib.sha256((repo / "Cpu.v").read_bytes()).hexdigest()
     assert not outside.exists()
     assert hashlib.sha256(source.read_bytes()).hexdigest() == source_digest
