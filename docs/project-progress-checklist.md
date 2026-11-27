@@ -31,11 +31,11 @@ Snapshot: 2026-11-27, accepted implementation through `a439e1a`. Source of scope
 
 ### Still required to close Phase 2A
 
-- [ ] Complete report identity and digest rules across **all** success, failed, blocked and no-command output branches; keep transient paths and timestamps out of stable IDs.
+- [ ] Complete report identity and digest rules across **all** success, failed, blocked and no-command output branches; keep transient paths and timestamps out of stable IDs. Report ID/status, producer, optional core-input digest and artifact references are accepted in `e3c63e6`; `67a39e5` preserves persistent workdirs while normalizing generated GHDL scratch, and two-root real HDL reports had matching IDs. Producer core-input wiring and the cross-language feature checkpoint remain.
 - [ ] Record remaining generator/preparation emitted artifacts and source-to-output mappings, including partial artifacts from failed commands, with stable digest references.
-- [ ] Extend executable replay/effective-input comparison beyond the pinned failed Verilator and one FuseSoC setup case to the supported HDL and generator/preparation paths; retain exact versus normalized argv distinctions.
+- [ ] Extend executable replay/effective-input comparison beyond the pinned failed Verilator and one FuseSoC setup case to the supported HDL and generator/preparation paths; retain exact versus normalized argv distinctions. Pinned real GHDL ordered analyze/elaborate replay with source-byte comparison is accepted in `9c63397`; generator/preparation replay remains.
 - [ ] Demonstrate clean versus dirty source revision provenance, missing tool/version behavior and schema-valid output across every supported language branch at a feature checkpoint.
-- [ ] Complete preparation isolation prerequisites below before treating repository-owned build scripts as safely executable.
+- [x] Complete preparation isolation prerequisites below before treating repository-owned build scripts as safely executable. Frozen Phase 2D closed in `c4de8cb`.
 - [ ] Run one justified Phase 2A feature/milestone checkpoint and update the corresponding Roadmap checkbox only when the full 2A contract is met; the 324-test baseline is historical evidence, not proof of these open gates.
 
 ## Phase 2B — structured diagnostics (complete)
