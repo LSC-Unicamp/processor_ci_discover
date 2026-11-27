@@ -1833,6 +1833,8 @@ def emit_verilog(
                     output_limit_bytes=1024 * 1024,
                     output_truncated=outcome == "output_limit",
                 )
+                if getattr(result, "artifact_digests", None):
+                    invocation_evidence[-1]["artifact_digests"] = dict(result.artifact_digests)
             if outcome != "success":
                 return False, "", log_output
             locations = [directory] + [os.path.join(directory, name) for name in

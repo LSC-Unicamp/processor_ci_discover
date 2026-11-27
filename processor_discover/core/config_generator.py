@@ -1664,6 +1664,8 @@ def generate_processor_config(
                         evidence["reason"] = "sandbox start blocked or unconfirmed"
                     elif outcome == "resource_limit":
                         evidence["reason"] = "BSC execution stopped by resource bound"
+                    if outcome != "success" and result.sandbox_started:
+                        _capture_staged_artifacts(stage, Path(destination_path), evidence, (".v", ".sv"))
                     return SimpleNamespace(
                         returncode=result.exit_code if outcome in {"success", "failure"} else None,
                         stdout=result.output.decode("utf-8", "replace"), stderr="",
@@ -1672,7 +1674,8 @@ def generate_processor_config(
                 config = process_bluespec_project(str(stage), repo_name,
                     invocation_evidence=invocation_evidence, execution_runner=_run_bsc,
                     **({"context": run_context} if run_context.deadline is not None else {}))
-                if invocation_evidence and invocation_evidence[-1].get("outcome") != "success":
+                if (invocation_evidence and invocation_evidence[-1].get("outcome") == "failure"
+                        and not invocation_evidence[-1].get("artifact_digests")):
                     _capture_staged_artifacts(stage, Path(destination_path), invocation_evidence[-1], (".v", ".sv"))
                 if config and "error" not in config and invocation_evidence and invocation_evidence[-1].get("outcome") == "success":
                     top = config.get("top_module", "")
@@ -1901,17 +1904,27 @@ def generate_processor_config(
                         for stale in location.glob("*.v"):
                             if not stale.is_symlink() and stale.is_file():
                                 stale.unlink()
-                return run_preparation_command(
+                result = run_preparation_command(
                     argv, repo_root=Path(destination_path), config_root=protected_config,
                     scratch_root=stage, work_dir=Path(cwd),
                     timeout_seconds=max(float(timeout), 0.001), output_limit_bytes=1024 * 1024)
+                partial: Dict[str, Any] = {}
+                if result.outcome != "success" and result.sandbox_started:
+                    _capture_staged_artifacts(stage, Path(destination_path), partial, (".v", ".sv"))
+                return SimpleNamespace(
+                    outcome=result.outcome, exit_code=result.exit_code, output=result.output,
+                    output_bytes_seen=result.output_bytes_seen, elapsed_seconds=result.elapsed_seconds,
+                    sandbox_started=result.sandbox_started,
+                    artifact_digests=partial.get("artifact_digests", {}),
+                )
 
             config = process_chisel_project(
                 str(stage), repo_name, invocation_evidence=invocation_evidence,
                 execution_runner=execute_chisel,
                 **({"context": run_context} if run_context.deadline is not None else {})
             )
-            if invocation_evidence and invocation_evidence[-1].get("outcome") != "success":
+            if (invocation_evidence and invocation_evidence[-1].get("outcome") == "failure"
+                    and not invocation_evidence[-1].get("artifact_digests")):
                 _capture_staged_artifacts(stage, Path(destination_path), invocation_evidence[-1], (".v", ".sv"))
             if config:
                 try:
@@ -3424,9 +3437,9 @@ def _handle_dependency_manager(
                     finally:
                         os.close(dir_fd)
 
-                    setup_record.setdefault("artifact_digests", {})[edam_name] = expected_digest
                     if hashlib.sha256(edam_bytes).hexdigest() != expected_digest:
                         raise ArtifactRejected("EDAM changed between reads")
+                    setup_record.setdefault("artifact_digests", {})[edam_name] = expected_digest
                     edam = yaml.safe_load(bytes(edam_bytes)) or {}
                     if not isinstance(edam, dict) or not isinstance(edam.get("files", []), list):
                         raise ArtifactRejected("EDAM has invalid structure")
