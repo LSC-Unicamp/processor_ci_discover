@@ -55,3 +55,5 @@ def test_bender_preparation_failure_reports_without_lint_or_config(tmp_path):
     assert all(record["source_files"] == ["Bender.yml"] for record in preparation)
     assert report["candidates"] == []
     assert report["provenance"]["source_digests"]["Bender.yml"] == sha256(manifest.read_bytes()).hexdigest()
+
+    assert report["core_input_digest"] == sha256(manifest.read_bytes()).hexdigest()

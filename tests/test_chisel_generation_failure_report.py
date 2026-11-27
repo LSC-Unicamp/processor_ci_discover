@@ -1,6 +1,10 @@
 """Failed Chisel generation still emits ordered command evidence."""
 
 import json
+from hashlib import sha256
+from pathlib import Path
+
+from jsonschema import validate
 from unittest.mock import Mock, patch
 
 import pytest
@@ -140,3 +144,34 @@ def test_failed_chisel_report_write_error_is_visible(tmp_path, capsys):
 
     assert result == {}
     assert "report write failed" in capsys.readouterr().err
+
+
+def test_failed_generator_captures_partial_rtl_without_publishing(tmp_path):
+    (tmp_path / "Top.scala").write_text("object Top\n")
+    output = tmp_path / "output"
+    partial = b"module Partial;\n"
+
+    def generate(directory, _repo_name, invocation_evidence=None, execution_runner=None):
+        (Path(directory) / "Partial.v").write_bytes(partial)
+        invocation_evidence.append({
+            "command": "sbt", "argv": ["sbt", "runMain Top"],
+            "input_files": ["Top.scala"], "outcome": "failure",
+            "exit_code": 7, "reason": "generation failed",
+        })
+        return None
+
+    with patch("processor_discover.core.config_generator.process_chisel_project", side_effect=generate):
+        assert generate_processor_config(
+            "https://example.invalid/demo", str(output), local_repo=str(tmp_path),
+            core_name="demo", add_to_config=False,
+        ) == {}
+
+    report = json.loads((output / "discovery" / "demo" / "report.json").read_text())
+    validate(report, json.loads(Path("schemas/report-schema-v1.json").read_text()))
+    invocation = report["candidates"][0]["invocations"][0]
+    assert invocation["artifact_digests"] == {"Partial.v": sha256(partial).hexdigest()}
+    assert invocation["artifact_inputs"] == {"Partial.v": ["Top.scala"]}
+    assert report["artifact_references"][0]["source_inputs"] == ["Top.scala"]
+    assert report["output_json"] is None
+    assert not (output / "demo.json").exists()
+    assert not (tmp_path / "Partial.v").exists()

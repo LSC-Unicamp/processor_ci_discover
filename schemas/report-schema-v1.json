@@ -14,7 +14,7 @@
     "source_dirty": {"type": ["boolean", "null"]},
     "core_input_digest": {"oneOf": [{"type": "null"}, {"const": "unavailable"}, {"type": "string", "pattern": "^[0-9a-f]{64}$"}]},
     "tool_versions": {"type": "object", "additionalProperties": {"type": "string"}},
-    "artifact_references": {"type": "array", "items": {"type": "object", "required": ["invocation_id", "path", "sha256"], "properties": {"invocation_id": {"type": "string"}, "path": {"type": "string"}, "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}}},
+    "artifact_references": {"type": "array", "items": {"type": "object", "required": ["invocation_id", "path", "sha256"], "properties": {"invocation_id": {"type": "string"}, "path": {"type": "string"}, "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "source_inputs": {"type": "array", "items": {"type": "string"}}}}},
     "report_schema_version": {
       "type": "string",
       "enum": ["1.0"],
@@ -264,6 +264,11 @@
             "pattern": "^[0-9a-f]{64}$"
           },
           "description": "Repository-relative emitted artifact path to exact lowercase SHA-256 of bytes written."
+        },
+        "artifact_inputs": {
+          "type": "object",
+          "additionalProperties": {"type": "array", "items": {"type": "string"}},
+          "description": "Ordered source inputs for each emitted artifact."
         }
       }
     },

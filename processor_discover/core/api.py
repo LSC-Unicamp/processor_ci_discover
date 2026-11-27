@@ -227,6 +227,7 @@ class CandidateInvocationRecord:
     cwd: Optional[str] = None
     elapsed_seconds: Optional[float] = None
     artifact_digests: Dict[str, str] = field(default_factory=dict)
+    artifact_inputs: Dict[str, List[str]] = field(default_factory=dict)
     cleanup_limitation: Optional[str] = None
     isolation_mode: Optional[str] = None
     not_run_reason: Optional[str] = None
@@ -272,6 +273,9 @@ class CandidateInvocationRecord:
             payload["elapsed_seconds"] = self.elapsed_seconds
         if self.artifact_digests:
             payload["artifact_digests"] = self.artifact_digests
+            payload["artifact_inputs"] = self.artifact_inputs or {
+                path: list(self.input_files) for path in self.artifact_digests
+            }
         if self.isolation_mode is not None:
             payload["isolation_mode"] = self.isolation_mode
         if self.outcome in ("skipped", "unavailable") and self.exit_code is None:
@@ -521,7 +525,8 @@ class DiscoveryReport:
         candidates = [c.to_dict() for c in self.candidates]
         preparation = [inv.to_dict() for inv in self.preparation_invocations]
         artifacts = [
-            {"invocation_id": inv["invocation_id"], "path": path, "sha256": digest}
+            {"invocation_id": inv["invocation_id"], "path": path, "sha256": digest,
+             "source_inputs": inv.get("artifact_inputs", {}).get(path, [])}
             for inv in preparation + [i for c in candidates for i in c.get("invocations", [])]
             for path, digest in sorted(inv.get("artifact_digests", {}).items())
         ]
@@ -570,6 +575,8 @@ class DiscoveryReport:
                 "source_files": [normalize(p) for p in inv.get("source_files", [])],
                 "include_dirs": [normalize(p) for p in inv.get("include_dirs", [])],
                 "artifacts": inv.get("artifact_digests", {}),
+                "artifact_inputs": {path: [normalize(source) for source in sources]
+                                    for path, sources in inv.get("artifact_inputs", {}).items()},
             }
         identity = {
             "kind": self.report_kind, "version": self.report_schema_version,

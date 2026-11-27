@@ -103,6 +103,39 @@ from .preparation_execution import run_preparation_command
 from .preparation_isolation import ArtifactRejected, digest_preparation_artifact
 
 
+def _capture_staged_artifacts(stage: Path, original: Path, evidence: Dict[str, Any],
+                              suffixes: tuple[str, ...]) -> None:
+    """Record bounded new or changed regular outputs before scratch cleanup."""
+    found: Dict[str, str] = {}
+    visited = 0
+    for directory, dirs, files in os.walk(stage, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if not (Path(directory) / d).is_symlink())
+        visited += len(dirs)
+        if visited > 4096:
+            break
+        for name in sorted(files):
+            visited += 1
+            if visited > 4096 or len(found) >= 32:
+                break
+            relative = (Path(directory) / name).relative_to(stage)
+            if not name.endswith(suffixes):
+                continue
+            try:
+                digest = digest_preparation_artifact(stage, relative, max_bytes=16 * 1024 * 1024)
+                prior = original / relative
+                if prior.exists():
+                    prior_digest = digest_preparation_artifact(original, relative, max_bytes=16 * 1024 * 1024)
+                    if digest == prior_digest:
+                        continue
+                found[relative.as_posix()] = digest
+            except (ArtifactRejected, OSError, ValueError):
+                continue
+        if visited > 4096 or len(found) >= 32:
+            break
+    if found:
+        evidence.setdefault("artifact_digests", {}).update(found)
+
+
 def _build_bluespec_candidate_result(
     invocation_evidence: "List[Dict[str, Any]]",
     top_module: str,
@@ -133,6 +166,7 @@ def _build_bluespec_candidate_result(
                 reason=evid.get("reason", ""),
                 cwd=evid.get("cwd"),
                 artifact_digests=dict(evid.get("artifact_digests", {})),
+                artifact_inputs={path: list(evid.get("input_files", [])) for path in evid.get("artifact_digests", {})},
                 isolation_mode=evid.get("isolation_mode"),
                 elapsed_seconds=evid.get("elapsed_seconds"),
                 output_truncated=evid.get("output_truncated", False),
@@ -1557,6 +1591,7 @@ def generate_processor_config(
                 cwd=evid.get("cwd"),
                 elapsed_seconds=evid.get("elapsed_seconds"),
                 artifact_digests=dict(evid.get("artifact_digests", {})),
+                artifact_inputs={path: list(evid.get("input_files", [])) for path in evid.get("artifact_digests", {})},
                 isolation_mode=evid.get("isolation_mode"),
                 output_truncated=evid.get("output_truncated", False),
                 output_bytes_seen=evid.get("output_bytes_seen"),
@@ -1564,13 +1599,16 @@ def generate_processor_config(
             )
         )
 
+    core_input_path = next((e["input_files"][0] for e in preparation_evidence
+                            if e.get("command") in {"bender", "fusesoc"} and e.get("input_files")), None)
+
     # A detected Bender manifest requires a successful isolated preparation.
     # Report the recorded failure without continuing to a usable config.
     if any(e.get("command") == "bender" for e in preparation_evidence) and not deps_fetched:
         report = build_discovery_report(
             repo_name=repo_name, repository_url=url, candidates=[],
             output_json=None, repo_root=destination_path,
-            preparation_invocations=preparation_invocations,
+            preparation_invocations=preparation_invocations, core_input_path=core_input_path,
         )
         report.stop_reason = run_context.stop_reason
         save_discovery_report(report, os.path.join(config_path, "discovery", repo_name), repo_name)
@@ -1634,6 +1672,8 @@ def generate_processor_config(
                 config = process_bluespec_project(str(stage), repo_name,
                     invocation_evidence=invocation_evidence, execution_runner=_run_bsc,
                     **({"context": run_context} if run_context.deadline is not None else {}))
+                if invocation_evidence and invocation_evidence[-1].get("outcome") != "success":
+                    _capture_staged_artifacts(stage, Path(destination_path), invocation_evidence[-1], (".v", ".sv"))
                 if config and "error" not in config and invocation_evidence and invocation_evidence[-1].get("outcome") == "success":
                     top = config.get("top_module", "")
                     artifact = top + ".v"
@@ -1727,7 +1767,7 @@ def generate_processor_config(
                     successful_candidate=None,
                     output_json=None,
                     repo_root=destination_path,
-                    preparation_invocations=preparation_invocations,
+                    preparation_invocations=preparation_invocations, core_input_path=core_input_path,
                 )
                 report.stop_reason = run_context.stop_reason
                 try:
@@ -1823,7 +1863,7 @@ def generate_processor_config(
                 successful_candidate=candidate_result if config["discovery"]["has_successful_candidate"] else None,
                 output_json=config,
                 repo_root=destination_path,
-                preparation_invocations=preparation_invocations,
+                preparation_invocations=preparation_invocations, core_input_path=core_input_path,
             )
             report.stop_reason = run_context.stop_reason
             save_discovery_report(report, os.path.join(config_path, "discovery", repo_name), repo_name)
@@ -1871,6 +1911,8 @@ def generate_processor_config(
                 execution_runner=execute_chisel,
                 **({"context": run_context} if run_context.deadline is not None else {})
             )
+            if invocation_evidence and invocation_evidence[-1].get("outcome") != "success":
+                _capture_staged_artifacts(stage, Path(destination_path), invocation_evidence[-1], (".v", ".sv"))
             if config:
                 try:
                     files = config.get("files", [])
@@ -1957,6 +1999,7 @@ def generate_processor_config(
                         reason=evid.get("reason", ""),
                         cwd=evid.get("cwd"),
                         artifact_digests=dict(evid.get("artifact_digests", {})),
+                        artifact_inputs={path: list(evid.get("input_files", [])) for path in evid.get("artifact_digests", {})},
                         isolation_mode=evid.get("isolation_mode"),
                     )
                 )
@@ -2009,7 +2052,7 @@ def generate_processor_config(
                 successful_candidate=None,
                 output_json=None,
                 repo_root=destination_path,
-                preparation_invocations=preparation_invocations,
+                preparation_invocations=preparation_invocations, core_input_path=core_input_path,
             )
             try:
                 report.stop_reason = run_context.stop_reason
@@ -2091,6 +2134,7 @@ def generate_processor_config(
                         reason=evid.get("reason", ""),
                         cwd=evid.get("cwd"),
                         artifact_digests=dict(evid.get("artifact_digests", {})),
+                        artifact_inputs={path: list(evid.get("input_files", [])) for path in evid.get("artifact_digests", {})},
                         isolation_mode=evid.get("isolation_mode"),
                     )
                 )
@@ -2118,7 +2162,7 @@ def generate_processor_config(
                 successful_candidate=candidate_result if config["discovery"]["has_successful_candidate"] else None,
                 output_json=config,
                 repo_root=destination_path,
-                preparation_invocations=preparation_invocations,
+                preparation_invocations=preparation_invocations, core_input_path=core_input_path,
             )
             report.stop_reason = run_context.stop_reason
             save_discovery_report(report, os.path.join(config_path, "discovery", repo_name), repo_name)
@@ -2488,6 +2532,12 @@ def generate_processor_config(
                 f"lint/compile succeeded for {candidate_result.top_module}"
             )
 
+    # A failed manifest setup cannot certify an otherwise passing HDL candidate.
+    if any(e.get("command") == "fusesoc" for e in preparation_evidence) and not deps_fetched:
+        _validation_passed = False
+        _best = None
+        _validation_level = "none"
+        _validation_evidence = "FuseSoC preparation failed"
     discovery_block["has_successful_candidate"] = _validation_passed
     discovery_block["candidate_count"] = len(run_context.candidates)
     discovery_block["candidate_status"] = "compilation_success" if _validation_passed else "failure"
@@ -2561,7 +2611,7 @@ def generate_processor_config(
             successful_candidate=_best if _best and _best.status == "compilation_success" else None,
             output_json=output_json,
             repo_root=destination_path,
-            preparation_invocations=preparation_invocations,
+            preparation_invocations=preparation_invocations, core_input_path=core_input_path,
         )
         report.stop_reason = run_context.stop_reason
         report.untried_candidates = run_context.untried_candidates
@@ -3112,6 +3162,8 @@ def _handle_dependency_manager(
                                       output_bytes_seen=result.output_bytes_seen,
                                       output_limit_bytes=1024 * 1024,
                                       isolation_mode="bubblewrap" if result.sandbox_started else "blocked")
+                    if effective != "success" and invocation_evidence is not None:
+                        _capture_staged_artifacts(scratch, Path(destination_path), record, (".v", ".sv", ".vhd", ".vhdl"))
                     return result if effective == "success" else None
 
                 if _run_bender(checkout_argv, 300) is None:
@@ -3326,6 +3378,7 @@ def _handle_dependency_manager(
                 if effective_outcome == "timeout" and context is not None:
                     context.stop_reason = "run_timeout" if setup_run_limited else "command_timeout"
                 if effective_outcome != "success":
+                    _capture_staged_artifacts(work_path, Path(destination_path), setup_record, (".eda.yml", ".v", ".sv", ".vhd", ".vhdl"))
                     print_yellow(f"[DEPS] FuseSoC setup {reason}: {raw_out[-500:]}")
                     return False
 
@@ -3371,6 +3424,7 @@ def _handle_dependency_manager(
                     finally:
                         os.close(dir_fd)
 
+                    setup_record.setdefault("artifact_digests", {})[edam_name] = expected_digest
                     if hashlib.sha256(edam_bytes).hexdigest() != expected_digest:
                         raise ArtifactRejected("EDAM changed between reads")
                     edam = yaml.safe_load(bytes(edam_bytes)) or {}

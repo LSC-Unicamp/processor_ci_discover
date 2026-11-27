@@ -77,3 +77,28 @@ def test_optional_preparation_field_keeps_legacy_report_valid():
     data["preparation_invocations"] = [{"command": "bender"}]
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(data, schema)
+
+
+def test_successful_artifact_mapping_changes_report_identity_with_bytes():
+    from hashlib import sha256
+
+    def report_for(payload):
+        invocation = CandidateInvocationRecord(
+            command="bender", argv=["bender", "script", "flist"],
+            input_files=["Bender.yml", "Bender.lock"], outcome="success", exit_code=0,
+            artifact_digests={".bender_flist": sha256(payload).hexdigest()},
+        )
+        return DiscoveryReport(repo_name="demo", preparation_invocations=[invocation]).to_dict()
+
+    first = report_for(b"Top.sv\n")
+    same = report_for(b"Top.sv\n")
+    changed = report_for(b"Other.sv\n")
+    assert first["artifact_references"] == [{
+        "invocation_id": first["preparation_invocations"][0]["invocation_id"],
+        "path": ".bender_flist", "sha256": sha256(b"Top.sv\n").hexdigest(),
+        "source_inputs": ["Bender.yml", "Bender.lock"],
+    }]
+    assert first["report_id"] == same["report_id"]
+    assert first["report_id"] != changed["report_id"]
+    schema = json.loads((Path(__file__).resolve().parents[1] / "schemas/report-schema-v1.json").read_text())
+    jsonschema.validate(first, schema)
