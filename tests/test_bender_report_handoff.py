@@ -4,18 +4,17 @@ import json
 from hashlib import sha256
 from unittest.mock import patch
 
-from processor_discover.core.api import CandidateInvocationRecord, CandidateResult
 from processor_discover.core.config_generator import generate_processor_config
 
 
-def test_bender_preparation_is_report_level_and_keeps_lint_identity(tmp_path):
+def test_bender_preparation_failure_reports_without_lint_or_config(tmp_path):
     manifest = tmp_path / "Bender.yml"
     manifest.write_bytes(b"package:\n  name: demo\n")
     (tmp_path / "Top.sv").write_text("module Top; Missing child(); endmodule\n")
     output = tmp_path / "out"
     output.mkdir()
 
-    def prepare(destination, repo_name, top_override=None, target=None, invocation_evidence=None):
+    def prepare(destination, repo_name, top_override=None, target=None, invocation_evidence=None, **kwargs):
         if invocation_evidence is not None:
             invocation_evidence.extend([
                 {
@@ -33,21 +32,7 @@ def test_bender_preparation_is_report_level_and_keeps_lint_identity(tmp_path):
             ])
         return False
 
-    def simulate(**kwargs):
-        lint = CandidateInvocationRecord(
-            command="verilator", argv=["verilator", "--lint-only", "Top.sv"],
-            input_files=["Top.sv"], source_files=["Top.sv"],
-            raw_log="missing module\n", exit_code=1, outcome="failure",
-        )
-        kwargs["context"].candidates.append(CandidateResult(
-            top_module="Top", files=["Top.sv"], status="failure",
-            invocations=[lint], repo_root=kwargs["repo_root"],
-        ))
-        return ["Top.sv"], [], "missing module\n", "Top", False
-
-    with patch("processor_discover.core.config_generator._handle_dependency_manager", side_effect=prepare), patch(
-        "processor_discover.core.config_generator.interactive_simulate_and_minimize", side_effect=simulate
-    ):
+    with patch("processor_discover.core.config_generator._handle_dependency_manager", side_effect=prepare):
         generate_processor_config(
             "https://example.invalid/demo", str(output), local_repo=str(tmp_path),
             core_name="demo", top_module_override="Top", add_to_config=False,
@@ -64,9 +49,5 @@ def test_bender_preparation_is_report_level_and_keeps_lint_identity(tmp_path):
     assert preparation[1]["raw_log"] == "fetch failed\n"
     assert preparation[1]["cwd"] == str(tmp_path)
     assert all(record["source_files"] == ["Bender.yml"] for record in preparation)
-    lint = report["candidates"][0]["invocations"]
-    assert len(lint) == 1
-    assert lint[0]["invocation_index"] == 1
-    assert lint[0]["argv"] == ["verilator", "--lint-only", "Top.sv"]
-    assert lint[0]["invocation_id"] not in {record["invocation_id"] for record in preparation}
+    assert report["candidates"] == []
     assert report["provenance"]["source_digests"]["Bender.yml"] == sha256(manifest.read_bytes()).hexdigest()

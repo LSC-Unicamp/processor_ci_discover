@@ -1490,7 +1490,7 @@ def generate_processor_config(
     deps_fetched = _handle_dependency_manager(
         destination_path, repo_name, top_module_override, run_context.dependency_target,
         invocation_evidence=preparation_evidence,
-        **({"config_root": config_path, "context": run_context} if run_context.deadline is not None else {}),
+        config_root=config_path, context=run_context,
     )
     run_context.cache["dependency_manifest"] = deps_fetched
     if deps_fetched:
@@ -1539,6 +1539,20 @@ def generate_processor_config(
                 output_limit_bytes=evid.get("output_limit_bytes"),
             )
         )
+
+    # A detected Bender manifest requires a successful isolated preparation.
+    # Report the recorded failure without continuing to a usable config.
+    if any(e.get("command") == "bender" for e in preparation_evidence) and not deps_fetched:
+        report = build_discovery_report(
+            repo_name=repo_name, repository_url=url, candidates=[],
+            output_json=None, repo_root=destination_path,
+            preparation_invocations=preparation_invocations,
+        )
+        report.stop_reason = run_context.stop_reason
+        save_discovery_report(report, os.path.join(config_path, "discovery", repo_name), repo_name)
+        if not local_repo:
+            remove_repo(repo_name)
+        return {}
 
     fusesoc_digest = next((
         evid.get("artifact_digests", {}).get(".fusesoc_flist")
@@ -2783,136 +2797,136 @@ def _handle_dependency_manager(
             return False
 
         # --- checkout ---
-        checkout_attempted = False
-        checkout_recorded = False
+        # Bender executes recipes from the selected manifest.  Give it a
+        # disposable copy and only the adapter's writable scratch mount.
+        # External dependency fetches cannot complete under the existing
+        # no-network policy; their checkout failure is reported and never
+        # retried on the host or promoted as a usable configuration.
+        import shutil
+        from pathlib import Path
+        from hashlib import sha256
+
+        checkout_argv = ["bender", "checkout", "--dir", bender_rel_dir]
+        flist_argv = ["bender", "script", "verilator" if dependency_target else "flist",
+                      "--dir", bender_rel_dir]
+        if dependency_target:
+            flist_argv.extend(["--target", dependency_target])
+        else:
+            flist_argv.append("--relative-path")
+
+        def _safe_flist(data: bytes, scratch: Path) -> str:
+            if len(data) > 1024 * 1024:
+                raise ArtifactRejected("Bender file list exceeds byte cap")
+            content = data.decode("utf-8", errors="strict")
+            source_root = Path(destination_path).resolve()
+            for line in content.splitlines():
+                entry = line.strip()
+                if not entry or entry.startswith(("#", "//", "+define+")):
+                    continue
+                if entry.startswith("+incdir+"):
+                    references = entry[len("+incdir+"):].split("+")
+                    include_reference = True
+                elif entry.startswith("-I"):
+                    references = [entry[2:].strip()]
+                    include_reference = True
+                elif entry.endswith((".sv", ".v", ".svh", ".vh", ".vhdl", ".vhd")):
+                    references = [entry]
+                    include_reference = False
+                else:
+                    # Flags are not source references.  Reject path-bearing
+                    # syntax that this bounded reader does not understand.
+                    if "/" in entry or ".." in entry:
+                        raise ArtifactRejected("unsupported Bender file-list path")
+                    continue
+                for reference in references:
+                    path = Path(reference)
+                    if (not reference or path.is_absolute() or ".." in path.parts
+                            or "$" in reference or "\\x00" in reference):
+                        raise ArtifactRejected("unsafe Bender source reference")
+                    staged = scratch / path
+                    original = source_root / path
+                    for candidate in (staged, original):
+                        if any(part.is_symlink() for part in (candidate, *candidate.parents)
+                               if part == scratch or part == source_root
+                               or scratch in part.parents or source_root in part.parents):
+                            raise ArtifactRejected("symlink Bender source reference")
+                    if not staged.exists() or not original.exists():
+                        raise ArtifactRejected("Bender source unavailable outside scratch")
+                    if not staged.resolve().is_relative_to(scratch.resolve()) or not original.resolve().is_relative_to(source_root):
+                        raise ArtifactRejected("Bender source escapes root")
+                    if include_reference:
+                        if not staged.is_dir() or not original.is_dir():
+                            raise ArtifactRejected("Bender include reference is not a directory")
+                    elif (not staged.is_file() or not original.is_file()
+                          or sha256(staged.read_bytes()).digest() != sha256(original.read_bytes()).digest()):
+                        raise ArtifactRejected("Bender source differs from pinned checkout")
+            return content
+
         try:
-            print_yellow(f"[DEPS] Running 'bender checkout' for {bender_rel_dir}...")
-            checkout_attempted = True
-            result = subprocess.run(
-                ["bender", "checkout", "--dir", bender_rel_dir],
-                cwd=destination_path,
-                capture_output=True,
-                text=True,
-                timeout=_budgeted_timeout(300, ["bender", "checkout", "--dir", bender_rel_dir], destination_path, _append_evidence),
-            )
+            with tempfile.TemporaryDirectory(prefix="processor-ci-bender-") as work:
+                scratch = Path(work)
+                shutil.copytree(destination_path, scratch, dirs_exist_ok=True,
+                                symlinks=True, ignore=shutil.ignore_patterns(".git"))
+                config_path = Path(config_root) if config_root and Path(config_root).exists() else Path(destination_path)
 
-            if result.returncode == 0:
-                print_green(f"[DEPS] Successfully checked out dependencies with Bender")
-                log_out = _decode(result.stdout) + _decode(result.stderr)
-                _append_evidence(
-                    ["bender", "checkout", "--dir", bender_rel_dir],
-                    destination_path,
-                    log_out,
-                    0,
-                    "success",
-                    "",
-                )
-                checkout_recorded = True
-
-                # --- flist ---
-                flist_attempted = False
-                flist_recorded = False
-                try:
-                    print_yellow(f"[DEPS] Generating file list with 'bender script flist'...")
-                    flist_command = [
-                        "bender", "script",
-                        "verilator" if dependency_target else "flist",
-                        "--dir", bender_rel_dir,
-                    ]
-                    if not dependency_target:
-                        flist_command.append("--relative-path")
-                    if dependency_target:
-                        flist_command.extend(["--target", dependency_target])
-                    flist_attempted = True
-                    result_flist = subprocess.run(
-                        flist_command,
-                        cwd=destination_path,
-                        capture_output=True,
-                        text=True,
-                        timeout=_budgeted_timeout(30, flist_command, destination_path, _append_evidence),
-                    )
-                    log_flist = _decode(result_flist.stdout) + _decode(result_flist.stderr)
-                    has_flist = result_flist.returncode == 0 and bool(result_flist.stdout)
-                    if has_flist:
-                        flist_reason = ""
-                    elif result_flist.returncode == 0:
-                        flist_reason = "bender script produced an empty file list"
-                    else:
-                        flist_reason = "bender script returned non-zero exit code"
-                    _append_evidence(
-                        flist_command,
-                        destination_path,
-                        log_flist,
-                        result_flist.returncode,
-                        "success" if has_flist else "failure",
-                        flist_reason,
-                    )
-                    flist_recorded = True
-                    if has_flist:
-                        flist_path = os.path.join(destination_path, ".bender_flist")
-                        with open(flist_path, "w") as f:
-                            f.write(result_flist.stdout)
-                        print_green(f"[DEPS] Saved Bender file list to .bender_flist")
-
-                    return True
-                except _PreparationDeadlineExhausted:
-                    return False
-                except subprocess.TimeoutExpired as exc:
-                    _append_evidence(
-                        flist_command, destination_path,
-                        _decode(exc.output) + _decode(exc.stderr), None, "timeout",
-                        "bender script timed out",
-                    )
-                    print_yellow(f"[DEPS] Could not generate flist: {exc}")
-                    return False if context is not None else True
-                except Exception as e:
-                    if flist_attempted and not flist_recorded:
-                        _append_evidence(
-                            flist_command, destination_path, "", None,
-                            "unavailable" if isinstance(e, FileNotFoundError) else "failure",
-                            f"bender script failed: {e}",
+                def _run_bender(argv: list[str], limit: float):
+                    timeout = _budgeted_timeout(limit, argv, destination_path, _append_evidence)
+                    try:
+                        result = run_preparation_command(
+                            argv, repo_root=Path(destination_path), config_root=config_path,
+                            scratch_root=scratch, timeout_seconds=timeout,
+                            output_limit_bytes=1024 * 1024,
                         )
-                    print_yellow(f"[DEPS] Could not generate flist: {e}")
-                    return True
-            else:
-                print_yellow(f"[DEPS] Bender checkout failed:")
-                if result.stderr:
-                    print_yellow(f"[DEPS]   {result.stderr[:500]}")
-                log_out = _decode(result.stdout) + _decode(result.stderr)
-                _append_evidence(
-                    ["bender", "checkout", "--dir", bender_rel_dir],
-                    destination_path,
-                    log_out,
-                    result.returncode,
-                    "failure",
-                    "bender checkout returned non-zero exit code",
-                )
-                checkout_recorded = True
-                return False
+                    except ValueError:
+                        _append_evidence(argv, destination_path, "", None, "unavailable",
+                                         "preparation sandbox blocked: root validation failed")
+                        return None
+                    effective = result.outcome if result.sandbox_started else "blocked"
+                    outcome = "unavailable" if effective == "blocked" else effective
+                    reason = {"success": "", "failure": "bender returned non-zero exit code",
+                              "timeout": "bender command timed out",
+                              "output_limit": "bender command exceeded output limit",
+                              "blocked": "preparation sandbox blocked or unconfirmed"}[effective]
+                    record_before = len(invocation_evidence) if invocation_evidence is not None else 0
+                    _append_evidence(argv, destination_path, result.output.decode("utf-8", "replace"),
+                                     result.exit_code if effective in ("success", "failure") else None,
+                                     outcome, reason)
+                    if invocation_evidence is not None:
+                        record = invocation_evidence[record_before]
+                        record.update(elapsed_seconds=result.elapsed_seconds if result.sandbox_started else None,
+                                      output_truncated=effective == "output_limit",
+                                      output_bytes_seen=result.output_bytes_seen,
+                                      output_limit_bytes=1024 * 1024)
+                    return result if effective == "success" else None
 
+                if _run_bender(checkout_argv, 300) is None:
+                    return False
+                flist_result = _run_bender(flist_argv, 30)
+                if flist_result is None:
+                    return False
+                try:
+                    content = _safe_flist(flist_result.output, scratch)
+                    if not content.strip():
+                        raise ArtifactRejected("bender script produced an empty file list")
+                except (ArtifactRejected, UnicodeError) as exc:
+                    if invocation_evidence is not None:
+                        invocation_evidence[-1].update(outcome="failure", reason=str(exc))
+                    return False
+                # The file list is the only artifact promoted.  All referenced
+                # sources already exist in the unchanged original checkout.
+                flist_output = Path(destination_path) / ".bender_flist"
+                if flist_output.is_symlink():
+                    raise ArtifactRejected("Bender output path is a symlink")
+                flist_output.write_text(content)
+                if invocation_evidence is not None:
+                    invocation_evidence[-1]["artifact_digests"] = {
+                        ".bender_flist": sha256(content.encode()).hexdigest()}
+                return True
         except _PreparationDeadlineExhausted:
             return False
-        except subprocess.TimeoutExpired as exc:
-            print_yellow(f"[DEPS] Bender checkout timed out")
-            raw_out = _decode(exc.output) + _decode(exc.stderr)
-            _append_evidence(
-                ["bender", "checkout", "--dir", bender_rel_dir],
-                destination_path,
-                raw_out,
-                None,
-                "timeout",
-                "bender checkout timed out",
-            )
-            return False
-        except Exception as e:
-            if checkout_attempted and not checkout_recorded:
-                _append_evidence(
-                    ["bender", "checkout", "--dir", bender_rel_dir],
-                    destination_path, "", None,
-                    "unavailable" if isinstance(e, FileNotFoundError) else "failure",
-                    f"bender checkout failed: {e}",
-                )
-            print_yellow(f"[DEPS] Error running Bender: {e}")
+        except (OSError, shutil.Error, ArtifactRejected) as exc:
+            _append_evidence(checkout_argv, destination_path, "", None, "unavailable",
+                             f"Bender scratch staging failed: {exc}")
             return False
 
     # A stopped Bender branch cannot launch a second preparation tool.

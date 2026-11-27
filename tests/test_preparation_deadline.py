@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from processor_discover.core.api import RunContext
 from processor_discover.core.config_generator import _handle_dependency_manager, normalize_generated_config
+from processor_discover.core.preparation_execution import PreparationCommandResult
 from processor_discover.lang.chisel_manager import emit_verilog
 
 
@@ -31,11 +32,11 @@ def test_bender_partial_checkout_timeout_keeps_prior_probe(tmp_path):
     context = _context(tmp_path, 1)
     evidence = []
     def run(argv, **kwargs):
-        assert kwargs["timeout"] <= 1
-        if argv[1:] == ["--version"]:
-            return subprocess.CompletedProcess(argv, 0, "v1\n", "")
-        raise subprocess.TimeoutExpired(argv, kwargs["timeout"], output=b"partial\n")
-    with patch("processor_discover.core.config_generator.subprocess.run", side_effect=run):
+        assert kwargs["timeout_seconds"] <= 1
+        return PreparationCommandResult("timeout", None, b"partial\n", 8, 0.1, True, ())
+    with patch("processor_discover.core.config_generator.subprocess.run",
+               return_value=subprocess.CompletedProcess([], 0, "v1\n", "")), \
+         patch("processor_discover.core.config_generator.run_preparation_command", side_effect=run):
         assert not _handle_dependency_manager(str(tmp_path), "demo", invocation_evidence=evidence, context=context)
     assert [e["outcome"] for e in evidence] == ["success", "timeout"]
     assert evidence[1]["raw_log"] == "partial\n"

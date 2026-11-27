@@ -1,122 +1,70 @@
-"""Phase 2A Bender preparation command evidence producer contract."""
+"""Bender commands run only in disposable preparation sandboxes."""
 
+import hashlib
 import subprocess
+from pathlib import Path
 from unittest.mock import patch
 
 from processor_discover.core.config_generator import _handle_dependency_manager
+from processor_discover.core.preparation_execution import PreparationCommandResult
 
 
-def _manifest(tmp_path):
+def _result(output=b"", outcome="success", started=True):
+    return PreparationCommandResult(outcome, 0 if outcome == "success" else None,
+                                    output, len(output), 0.01, started, ())
+
+
+def _fixture(tmp_path):
     (tmp_path / "Bender.yml").write_text("package:\n  name: demo\n")
+    (tmp_path / "rtl").mkdir()
+    (tmp_path / "rtl" / "Cpu.sv").write_text("module Cpu; endmodule\n")
 
 
-def test_bender_success_captures_version_checkout_and_flist_in_order(tmp_path):
-    _manifest(tmp_path)
-    commands = []
+def test_bender_stages_and_records_ordered_inner_commands(tmp_path):
+    _fixture(tmp_path)
+    before = hashlib.sha256((tmp_path / "Bender.yml").read_bytes()).hexdigest()
+    calls = []
 
-    def run(argv, **kwargs):
-        commands.append(list(argv))
-        if argv[1:] == ["--version"]:
-            return subprocess.CompletedProcess(argv, 0, "bender 0.29\n", "")
-        if argv[1:] == ["checkout", "--dir", "."]:
-            return subprocess.CompletedProcess(argv, 0, "checked out\n", "")
-        if argv[1:] == ["script", "flist", "--dir", ".", "--relative-path"]:
-            return subprocess.CompletedProcess(argv, 0, "rtl/CpuCore.sv\n", "")
-        raise AssertionError(f"unexpected Bender command: {argv}")
+    def execute(argv, **kwargs):
+        calls.append((list(argv), kwargs))
+        scratch = kwargs["scratch_root"]
+        assert scratch != tmp_path
+        assert (scratch / "Bender.yml").read_bytes() == (tmp_path / "Bender.yml").read_bytes()
+        assert kwargs["repo_root"] == tmp_path
+        return _result(b"checked out\n" if argv[1] == "checkout" else b"rtl/Cpu.sv\n")
 
     evidence = []
-    with patch("processor_discover.core.config_generator.subprocess.run", side_effect=run):
-        result = _handle_dependency_manager(str(tmp_path), "demo", invocation_evidence=evidence)
-
-    assert result is True
-    assert (tmp_path / ".bender_flist").read_text() == "rtl/CpuCore.sv\n"
-    assert [record["argv"] for record in evidence] == commands
-    assert [record["cwd"] for record in evidence] == [None, str(tmp_path), str(tmp_path)]
-    assert [record["input_files"] for record in evidence] == [["Bender.yml"]] * 3
-    assert [record["exit_code"] for record in evidence] == [0, 0, 0]
-    assert [record["outcome"] for record in evidence] == ["success"] * 3
-    assert [record["raw_log"] for record in evidence] == [
-        "bender 0.29\n", "checked out\n", "rtl/CpuCore.sv\n",
-    ]
+    with patch("processor_discover.core.config_generator.subprocess.run",
+               return_value=subprocess.CompletedProcess([], 0, "bender v1\n", "")), \
+         patch("processor_discover.core.config_generator.run_preparation_command", side_effect=execute):
+        assert _handle_dependency_manager(str(tmp_path), "demo", invocation_evidence=evidence)
+    assert [e["argv"] for e in evidence] == [
+        ["bender", "--version"], ["bender", "checkout", "--dir", "."],
+        ["bender", "script", "flist", "--dir", ".", "--relative-path"]]
+    assert len(calls) == 2
+    assert [e["outcome"] for e in evidence] == ["success"] * 3
+    assert (tmp_path / ".bender_flist").read_text() == "rtl/Cpu.sv\n"
+    assert hashlib.sha256((tmp_path / "Bender.yml").read_bytes()).hexdigest() == before
 
 
-def test_bender_missing_executable_records_unavailable(tmp_path):
-    _manifest(tmp_path)
-    evidence = []
-    with patch(
-        "processor_discover.core.config_generator.subprocess.run",
-        side_effect=FileNotFoundError("bender not found"),
-    ):
-        result = _handle_dependency_manager(str(tmp_path), "demo", invocation_evidence=evidence)
-
-    assert result is False
-    assert len(evidence) == 1
-    assert evidence[0]["argv"] == ["bender", "--version"]
-    assert evidence[0]["input_files"] == ["Bender.yml"]
-    assert evidence[0]["exit_code"] is None
-    assert evidence[0]["outcome"] == "unavailable"
-    assert evidence[0]["reason"]
-
-
-def test_bender_checkout_timeout_keeps_partial_output(tmp_path):
-    _manifest(tmp_path)
-    evidence = []
-
-    def run(argv, **kwargs):
-        if argv[1:] == ["--version"]:
-            return subprocess.CompletedProcess(argv, 0, "bender 0.29\n", "")
-        raise subprocess.TimeoutExpired(argv, timeout=300, output=b"progress\n", stderr=b"fatal\n")
-
-    with patch("processor_discover.core.config_generator.subprocess.run", side_effect=run):
-        result = _handle_dependency_manager(str(tmp_path), "demo", invocation_evidence=evidence)
-
-    assert result is False
-    assert [record["outcome"] for record in evidence] == ["success", "timeout"]
-    assert evidence[1]["argv"] == ["bender", "checkout", "--dir", "."]
-    assert evidence[1]["cwd"] == str(tmp_path)
-    assert evidence[1]["input_files"] == ["Bender.yml"]
-    assert evidence[1]["exit_code"] is None
-    assert evidence[1]["raw_log"] == "progress\nfatal\n"
-
-
-def test_bender_flist_timeout_is_recorded_after_successful_checkout(tmp_path):
-    _manifest(tmp_path)
-    evidence = []
-
-    def run(argv, **kwargs):
-        if argv[1:] == ["--version"]:
-            return subprocess.CompletedProcess(argv, 0, "bender 0.29\n", "")
-        if argv[1:] == ["checkout", "--dir", "."]:
-            return subprocess.CompletedProcess(argv, 0, "checked out\n", "")
-        raise subprocess.TimeoutExpired(argv, timeout=30, output=b"partial\n", stderr=b"waited\n")
-
-    with patch("processor_discover.core.config_generator.subprocess.run", side_effect=run):
-        result = _handle_dependency_manager(str(tmp_path), "demo", invocation_evidence=evidence)
-
-    assert result is True  # Preserve the legacy checkout-success return.
-    assert not (tmp_path / ".bender_flist").exists()
-    assert [entry["outcome"] for entry in evidence] == ["success", "success", "timeout"]
-    assert evidence[2]["argv"] == ["bender", "script", "flist", "--dir", ".", "--relative-path"]
-    assert evidence[2]["exit_code"] is None
-    assert evidence[2]["raw_log"] == "partial\nwaited\n"
-
-
-def test_bender_empty_flist_is_explained_without_fake_artifact(tmp_path):
-    _manifest(tmp_path)
-    evidence = []
-
-    def run(argv, **kwargs):
-        if argv[1:] == ["--version"]:
-            return subprocess.CompletedProcess(argv, 0, "bender 0.29\n", "")
-        if argv[1:] == ["checkout", "--dir", "."]:
-            return subprocess.CompletedProcess(argv, 0, "checked out\n", "")
-        return subprocess.CompletedProcess(argv, 0, "", "")
-
-    with patch("processor_discover.core.config_generator.subprocess.run", side_effect=run):
-        result = _handle_dependency_manager(str(tmp_path), "demo", invocation_evidence=evidence)
-
-    assert result is True
-    assert not (tmp_path / ".bender_flist").exists()
-    assert [entry["outcome"] for entry in evidence] == ["success", "success", "failure"]
-    assert evidence[2]["exit_code"] == 0
-    assert "empty" in evidence[2]["reason"].lower()
+def test_bender_blocked_and_escape_leave_checkout_unchanged(tmp_path):
+    _fixture(tmp_path)
+    for output, started in [(b"", False), (b"../outside.sv\n", True),
+                            (b"rtl/Cpu.sv\n", True)]:
+        evidence = []
+        def execute(argv, **kwargs):
+            if not started:
+                return _result(started=False)
+            if argv[1] == "checkout":
+                return _result()
+            if output == b"rtl/Cpu.sv\n":
+                (kwargs["scratch_root"] / "rtl" / "Cpu.sv").unlink()
+                (kwargs["scratch_root"] / "rtl" / "Cpu.sv").symlink_to("/etc/passwd")
+            return _result(output)
+        with patch("processor_discover.core.config_generator.subprocess.run",
+                   return_value=subprocess.CompletedProcess([], 0, "v1\n", "")), \
+             patch("processor_discover.core.config_generator.run_preparation_command", side_effect=execute):
+            assert not _handle_dependency_manager(str(tmp_path), "demo", invocation_evidence=evidence)
+        assert not (tmp_path / ".bender_flist").exists()
+        assert (tmp_path / "rtl" / "Cpu.sv").read_text() == "module Cpu; endmodule\n"
+        assert evidence[-1]["outcome"] in ("unavailable", "failure")
