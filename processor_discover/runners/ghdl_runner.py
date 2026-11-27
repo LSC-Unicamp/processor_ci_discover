@@ -113,6 +113,14 @@ def _run(
             None, False, None,
         )
         return 127, f"[UNAVAILABLE] {cmd[0]}: executable not found"
+    except subprocess.SubprocessError:
+        reason = "HDL resource limits could not be established"
+        _record_invocation_for_run(
+            cmd, "", None, "unavailable", reason,
+            invocations, input_files_arg, source_files, include_dirs,
+            None, False, None,
+        )
+        return 127, f"[UNAVAILABLE] {reason}"
 
     start = time.monotonic()
     output: str = ""
@@ -244,7 +252,7 @@ def _kill_process(proc: "subprocess.Popen") -> None:
 def _record_invocation_for_run(
     cmd: List[str],
     raw_log: str,
-    exit_code: int,
+    exit_code: Optional[int],
     outcome: str,
     reason: str,
     invocations: Optional[List["CandidateInvocationRecord"]],
@@ -282,21 +290,20 @@ def _record_invocation_for_run(
 
 
 def _drain_stdout(proc: "subprocess.Popen", max_bytes: int = _MAX_OUTPUT_BYTES) -> str:
-    """Drain bytes currently available without waiting on an inherited pipe."""
+    """Retain only the remaining output budget after cleanup, then close the pipe."""
     if proc.stdout is None:
         return ""
     chunks = []
     retained = 0
     try:
         fd = proc.stdout.fileno()
-        while select.select([fd], [], [], 0)[0]:
+        while retained < max_bytes and select.select([fd], [], [], 0)[0]:
             raw = os.read(fd, 4096)
             if not raw:
                 break
-            if retained < max_bytes:
-                piece = raw[:max_bytes - retained]
-                chunks.append(piece)
-                retained += len(piece)
+            piece = raw[:max_bytes - retained]
+            chunks.append(piece)
+            retained += len(piece)
     except (OSError, ValueError):
         pass
     finally:

@@ -908,3 +908,48 @@ def test_hdl_resource_limits_and_cleanup_evidence(runner_name, tmp_path, monkeyp
     rc, _ = runner._run([sys.executable, "-c", "import time; time.sleep(5)"], str(tmp_path), .1, invocations=records)
     assert rc != 0 and records[-1].outcome == "timeout"
     assert "new session" in records[-1].cleanup_limitation
+
+
+@pytest.mark.parametrize("runner_name", ["ghdl", "verilator"])
+def test_hdl_resource_setup_failure_has_unavailable_evidence(runner_name, tmp_path, monkeypatch):
+    from processor_discover.runners import ghdl_runner, verilator_runner
+    runner = ghdl_runner if runner_name == "ghdl" else verilator_runner
+
+    def cannot_set_limits():
+        raise RuntimeError("resource setup failed")
+
+    monkeypatch.setattr(runner, "child_limits", cannot_set_limits)
+    records = []
+    rc, output = runner._run([sys.executable, "-c", "pass"], str(tmp_path), 1, invocations=records)
+    assert rc == 127 and "[UNAVAILABLE]" in output
+    assert len(records) == 1
+    assert records[0].outcome == "unavailable"
+    assert records[0].exit_code is None
+    assert records[0].raw_log == ""
+
+
+@pytest.mark.parametrize("runner_name", ["ghdl", "verilator"])
+def test_cleanup_drain_stops_at_remaining_output_budget(runner_name):
+    from unittest.mock import patch
+    from processor_discover.runners import ghdl_runner, verilator_runner
+    runner = ghdl_runner if runner_name == "ghdl" else verilator_runner
+
+    class Pipe:
+        closed = False
+
+        def fileno(self):
+            return 0
+
+        def close(self):
+            self.closed = True
+
+    class Process:
+        stdout = Pipe()
+
+    with patch.object(runner.select, "select", return_value=([0], [], [])), patch.object(
+        runner.os, "read", return_value=b"x" * 4096,
+    ) as read:
+        output = runner._drain_stdout(Process(), 8192)
+    assert len(output) == 8192
+    assert read.call_count == 2
+    assert Process.stdout.closed
