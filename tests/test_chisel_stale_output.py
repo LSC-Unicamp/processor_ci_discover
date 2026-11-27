@@ -1,6 +1,7 @@
 """A failed Chisel rerun invalidates only this core's published config."""
 
 import json
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
@@ -24,7 +25,7 @@ def test_failed_chisel_rerun_removes_stale_core_outputs(tmp_path, failure, expec
     other_index = central / "other.json"
     other_index.write_text("other core index\n")
 
-    def generate(_directory, _repo_name, invocation_evidence=None):
+    def generate(_directory, _repo_name, invocation_evidence=None, execution_runner=None):
         if failure == "generation":
             invocation_evidence.append({
                 "command": "sbt", "argv": ["sbt", "runMain pkg.Top"],
@@ -33,7 +34,7 @@ def test_failed_chisel_rerun_removes_stale_core_outputs(tmp_path, failure, expec
                 "outcome": "failure", "reason": "generation failed",
             })
             return None
-        (tmp_path / "Cpu.v").write_text("module Cpu; endmodule\n")
+        (Path(_directory) / "Cpu.v").write_text("module Cpu; endmodule\n")
         return {
             "name": "demo", "folder": "demo", "files": ["Cpu.v"],
             "top_module": "Cpu", "is_simulable": True,

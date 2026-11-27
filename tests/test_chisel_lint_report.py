@@ -1,6 +1,7 @@
 """Chisel generated RTL lint evidence in the saved discovery report."""
 
 import json
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from processor_discover.core.config_generator import generate_processor_config
@@ -12,7 +13,7 @@ def _run_chisel(tmp_path, lint_code, *, generated_file=True, generator_attempts=
     output = tmp_path / "output"
     lint_calls = []
 
-    def generate(_directory, _repo_name, invocation_evidence=None):
+    def generate(_directory, _repo_name, invocation_evidence=None, execution_runner=None):
         if generator_attempts and invocation_evidence is not None:
             for argv, code, log in (
                 (["sbt", "runMain pkg.Bad"], 2, "bad App failed\n"),
@@ -26,7 +27,7 @@ def _run_chisel(tmp_path, lint_code, *, generated_file=True, generator_attempts=
                     "reason": "generated RTL" if code == 0 else "bad App failed",
                 })
         if generated_file:
-            (tmp_path / "Cpu.v").write_text("module Cpu; endmodule\n")
+            (Path(_directory) / "Cpu.v").write_text("module Cpu; endmodule\n")
         return {
             "name": "demo", "folder": "demo", "files": ["Cpu.v"],
             "top_module": "Cpu", "include_dirs": ["inc"], "is_simulable": True,

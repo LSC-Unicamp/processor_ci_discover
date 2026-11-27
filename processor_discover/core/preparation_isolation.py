@@ -238,6 +238,7 @@ def build_preparation_sandbox_argv(
     scratch_root: Path,
     *,
     bwrap_path: str | None = None,
+    work_dir: Path | None = None,
 ) -> list[str]:
     """Build an argv list that runs *argv* inside a Bubblewrap sandbox.
 
@@ -372,6 +373,18 @@ def build_preparation_sandbox_argv(
             f"config_root: {scratch_root} vs {config_root}"
         )
 
+    working = scratch_resolved
+    if work_dir is not None:
+        candidate = Path(work_dir)
+        if candidate.is_symlink() or any(part.is_symlink() for part in candidate.parents if part != scratch_resolved):
+            raise ValueError("work_dir contains a symlink")
+        try:
+            working = candidate.resolve(strict=True)
+        except (OSError, FileNotFoundError) as exc:
+            raise ValueError("work_dir does not exist") from exc
+        if not working.is_dir() or not _nested(scratch_resolved, working):
+            raise ValueError("work_dir must be a directory inside scratch_root")
+
     # Resolve bwrap path
     if bwrap_path is None:
         bwrap_path = shutil.which("bwrap")
@@ -397,7 +410,7 @@ def build_preparation_sandbox_argv(
         str(scratch_resolved),
         str(scratch_resolved),
         "--chdir",
-        str(scratch_resolved),
+        str(working),
         "--clearenv",
         "--setenv",
         "PATH",

@@ -23,7 +23,7 @@ def test_all_chisel_generator_attempts_fail_with_saved_report(
     output = tmp_path / "output"
     first_reason = "first App stopped" if first_outcome == "timeout" else "first App failed"
 
-    def generate(_directory, _repo_name, invocation_evidence=None):
+    def generate(_directory, _repo_name, invocation_evidence=None, execution_runner=None):
         assert invocation_evidence is not None
         for argv, exit_code, outcome, reason in (
             (["sbt", "runMain pkg.Bad"], first_exit, first_outcome, first_reason),
@@ -93,6 +93,36 @@ def test_chisel_without_any_generator_invocation_explains_failure(tmp_path):
     assert candidate["errors"]
     assert report["successful_candidate"] is None
     assert report["output_json"] is None
+
+
+def test_blocked_chisel_sandbox_preserves_prior_published_config(tmp_path):
+    (tmp_path / "Top.scala").write_text("object Top\n")
+    output = tmp_path / "output"
+    output.mkdir()
+    prior = output / "demo.json"
+    prior.write_text('{"prior": true}\n')
+    before = prior.read_bytes()
+
+    def blocked(_directory, _repo_name, invocation_evidence=None, execution_runner=None):
+        assert execution_runner is not None
+        invocation_evidence.append({
+            "command": "sbt", "argv": ["sbt", "runMain Top"],
+            "input_files": ["Top.scala"], "outcome": "blocked", "exit_code": None,
+            "reason": "sandbox start blocked", "isolation_mode": "blocked",
+        })
+        return None
+
+    with patch("processor_discover.core.config_generator.process_chisel_project", side_effect=blocked):
+        assert generate_processor_config(
+            "https://example.invalid/demo", str(output), local_repo=str(tmp_path),
+            core_name="demo", add_to_config=False,
+        ) == {}
+
+    report = json.loads((output / "discovery" / "demo" / "report.json").read_text())
+    assert prior.read_bytes() == before
+    assert report["output_json"] is None
+    assert report["candidates"][0]["status"] == "inconclusive"
+    assert report["candidates"][0]["invocations"][0]["isolation_mode"] == "blocked"
 
 
 def test_failed_chisel_report_write_error_is_visible(tmp_path, capsys):

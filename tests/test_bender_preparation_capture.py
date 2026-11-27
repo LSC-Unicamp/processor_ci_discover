@@ -68,7 +68,7 @@ def test_bender_blocked_and_escape_leave_checkout_unchanged(tmp_path):
             assert not _handle_dependency_manager(str(tmp_path), "demo", invocation_evidence=evidence)
         assert not (tmp_path / ".bender_flist").exists()
         assert (tmp_path / "rtl" / "Cpu.sv").read_text() == "module Cpu; endmodule\n"
-        assert evidence[-1]["outcome"] in ("unavailable", "failure")
+        assert evidence[-1]["outcome"] == ("blocked" if not started else "failure")
 
 
 def test_bender_publication_does_not_write_through_existing_links(tmp_path):

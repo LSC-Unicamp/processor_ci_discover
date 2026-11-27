@@ -1699,6 +1699,7 @@ def emit_verilog(
     invocation_evidence: List[Dict[str, Any]] | None = None,
     repo_root: str | None = None,
     context=None,
+    execution_runner=None,
 ) -> Tuple[bool, str, str]:
     """Run SBT or Mill to emit Verilog from the main App.
 
@@ -1812,6 +1813,39 @@ def emit_verilog(
         return False, "", stop_message
     effective_timeout = timeout if remaining is None else min(timeout, remaining)
     run_budget_limited = remaining is not None and remaining <= timeout
+    if execution_runner is not None:
+        try:
+            result = execution_runner(full_argv, directory, effective_timeout)
+            log_output = result.output.decode("utf-8", errors="replace")
+            outcome = result.outcome if result.sandbox_started or result.outcome == "unavailable" else "blocked"
+            if context is not None and outcome in {"timeout", "output_limit"}:
+                context.stop_reason = "run_timeout" if run_budget_limited and outcome == "timeout" else outcome
+            if invocation_evidence is not None:
+                _record(invocation_evidence, command_name, full_argv, directory,
+                        log_output, result.exit_code, outcome,
+                        "generation command completed" if outcome == "success" else f"{command_name} {outcome}", input_rel)
+                invocation_evidence[-1].update(
+                    isolation_mode="bubblewrap" if result.sandbox_started else
+                                   ("not_started" if outcome == "unavailable" else "blocked"),
+                    sandbox_started=result.sandbox_started,
+                    elapsed_seconds=result.elapsed_seconds if result.sandbox_started else None,
+                    output_bytes_seen=result.output_bytes_seen,
+                    output_limit_bytes=1024 * 1024,
+                    output_truncated=outcome == "output_limit",
+                )
+            if outcome != "success":
+                return False, "", log_output
+            locations = [directory] + [os.path.join(directory, name) for name in
+                                       ("rtl", "generated", "build", "verilog", "target")]
+            candidates = [path for location in locations for path in glob.glob(os.path.join(location, "*.v"))]
+            candidates.sort(key=lambda path: os.path.getmtime(path), reverse=True)
+            return (True, candidates[0], log_output) if candidates else (False, "", log_output)
+        except Exception as exc:
+            if invocation_evidence is not None:
+                _record(invocation_evidence, command_name, full_argv, directory,
+                        "", None, "blocked", str(exc), input_rel)
+                invocation_evidence[-1]["isolation_mode"] = "blocked"
+            return False, "", str(exc)
     try:
         result = subprocess.run(
             full_argv,
@@ -1903,6 +1937,7 @@ def process_chisel_project(
     repo_name: str = None,
     invocation_evidence: List[Dict[str, Any]] | None = None,
     context=None,
+    execution_runner=None,
 ) -> Dict:
     """Process a Chisel/SpinalHDL project end-to-end.
 
@@ -1989,6 +2024,7 @@ def process_chisel_project(
                 invocation_evidence=invocation_evidence,
                 repo_root=directory,
                 context=context,
+                execution_runner=execution_runner,
             )
 
             if success:
@@ -2026,6 +2062,7 @@ def process_chisel_project(
             invocation_evidence=invocation_evidence,
             repo_root=directory,
             context=context,
+            execution_runner=execution_runner,
         )
 
         if not success:

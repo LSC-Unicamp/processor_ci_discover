@@ -216,7 +216,8 @@ def test_fusesoc_blocked_setup_has_schema_valid_report(tmp_path):
     jsonschema.validate(report, schema)
     prep = report["preparation_invocations"]
     assert len(prep) == 1
-    assert prep[0]["outcome"] == "unavailable"
+    assert prep[0]["outcome"] == "blocked"
+    assert prep[0]["isolation_mode"] == "blocked"
     assert prep[0]["exit_code"] is None
     assert "sandbox blocked" in prep[0]["reason"]
     assert prep[0]["argv"] == executed_argv[0]

@@ -1,6 +1,7 @@
 """SBT and Mill generator invocations retain exact replay inputs."""
 
 import subprocess
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from processor_discover.lang.chisel_manager import emit_verilog
@@ -101,3 +102,24 @@ def test_timeout_records_decoded_partial_output_and_null_exit(tmp_path):
     assert evidence[0]["exit_code"] is None
     assert evidence[0]["raw_log"] == "partial �error\n"
     assert "3" in evidence[0]["reason"]
+
+
+def test_isolated_missing_tool_is_unavailable_without_host_execution(tmp_path):
+    main_app = tmp_path / "Main.scala"
+    main_app.write_text("object Main extends App\n")
+    evidence = []
+
+    def unavailable(argv, cwd, timeout):
+        assert argv == ["sbt", "runMain Main"]
+        return SimpleNamespace(outcome="unavailable", exit_code=None, output=b"",
+                               output_bytes_seen=0, elapsed_seconds=0.0, sandbox_started=False)
+
+    with patch("subprocess.run") as host_run:
+        success, generated, _ = emit_verilog(
+            str(tmp_path), str(main_app), invocation_evidence=evidence,
+            execution_runner=unavailable,
+        )
+    host_run.assert_not_called()
+    assert (success, generated) == (False, "")
+    assert evidence[0]["outcome"] == "unavailable"
+    assert evidence[0]["isolation_mode"] == "not_started"

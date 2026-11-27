@@ -246,7 +246,7 @@ def test_fusesoc_unavailable_core_name_records_unavailable(tmp_path):
 def test_fusesoc_blocked_and_output_limit_fail_closed(tmp_path):
     _core_manifest(tmp_path)
     for outcome, expected, reason in (
-        ("blocked", "unavailable", "sandbox blocked"),
+        ("blocked", "blocked", "sandbox blocked"),
         ("output_limit", "output_limit", "output limit"),
     ):
         evidence = []

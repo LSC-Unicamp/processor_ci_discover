@@ -133,6 +133,7 @@ def _build_bluespec_candidate_result(
                 reason=evid.get("reason", ""),
                 cwd=evid.get("cwd"),
                 artifact_digests=dict(evid.get("artifact_digests", {})),
+                isolation_mode=evid.get("isolation_mode"),
                 elapsed_seconds=evid.get("elapsed_seconds"),
                 output_truncated=evid.get("output_truncated", False),
                 output_bytes_seen=evid.get("output_bytes_seen"),
@@ -1488,8 +1489,22 @@ def generate_processor_config(
                     f"[LOG] Using provided path (no .git found): {destination_path}"
                 )
     else:
-        destination_path = _clone_and_validate_repo(url, repo_name)
+        blocked_clone_hook: Dict[str, str] = {}
+        destination_path = _clone_and_validate_repo(url, repo_name, blocked_hook=blocked_clone_hook)
         if not destination_path:
+            if blocked_clone_hook:
+                hook = blocked_clone_hook["script"]
+                record = CandidateInvocationRecord(
+                    command="config hook", argv=[], input_files=[hook], source_files=[hook],
+                    outcome="blocked", reason="unreviewed clone configuration hook blocked before execution",
+                    isolation_mode="blocked",
+                )
+                report = build_discovery_report(
+                    repo_name=repo_name, repository_url=url, candidates=[], output_json=None,
+                    repo_root=blocked_clone_hook["repo_root"], preparation_invocations=[record],
+                )
+                report.stop_reason = run_context.stop_reason
+                save_discovery_report(report, os.path.join(config_path, "discovery", repo_name), repo_name)
             return {}
 
     # Handle dependency managers (Bender, FuseSoC, etc.)
@@ -1542,6 +1557,7 @@ def generate_processor_config(
                 cwd=evid.get("cwd"),
                 elapsed_seconds=evid.get("elapsed_seconds"),
                 artifact_digests=dict(evid.get("artifact_digests", {})),
+                isolation_mode=evid.get("isolation_mode"),
                 output_truncated=evid.get("output_truncated", False),
                 output_bytes_seen=evid.get("output_bytes_seen"),
                 output_limit_bytes=evid.get("output_limit_bytes"),
@@ -1824,13 +1840,106 @@ def generate_processor_config(
     elif extension == ".scala":
         print_green("[LOG] Processando projeto Chisel\n")
         invocation_evidence: List[Dict[str, Any]] = []
-        config = process_chisel_project(
-            destination_path, repo_name, invocation_evidence=invocation_evidence, **({"context": run_context} if run_context.deadline is not None else {})
-        )
+        artifact_error = None
+        rejected_config = None
+        with tempfile.TemporaryDirectory(prefix="discover-chisel-") as temporary:
+            stage = Path(temporary) / "source"
+            shutil.copytree(destination_path, stage, symlinks=True,
+                            ignore=shutil.ignore_patterns(".git"))
+            protected_config = Path(config_path) if Path(config_path).is_dir() else Path(destination_path)
+
+            def execute_chisel(argv, cwd, timeout):
+                if not shutil.which(argv[0], path="/usr/bin:/bin"):
+                    return SimpleNamespace(
+                        outcome="unavailable", exit_code=None, output=b"",
+                        output_bytes_seen=0, elapsed_seconds=0.0,
+                        sandbox_started=False,
+                    )
+                for location in (Path(cwd), *(Path(cwd) / name for name in
+                                                ("rtl", "generated", "build", "verilog", "target"))):
+                    if location.is_dir() and not location.is_symlink():
+                        for stale in location.glob("*.v"):
+                            if not stale.is_symlink() and stale.is_file():
+                                stale.unlink()
+                return run_preparation_command(
+                    argv, repo_root=Path(destination_path), config_root=protected_config,
+                    scratch_root=stage, work_dir=Path(cwd),
+                    timeout_seconds=max(float(timeout), 0.001), output_limit_bytes=1024 * 1024)
+
+            config = process_chisel_project(
+                str(stage), repo_name, invocation_evidence=invocation_evidence,
+                execution_runner=execute_chisel,
+                **({"context": run_context} if run_context.deadline is not None else {})
+            )
+            if config:
+                try:
+                    files = config.get("files", [])
+                    if len(files) != 1:
+                        raise ArtifactRejected("Chisel must produce one RTL file")
+                    relative = Path(files[0])
+                    digest = digest_preparation_artifact(stage, relative, max_bytes=16 * 1024 * 1024)
+                    # Reopen through anchored no-follow dirfds after hashing;
+                    # a path swap must not turn promotion into an outside read.
+                    directory_fd = os.open(stage, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                    try:
+                        for component in relative.parts[:-1]:
+                            next_fd = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                                              dir_fd=directory_fd)
+                            os.close(directory_fd)
+                            directory_fd = next_fd
+                        artifact_fd = os.open(relative.parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                                              dir_fd=directory_fd)
+                        try:
+                            if not stat.S_ISREG(os.fstat(artifact_fd).st_mode):
+                                raise ArtifactRejected("generated RTL is not regular")
+                            data = bytearray()
+                            while len(data) <= 16 * 1024 * 1024:
+                                chunk = os.read(artifact_fd, min(65536, 16 * 1024 * 1024 + 1 - len(data)))
+                                if not chunk:
+                                    break
+                                data.extend(chunk)
+                            if len(data) > 16 * 1024 * 1024 or hashlib.sha256(data).hexdigest() != digest:
+                                raise ArtifactRejected("generated RTL changed or exceeded byte cap")
+                        finally:
+                            os.close(artifact_fd)
+                    finally:
+                        os.close(directory_fd)
+                    target = Path(destination_path) / relative
+                    parent = target.parent
+                    if not parent.resolve().is_relative_to(Path(destination_path).resolve()):
+                        raise ArtifactRejected("RTL destination escapes checkout")
+                    if any(part.is_symlink() for part in (parent, *parent.parents)):
+                        raise ArtifactRejected("RTL destination parent is a symlink")
+                    parent.mkdir(parents=True, exist_ok=True)
+                    with tempfile.NamedTemporaryFile(dir=parent, delete=False) as output:
+                        staged_output = Path(output.name)
+                        output.write(data)
+                    try:
+                        if hashlib.sha256(staged_output.read_bytes()).hexdigest() != digest:
+                            raise ArtifactRejected("RTL changed after validation")
+                        os.replace(staged_output, target)
+                    finally:
+                        staged_output.unlink(missing_ok=True)
+                    for evidence in reversed(invocation_evidence):
+                        if evidence.get("outcome") == "success":
+                            evidence["artifact_digests"] = {relative.as_posix(): digest}
+                            break
+                except (ArtifactRejected, OSError, ValueError) as exc:
+                    artifact_error = (f"missing generated source: {files[0]}"
+                                      if files and not (stage / files[0]).exists() else str(exc))
+                    rejected_config = config
+                    rejected_config["is_simulable"] = False
+                    config = None
 
         if not config:
             print_red("[ERROR] Failed to process Chisel project")
-            _remove_stale_core_output(config_path, repo_name)
+            # Isolation or artifact validation failure cannot revoke a prior
+            # published config; ordinary generator failures retain the
+            # established same-core stale-output invalidation behavior.
+            incomplete = {"blocked", "unavailable", "timeout", "output_limit", "resource_limit", "interrupted", "skipped"}
+            if (not artifact_error and run_context.stop_reason == "none"
+                    and not any(e.get("outcome") in incomplete for e in invocation_evidence)):
+                _remove_stale_core_output(config_path, repo_name)
 
             # Build a failed CandidateResult from invocation evidence
             invocations: List[CandidateInvocationRecord] = []
@@ -1847,12 +1956,14 @@ def generate_processor_config(
                         outcome=evid.get("outcome", "failure"),
                         reason=evid.get("reason", ""),
                         cwd=evid.get("cwd"),
+                        artifact_digests=dict(evid.get("artifact_digests", {})),
+                        isolation_mode=evid.get("isolation_mode"),
                     )
                 )
 
             # An incomplete attempt leaves the search inconclusive even if a
             # later generator command failed in the ordinary way.
-            inconclusive_outcomes = {"timeout", "unavailable", "interrupted", "output_limit", "resource_limit"}
+            inconclusive_outcomes = {"timeout", "unavailable", "blocked", "interrupted", "output_limit", "resource_limit"}
             status = (
                 "inconclusive"
                 if run_context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted", "resource_limit"} or any(e.get("outcome") in inconclusive_outcomes for e in invocation_evidence)
@@ -1865,6 +1976,9 @@ def generate_processor_config(
             ]
             if not errors:
                 errors = ["Chisel generation produced no RTL configuration"]
+            if artifact_error:
+                errors = [error for error in errors if error != "Chisel generation produced no RTL configuration"]
+                errors.append(artifact_error)
 
             # Save discovery report before cleanup
             candidate_result = CandidateResult(
@@ -1905,7 +2019,7 @@ def generate_processor_config(
 
             if not local_repo:
                 remove_repo(repo_name)
-            return {}
+            return rejected_config or {}
 
         # Add repository URL
         config["repository"] = url
@@ -1976,6 +2090,8 @@ def generate_processor_config(
                         outcome=evid.get("outcome", "failure"),
                         reason=evid.get("reason", ""),
                         cwd=evid.get("cwd"),
+                        artifact_digests=dict(evid.get("artifact_digests", {})),
+                        isolation_mode=evid.get("isolation_mode"),
                     )
                 )
 
@@ -2521,7 +2637,7 @@ def _detect_and_run_config_script(repo_path: str, repo_name: str) -> bool:
     return False
 
 
-def _clone_and_validate_repo(url: str, repo_name: str) -> str:
+def _clone_and_validate_repo(url: str, repo_name: str, blocked_hook: Dict[str, str] | None = None) -> str:
     """Clones the repository and validates the operation."""
     from .file_manager import clone_repo
 
@@ -2533,11 +2649,15 @@ def _clone_and_validate_repo(url: str, repo_name: str) -> str:
         abs_path = os.path.abspath(destination_path)
         # A checkout requiring a configuration script cannot be scanned as if
         # preparation succeeded.  In particular, do not run it on the host.
-        if os.path.isdir(os.path.join(abs_path, "configs")) and any(
-            f.endswith((".config", ".py")) or
-            (os.access(os.path.join(abs_path, "configs", f), os.X_OK) and not f.startswith("."))
-            for f in os.listdir(os.path.join(abs_path, "configs"))
-        ):
+        config_dir = os.path.join(abs_path, "configs")
+        hooks = sorted(
+            f for f in os.listdir(config_dir)
+            if f.endswith((".config", ".py")) or
+            (os.access(os.path.join(config_dir, f), os.X_OK) and not f.startswith("."))
+        ) if os.path.isdir(config_dir) else []
+        if hooks:
+            if blocked_hook is not None:
+                blocked_hook.update(repo_root=abs_path, script=f"configs/{hooks[0]}")
             _detect_and_run_config_script(abs_path, repo_name)
             return ""
 
@@ -2896,8 +3016,6 @@ def _handle_dependency_manager(
         # External dependency fetches cannot complete under the existing
         # no-network policy; their checkout failure is reported and never
         # retried on the host or promoted as a usable configuration.
-        import shutil
-        from pathlib import Path
         from hashlib import sha256
 
         checkout_argv = ["bender", "checkout", "--dir", bender_rel_dir]
@@ -2972,11 +3090,13 @@ def _handle_dependency_manager(
                             output_limit_bytes=1024 * 1024,
                         )
                     except ValueError:
-                        _append_evidence(argv, destination_path, "", None, "unavailable",
+                        _append_evidence(argv, destination_path, "", None, "blocked",
                                          "preparation sandbox blocked: root validation failed")
+                        if invocation_evidence is not None:
+                            invocation_evidence[-1]["isolation_mode"] = "blocked"
                         return None
                     effective = result.outcome if result.sandbox_started else "blocked"
-                    outcome = "unavailable" if effective == "blocked" else effective
+                    outcome = effective
                     reason = {"success": "", "failure": "bender returned non-zero exit code",
                               "timeout": "bender command timed out",
                               "output_limit": "bender command exceeded output limit",
@@ -2990,7 +3110,8 @@ def _handle_dependency_manager(
                         record.update(elapsed_seconds=result.elapsed_seconds if result.sandbox_started else None,
                                       output_truncated=effective == "output_limit",
                                       output_bytes_seen=result.output_bytes_seen,
-                                      output_limit_bytes=1024 * 1024)
+                                      output_limit_bytes=1024 * 1024,
+                                      isolation_mode="bubblewrap" if result.sandbox_started else "blocked")
                     return result if effective == "success" else None
 
                 if _run_bender(checkout_argv, 300) is None:
@@ -3168,9 +3289,11 @@ def _handle_dependency_manager(
                 except ValueError:
                     # Root validation failure → blocked setup, never retry on host
                     _append_evidence(
-                        fusesoc_inner_argv, "", None, "unavailable",
+                        fusesoc_inner_argv, "", None, "blocked",
                         "preparation sandbox blocked: root validation failed",
                     )
+                    if invocation_evidence is not None:
+                        invocation_evidence[-1]["isolation_mode"] = "blocked"
                     print_yellow("[DEPS] FuseSoC sandbox unavailable (root validation)")
                     return False
 
@@ -3181,7 +3304,7 @@ def _handle_dependency_manager(
                 report_outcome = {
                     "success": "success", "failure": "failure",
                     "timeout": "timeout", "output_limit": "output_limit",
-                }.get(effective_outcome, "unavailable")
+                }.get(effective_outcome, "blocked")
                 reason = {
                     "success": "",
                     "failure": "fusesoc setup returned non-zero exit code",
@@ -3198,6 +3321,7 @@ def _handle_dependency_manager(
                     "output_truncated": effective_outcome == "output_limit",
                     "output_bytes_seen": result.output_bytes_seen,
                     "output_limit_bytes": 1024 * 1024,
+                    "isolation_mode": "bubblewrap" if result.sandbox_started else "blocked",
                 })
                 if effective_outcome == "timeout" and context is not None:
                     context.stop_reason = "run_timeout" if setup_run_limited else "command_timeout"

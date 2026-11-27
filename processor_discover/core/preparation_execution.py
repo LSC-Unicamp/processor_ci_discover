@@ -151,6 +151,7 @@ def run_preparation_command(
     timeout_seconds: float,
     output_limit_bytes: int,
     bwrap_path: str | None = None,
+    work_dir: Path | None = None,
 ) -> PreparationCommandResult:
     """Run an actual inner command inside the preparation Bubblewrap sandbox.
 
@@ -220,7 +221,7 @@ def run_preparation_command(
     try:
         outer_argv = build_preparation_sandbox_argv(
             inner_argv, repo_root, config_root, scratch_root,
-            bwrap_path=bwrap_path,
+            bwrap_path=bwrap_path, work_dir=work_dir,
         )
     except IsolationUnavailable:
         return _make_blocked()
