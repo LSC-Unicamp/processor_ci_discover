@@ -61,6 +61,7 @@ Snapshot: 2026-11-26, accepted implementation through `c983be1`. Source of scope
 - [x] Prove a symlink from writable scratch to a host-writable outside sibling cannot write through the read-only host mount. `e914fb3`; one focused sandbox check, with no producer routed through the builder.
 - [x] Add a bounded SHA-256 artifact reader anchored to scratch, rejecting absolute/traversal paths, symlink components, nonregular files and files over the caller's byte cap. `e9d30a3`; 8 focused tests passed. No producer uses it yet.
 - [x] Add a five-second, output-discarding Bubblewrap runtime preflight that raises `IsolationUnavailable` when an executable backend exits nonzero; the live backend succeeds. `c983be1`; 9 focused tests passed. This preflight runs only `/bin/true`.
+- [x] Add a bounded Bubblewrap runner for an actual inner command, with sandbox-start evidence, wall timeout, inclusive output cap and distinct tool-failure/blocked results. `58a63de`; 12 focused tests passed. Bender and FuseSoC producers do not use it yet.
 - [ ] Call artifact validation after a sandboxed child exits and fail closed if the actual preparation command cannot establish isolation.
 - [ ] Stage pinned sources in a disposable workspace and enforce wall-time/output/resource limits, recording isolation mode and artifacts.
 - [ ] Route Bender, FuseSoC, Chisel and Bluespec repository-owned commands through the bounded adapter without mutating the checkout or central config.
