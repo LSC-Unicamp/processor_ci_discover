@@ -1,7 +1,9 @@
 """Focused boundary checks for the preparation Bubblewrap command builder."""
 
 import shutil
+import socket
 import subprocess
+import sys
 
 import pytest
 
@@ -72,6 +74,35 @@ def test_sandbox_drops_inherited_environment(tmp_path, monkeypatch):
     assert observed["TMPDIR"] == str(scratch.resolve())
     assert observed["XDG_CACHE_HOME"] == str(scratch.resolve() / "cache")
     assert set(observed) <= {"PATH", "HOME", "TMPDIR", "XDG_CACHE_HOME", "PWD"}
+
+
+def test_sandbox_cannot_connect_to_host_loopback(tmp_path):
+    if shutil.which("bwrap") is None:
+        pytest.skip("Bubblewrap is unavailable")
+    repo, config, scratch = _roots(tmp_path)
+    script = (
+        "import socket, sys\n"
+        "try:\n"
+        "    socket.create_connection(('127.0.0.1', int(sys.argv[1])), timeout=2)\n"
+        "    print('connected')\n"
+        "    sys.exit(0)\n"
+        "except OSError:\n"
+        "    print('network denied')\n"
+        "    sys.exit(7)\n"
+    )
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(2)
+        port = listener.getsockname()[1]
+        with socket.create_connection(("127.0.0.1", port), timeout=2):
+            pass
+        inner = [sys.executable, "-c", script, str(port)]
+        argv = build_preparation_sandbox_argv(inner, repo, config, scratch)
+        result = subprocess.run(argv, capture_output=True, text=True, timeout=10)
+    if result.returncode != 0 and "Operation not permitted" in result.stderr:
+        pytest.skip("Bubblewrap user namespaces are unavailable")
+    assert result.returncode == 7, result.stderr
+    assert result.stdout.strip() == "network denied"
 
 
 def test_rejects_invalid_command_and_overlapping_scratch(tmp_path):
