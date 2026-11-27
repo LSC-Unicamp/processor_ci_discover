@@ -17,14 +17,216 @@ producer routing before any repository script is considered isolated.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
+import stat
 from pathlib import Path
 from typing import Sequence
 
 
+class ArtifactRejected(ValueError):
+    """Raised when an artifact path or content violates safety constraints.
+
+    The artifact reader enforces a strict contract:
+
+    * **Relative paths only** — absolute paths, ``..`` components, ``.``,
+      and empty strings are rejected.  NUL bytes in the raw path string
+      are rejected before any ``Path`` construction.
+    * **No symlinks** — the scratch root is opened with ``O_NOFOLLOW``
+      and ``O_DIRECTORY``; every intermediate component is opened with
+      the same flags via ``dir_fd``.  The leaf is opened with
+      ``O_NOFOLLOW`` so symlinks at any level are rejected.
+    * **Regular files only** — after opening the leaf, ``S_ISREG`` is
+      verified.  Directories, FIFOs, sockets, and device nodes are
+      rejected.
+    * **Byte cap** — the caller supplies ``max_bytes``.  The streaming
+      loop enforces an upper bound on total bytes read.  If the file
+      exceeds the cap, ``ArtifactRejected`` is raised.  An ``st_size``
+      pre-check is optional; the streaming cap is mandatory because
+      file size can change between the stat and the read.
+    * **No subprocess, no file creation** — this helper only opens,
+      reads, and hashes.  It does not spawn processes or create any
+      files.
+
+    **Caller responsibility:** a sandboxed producer must have exited
+    before this helper is called.  The helper does not provide
+    atomicity guarantees; concurrent writes by another process may
+    produce a different digest than expected.
+    """
+
+
 class IsolationUnavailable(RuntimeError):
     """Raised when Bubblewrap cannot be used on this host."""
+
+
+def digest_preparation_artifact(
+    scratch_root: Path,
+    artifact_path: str | Path,
+    *,
+    max_bytes: int,
+) -> str:
+    """Compute the SHA-256 digest of a sandbox-generated artifact.
+
+    Parameters
+    ----------
+    scratch_root : Path
+        The trusted scratch directory used by the sandbox builder.
+        Must be an existing directory.
+    artifact_path : str | Path
+        A *relative* path to the artifact inside *scratch_root*.
+        Absolute paths, ``..`` components, ``.``, empty strings, and
+        paths containing NUL bytes are rejected.
+    max_bytes : int
+        Maximum number of bytes to read.  Must be a positive integer
+        (``bool`` values are rejected).
+
+    Returns
+    -------
+    str
+        Lowercase hexadecimal SHA-256 digest of the exact file bytes.
+
+    Raises
+    ------
+    ArtifactRejected
+        If *artifact_path* is unsafe (absolute, ``..``, NUL, empty,
+        ``.``), if *max_bytes* is not a positive ``int`` (``bool``
+        rejected), if the resolved path is not a regular file, if the
+        file exceeds *max_bytes*, or if any OS-level error occurs
+        during open / stat / read.
+    """
+    # --- Validate max_bytes ---
+    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int):
+        raise ArtifactRejected(
+            f"max_bytes must be a positive int, got {max_bytes!r}"
+        )
+    if max_bytes <= 0:
+        raise ArtifactRejected(
+            f"max_bytes must be positive, got {max_bytes}"
+        )
+
+    # --- Validate artifact_path ---
+    if isinstance(artifact_path, bytes):
+        raise ArtifactRejected("artifact_path must not be bytes")
+    if not isinstance(artifact_path, (str, Path)):
+        raise ArtifactRejected(
+            f"artifact_path must be str or Path, got {type(artifact_path).__name__}"
+        )
+
+    raw = str(artifact_path)
+    if "\x00" in raw:
+        raise ArtifactRejected("artifact_path must not contain NUL bytes")
+
+    try:
+        parsed = Path(raw)
+    except (TypeError, ValueError):
+        raise ArtifactRejected(f"Cannot parse artifact_path: {artifact_path!r}")
+
+    # Reject empty, ".", absolute, and any ".." component.
+    if not parsed.parts:
+        raise ArtifactRejected(
+            f"artifact_path must not be empty or '.': {artifact_path!r}"
+        )
+    if parsed.is_absolute():
+        raise ArtifactRejected("artifact_path must be relative")
+    if ".." in parsed.parts:
+        raise ArtifactRejected(
+            f"artifact_path must not contain '..' components: {artifact_path!r}"
+        )
+
+    # --- Open scratch_root as an anchored directory fd ---
+    dir_fd: int | None = None
+    file_fd: int | None = None
+    try:
+        try:
+            dir_fd = os.open(
+                str(scratch_root),
+                os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+            )
+        except OSError as exc:
+            raise ArtifactRejected(
+                f"Cannot open scratch_root: {scratch_root}"
+            ) from exc
+
+        # Traverse intermediate directory components.
+        components = list(parsed.parts)
+        for i, component in enumerate(components[:-1]):
+            try:
+                next_fd = os.open(
+                    component,
+                    os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                    dir_fd=dir_fd,
+                )
+            except OSError as exc:
+                raise ArtifactRejected(
+                    f"Cannot traverse intermediate path component "
+                    f"{component!r}: {exc}"
+                ) from exc
+            os.close(dir_fd)
+            dir_fd = next_fd
+
+        # Open the leaf file relative to the last directory fd.
+        leaf = components[-1]
+        try:
+            file_fd = os.open(
+                leaf,
+                os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                dir_fd=dir_fd,
+            )
+        except OSError as exc:
+            raise ArtifactRejected(
+                f"Cannot open artifact {artifact_path!r}: {exc}"
+            ) from exc
+
+        # --- Verify regular file ---
+        try:
+            st = os.fstat(file_fd)
+        except OSError as exc:
+            raise ArtifactRejected(
+                f"Cannot stat artifact {artifact_path!r}: {exc}"
+            ) from exc
+
+        if not stat.S_ISREG(st.st_mode):
+            raise ArtifactRejected(
+                f"Artifact is not a regular file: {artifact_path!r}"
+            )
+
+        # --- Stream and hash with inclusive byte cap ---
+        h = hashlib.sha256()
+        total = 0
+        while True:
+            chunk_size = min(65536, max_bytes - total + 1)
+            try:
+                data = os.read(file_fd, chunk_size)
+            except OSError as exc:
+                raise ArtifactRejected(
+                    f"Error reading artifact {artifact_path!r}: {exc}"
+                ) from exc
+
+            if not data:
+                break  # EOF
+
+            total += len(data)
+            if total > max_bytes:
+                raise ArtifactRejected(
+                    f"Artifact {artifact_path!r} exceeds {max_bytes} bytes"
+                )
+
+            h.update(data)
+
+        return h.hexdigest()
+
+    finally:
+        if file_fd is not None:
+            try:
+                os.close(file_fd)
+            except OSError:
+                pass
+        if dir_fd is not None:
+            try:
+                os.close(dir_fd)
+            except OSError:
+                pass
 
 
 def build_preparation_sandbox_argv(

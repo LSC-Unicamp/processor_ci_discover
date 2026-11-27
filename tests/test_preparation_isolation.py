@@ -1,5 +1,7 @@
 """Focused boundary checks for the preparation Bubblewrap command builder."""
 
+import hashlib
+import os
 import shutil
 import socket
 import subprocess
@@ -163,3 +165,92 @@ def test_missing_backend_fails_closed(tmp_path):
             ["/bin/true"], repo, config, scratch,
             bwrap_path=str(tmp_path / "missing-bwrap"),
         )
+
+
+def test_digest_preparation_artifact(tmp_path):
+    """Digest a nested regular file and reject unsafe paths / symlinks."""
+    from processor_discover.core.preparation_isolation import (
+        ArtifactRejected,
+        digest_preparation_artifact,
+    )
+
+    repo, config, scratch = _roots(tmp_path)
+
+    # Create a nested regular file with known content.
+    nested = scratch / "sub" / "dir"
+    nested.mkdir(parents=True)
+    test_file = nested / "output.txt"
+    test_file.write_text("hello sandbox artifact\n", encoding="utf-8")
+
+    # Digest matches hashlib.sha256 on the same file.
+    expected = hashlib.sha256(test_file.read_bytes()).hexdigest()
+    result = digest_preparation_artifact(scratch, test_file.relative_to(scratch), max_bytes=4096)
+    assert result == expected
+    assert digest_preparation_artifact(
+        scratch, test_file.relative_to(scratch), max_bytes=test_file.stat().st_size
+    ) == expected
+
+    # Reject absolute path.
+    with pytest.raises(ArtifactRejected):
+        digest_preparation_artifact(scratch, "/tmp/evil.txt", max_bytes=4096)
+
+    # Reject ".." escape.
+    with pytest.raises(ArtifactRejected):
+        digest_preparation_artifact(scratch, "../outside/evil.txt", max_bytes=4096)
+
+    # Reject NUL in path.
+    with pytest.raises(ArtifactRejected):
+        digest_preparation_artifact(scratch, "good\x00evil.txt", max_bytes=4096)
+
+    # Reject empty and "." paths.
+    with pytest.raises(ArtifactRejected):
+        digest_preparation_artifact(scratch, "", max_bytes=4096)
+    with pytest.raises(ArtifactRejected):
+        digest_preparation_artifact(scratch, ".", max_bytes=4096)
+    with pytest.raises(ArtifactRejected):
+        digest_preparation_artifact(scratch, "./", max_bytes=4096)
+
+    # Reject bool max_bytes.
+    with pytest.raises(ArtifactRejected):
+        digest_preparation_artifact(scratch, "sub/dir/output.txt", max_bytes=True)
+
+    # Reject non-string/non-Path artifact_path.
+    with pytest.raises(ArtifactRejected):
+        digest_preparation_artifact(scratch, 123, max_bytes=4096)
+
+    # Reject a leaf symlink pointing outside scratch.
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("leaked", encoding="utf-8")
+    leaf_link = nested / "link_to_outside"
+    leaf_link.symlink_to(outside / "secret.txt")
+    with pytest.raises(ArtifactRejected):
+        digest_preparation_artifact(scratch, nested.relative_to(scratch) / "link_to_outside", max_bytes=4096)
+
+    # Reject a parent symlink pointing outside scratch.
+    parent_link = scratch / "escape_link"
+    parent_link.symlink_to(outside, target_is_directory=True)
+    with pytest.raises(ArtifactRejected):
+        digest_preparation_artifact(scratch, "escape_link/secret.txt", max_bytes=4096)
+
+
+def test_digest_rejects_overlarge_file_and_fifo(tmp_path):
+    """Reject a file over max_bytes and a FIFO without hanging."""
+    from processor_discover.core.preparation_isolation import (
+        ArtifactRejected,
+        digest_preparation_artifact,
+    )
+
+    repo, config, scratch = _roots(tmp_path)
+
+    # Create a file larger than max_bytes.
+    big_file = scratch / "big.bin"
+    big_file.write_bytes(b"A" * 500)
+    with pytest.raises(ArtifactRejected, match="exceeds"):
+        digest_preparation_artifact(scratch, "big.bin", max_bytes=100)
+
+    # Create a FIFO and verify we do NOT hang.
+    fifo_path = scratch / "test_fifo"
+    os.mkfifo(str(fifo_path))
+    with pytest.raises(ArtifactRejected):
+        digest_preparation_artifact(scratch, "test_fifo", max_bytes=4096)
