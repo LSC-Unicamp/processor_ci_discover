@@ -1,6 +1,6 @@
 # Discover project progress checklist
 
-Snapshot: 2026-11-27, accepted implementation through `8b864fc`. Source of scope: [Roadmap](../Roadmap.md), [Phase 2 plan](phase2-implementation-plan.md), [later-phase plan](remaining-implementation-plan.md), and [coordination evidence](coordination-state.md). The latest broad milestone baseline recorded by the supervisor is 324 passing tests at `5a2e35c`; later focused checks are listed in coordination.
+Snapshot: 2026-11-27, accepted implementation through `5ce16b8`. Source of scope: [Roadmap](../Roadmap.md), [Phase 2 plan](phase2-implementation-plan.md), [later-phase plan](remaining-implementation-plan.md), and [coordination evidence](coordination-state.md). The latest broad milestone baseline recorded by the supervisor is 324 passing tests at `5a2e35c`; later focused checks are listed in coordination.
 
 **How to read and maintain this:** `[x]` means the stated, narrow result was accepted at the cited commit. `[ ]` means its acceptance gate remains open, even if some code or tests exist. A checked sub-item never checks its parent phase automatically. After each accepted implementation/feature commit, the Discover supervisor updates the affected item, commit evidence, remaining gate and snapshot HEAD. Use focused feature validation under [testing policy v3](/home/gabcro/Code/Processor_CI/coordination/testing-policy-v3.md); update milestone status only after its full acceptance criteria pass. Do not check an item from worker self-report alone. Keep Inspector outside this work.
 
@@ -38,21 +38,21 @@ Snapshot: 2026-11-27, accepted implementation through `8b864fc`. Source of scope
 - [ ] Complete preparation isolation prerequisites below before treating repository-owned build scripts as safely executable.
 - [ ] Run one justified Phase 2A feature/milestone checkpoint and update the corresponding Roadmap checkbox only when the full 2A contract is met; the 324-test baseline is historical evidence, not proof of these open gates.
 
-## Phase 2B — structured diagnostics (in progress)
+## Phase 2B — structured diagnostics (complete)
 
 - [x] Classify common Verilator/GHDL missing module, include/package, macro, order, parameter/port, unsupported/vendor and tool errors while preserving raw diagnostics. Existing adapter fixtures; `dfe44d0` boundary review.
 - [x] Restrict diagnostic source excerpts to paths inside the pinned checkout, including traversal, absolute outside path and symlink escape cases. `dfe44d0`.
 - [x] Bind failed GHDL analyze, retry and elaborate diagnostics to each producing invocation, retaining the full raw line and category/recovery parsing. `1b152a1`; focused worker evidence includes one real failed GHDL run.
 - [x] Bind Verilator retry diagnostics, including zero-exit logs with error markers and unrecognized error details, to their finalized producing invocation IDs in saved reports. `c8d85fb`, `7ea8e19`; 70 focused candidate, adapter and integration tests passed on the corrected tree.
-- [ ] Bind every recognized diagnostic to the exact candidate and invocation, with bounded source context, severity/location and recovery class; retain unknown lines without invented certainty.
-- [ ] Validate one real failed Verilator and GHDL run end to end and audit false-positive categories before checking the Phase 2 diagnostics milestone; the prior GHDL fixture alone does not close this gate.
+- [x] Bind recognized diagnostics to finalized candidate and invocation IDs with bounded source context, evidence-based severity/location and recovery class; retain unknown error lines. `93c73e5`, `01c96d6` and prior binding/context commits.
+- [x] Validate real failed Verilator and GHDL saved reports against report schema v1 and audit malformed, summary and vendor-name false positives. `93c73e5`, `01c96d6`; focused adapter, source-boundary and integration command passed 85 tests after correction. This closes frozen Phase 2B.
 
 ## Phase 2C — lifecycle and resource bounds (in progress)
 
 - [x] Enforce per-command HDL timeout and process-group cleanup, including descendants retaining stdout after the leader exits. `7cbc713`.
 - [x] Bound GHDL and Verilator streamed stdout to 1 MiB with prefix/tail evidence and report-schema `output_limit` plus streamed byte counts. `bf4ff1a`, `76c1a46` and coordination review.
 - [x] Bound HDL validation calls, including Verilator dependency probes, by one monotonic run deadline; count attempted distinct tops, retain earlier successful candidates, and save schema-valid stop evidence without inventing unlaunched invocations or publishing an unvalidated config. `d7017fa`, `8b864fc`; 120 focused tests passed on the corrected integration tree, followed by 52 and 10 passing checks after final refinements.
-- [ ] Extend the deadline across repository preparation, generated RTL validation and the remaining pre-HDL discovery work before claiming an overall discovery run budget.
+- [x] Bound Bender and FuseSoC preparation, Chisel and Bluespec generation, and generated RTL lint by the remaining run budget; record actual timeouts and skipped no-launch commands, and prevent a stopped preparation from promoting an unvalidated generated config. `df07d52`, `5ce16b8`; 34 focused producer, generator and handoff tests passed after correction.
 - [ ] Add remaining memory/CPU/output-resource policies and exact stop-reason semantics for interrupted or detached descendants; prove no unvalidated config is published.
 - [ ] Complete Phase 2C feature validation before declaring resource-bounded discovery.
 
