@@ -180,7 +180,7 @@ def normalize_generated_config(
             command += list(config["sim_files"])
             stopped = context is not None and (
                 context.remaining() == 0 or context.stop_reason in
-                {"run_timeout", "command_timeout", "output_limit", "interrupted"}
+                {"run_timeout", "command_timeout", "output_limit", "interrupted", "resource_limit"}
             )
             if not stopped and not shutil.which("verilator"):
                 status = "inconclusive"
@@ -573,7 +573,7 @@ def try_incremental_approach(
     ))
 
     for idx, top_module in enumerate(top_candidates, 1):
-        if context is not None and (context.remaining() == 0 or context.stop_reason in {"command_timeout", "output_limit", "interrupted"}):
+        if context is not None and (context.remaining() == 0 or context.stop_reason in {"command_timeout", "output_limit", "interrupted", "resource_limit"}):
             reason = "run_timeout" if context.remaining() == 0 else context.stop_reason
             context.untried_candidates.extend(
                 {"top_module": name, "reason": reason}
@@ -846,7 +846,7 @@ def try_incremental_approach(
                             top_file=top_module_file,
                             roles=roles,
                             heuristic_rank=requested_rank if role == "requested" else heuristic_rank,
-                            status="inconclusive" if (context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted"} or any(i.outcome in {"timeout", "unavailable", "interrupted", "output_limit"} for i in invocations) or "[TIMEOUT]" in (log or "")) else "failure",
+                            status="inconclusive" if (context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted", "resource_limit"} or any(i.outcome in {"timeout", "unavailable", "interrupted", "output_limit", "resource_limit"} for i in invocations) or "[TIMEOUT]" in (log or "")) else "failure",
                             files=list(final_files),
                             include_dirs=list(final_includes),
                             extra_flags=list(verilator_extra_flags or []),
@@ -1568,7 +1568,7 @@ def generate_processor_config(
                     top_file=None,
                     roles=[],
                     heuristic_rank=0,
-                    status="inconclusive" if run_context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted"} else "failure",
+                    status="inconclusive" if run_context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted", "resource_limit"} else "failure",
                     files=[],
                     include_dirs=[],
                     extra_flags=[],
@@ -1658,7 +1658,7 @@ def generate_processor_config(
                 exit_code = None
             discovery = config["discovery"]
             status = discovery["candidate_status"]
-            if run_context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted"} or (last_invocation and last_invocation.get("outcome") in {"timeout", "unavailable"}):
+            if run_context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted", "resource_limit"} or (last_invocation and last_invocation.get("outcome") in {"timeout", "unavailable", "resource_limit"}):
                 status = "inconclusive"
             errors: List[str] = []
             if not discovery["has_successful_candidate"]:
@@ -1729,10 +1729,10 @@ def generate_processor_config(
 
             # An incomplete attempt leaves the search inconclusive even if a
             # later generator command failed in the ordinary way.
-            inconclusive_outcomes = {"timeout", "unavailable", "interrupted", "output_limit"}
+            inconclusive_outcomes = {"timeout", "unavailable", "interrupted", "output_limit", "resource_limit"}
             status = (
                 "inconclusive"
-                if run_context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted"} or any(e.get("outcome") in inconclusive_outcomes for e in invocation_evidence)
+                if run_context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted", "resource_limit"} or any(e.get("outcome") in inconclusive_outcomes for e in invocation_evidence)
                 else "failure"
             )
 

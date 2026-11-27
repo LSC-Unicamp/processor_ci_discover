@@ -565,12 +565,15 @@ def test_ghdl_grandchild_survives_timeout_kill(ghdl_run, tmp_path):
         f'time.sleep(3600)\n'
     )
 
+    invocations = []
     rc, out = ghdl_run(
         [sys.executable, str(script)],
         cwd=str(tmp_path),
         timeout=3,
+        invocations=invocations,
     )
-    assert rc == 1  # timeout → SIGKILL
+    assert rc == 1
+    assert "new session" in invocations[-1].cleanup_limitation  # timeout → SIGKILL
 
     assert pid_file.exists(), "Grandchild PID file was not written"
     gc_pid = int(pid_file.read_text().strip())
@@ -607,12 +610,15 @@ def test_verilator_grandchild_survives_timeout_kill(verilator_run, tmp_path):
         f'time.sleep(3600)\n'
     )
 
+    invocations = []
     rc, out = verilator_run(
         [sys.executable, str(script)],
         cwd=str(tmp_path),
         timeout=3,
+        invocations=invocations,
     )
     assert rc == 1
+    assert "new session" in invocations[-1].cleanup_limitation
 
     assert pid_file.exists(), "Grandchild PID file was not written"
     gc_pid = int(pid_file.read_text().strip())
@@ -880,3 +886,25 @@ def test_output_limit_boundary_over_cap_is_limited(request, tmp_path, runner_fix
         f"got {len(out.encode('utf-8'))}"
     )
     assert "[OUTPUT_LIMIT]" in out
+
+@pytest.mark.parametrize("runner_name", ["ghdl", "verilator"])
+def test_hdl_resource_limits_and_cleanup_evidence(runner_name, tmp_path, monkeypatch):
+    from processor_discover.runners import ghdl_runner, verilator_runner
+    runner = ghdl_runner if runner_name == "ghdl" else verilator_runner
+    monkeypatch.setenv("PROCESSOR_DISCOVER_HDL_CPU_SECONDS", "1")
+    monkeypatch.setenv("PROCESSOR_DISCOVER_HDL_MEMORY_MIB", "128")
+    records = []
+    rc, _ = runner._run([sys.executable, "-c", "while True: pass"], str(tmp_path), 5, invocations=records)
+    assert rc != 0 and records[-1].outcome == "resource_limit"
+    assert "CPU" in records[-1].reason
+    records = []
+    rc, _ = runner._run([sys.executable, "-c", "x = bytearray(256 * 1024 * 1024)"], str(tmp_path), 5, invocations=records)
+    assert rc != 0 and records[-1].outcome == "resource_limit"
+    assert "memory" in records[-1].reason
+    records = []
+    rc, _ = runner._run([sys.executable, "-c", "import sys; sys.exit(2)"], str(tmp_path), 5, invocations=records)
+    assert rc == 2 and records[-1].outcome == "failure"
+    records = []
+    rc, _ = runner._run([sys.executable, "-c", "import time; time.sleep(5)"], str(tmp_path), .1, invocations=records)
+    assert rc != 0 and records[-1].outcome == "timeout"
+    assert "new session" in records[-1].cleanup_limitation

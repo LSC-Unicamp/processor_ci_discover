@@ -224,6 +224,7 @@ class CandidateInvocationRecord:
     cwd: Optional[str] = None
     elapsed_seconds: Optional[float] = None
     artifact_digests: Dict[str, str] = field(default_factory=dict)
+    cleanup_limitation: Optional[str] = None
 
     def __post_init__(self) -> None:
         # When replay_argv is not supplied, derive it from the exact argv.
@@ -260,6 +261,7 @@ class CandidateInvocationRecord:
             "output_bytes_seen": self.output_bytes_seen,
             "output_limit_bytes": self.output_limit_bytes,
             "cwd": self.cwd,
+            "cleanup_limitation": self.cleanup_limitation,
         }
         if self.elapsed_seconds is not None:
             payload["elapsed_seconds"] = self.elapsed_seconds
@@ -596,9 +598,9 @@ class RunContext:
             if run_budget_limited is None:
                 run_budget_limited = self.remaining() == 0
             self.stop_reason = "run_timeout" if run_budget_limited else "command_timeout"
-        elif outcome in {"interrupted", "output_limit"}:
+        elif outcome in {"interrupted", "output_limit", "resource_limit"}:
             self.stop_reason = outcome
-        return outcome in {"timeout", "interrupted", "output_limit", "unavailable"}
+        return outcome in {"timeout", "interrupted", "output_limit", "unavailable", "resource_limit"}
 
     def to_dict(self) -> Dict[str, Any]:
         return {

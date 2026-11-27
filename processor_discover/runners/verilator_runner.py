@@ -24,6 +24,8 @@ import subprocess
 import sys
 import time
 
+from .hdl_resources import child_limits, exhaustion, CLEANUP_LIMITATION
+
 from ..utils.log import print_green, print_yellow, print_red, print_blue
 
 from ..core.file_manager import find_missing_modules, find_missing_module_files
@@ -128,6 +130,7 @@ def _run(
     pgid: Optional[int] = None
     if os.name == "posix":
         kwargs["start_new_session"] = True
+        kwargs["preexec_fn"] = child_limits
     else:  # pragma: no cover – Windows
         kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
 
@@ -206,6 +209,9 @@ def _run(
         reason = f"Output exceeded {_MAX_OUTPUT_BYTES} bytes"
         if rc <= 0:
             rc = 1
+    elif os.name == "posix" and (limit := exhaustion(rc, raw_log)):
+        outcome = "resource_limit"
+        reason = limit
     elif rc != 0:
         outcome = "failure"
         reason = f"Verilator exited with code {rc}"
@@ -216,6 +222,7 @@ def _run(
     _record_invocation(
         cmd, raw_log, rc, outcome, reason, invocations, source_files,
         total_seen, output_limited, _MAX_OUTPUT_BYTES,
+        CLEANUP_LIMITATION if (timed_out or interrupted) and os.name == "posix" else None,
     )
 
     return rc, raw_log
@@ -236,6 +243,7 @@ def _record_invocation(
     bytes_seen: Optional[int] = None,
     output_limited: bool = False,
     limit_bytes: Optional[int] = None,
+    cleanup_limitation: Optional[str] = None,
 ) -> None:
     """Append a :class:`~processor_discover.core.api.CandidateInvocationRecord`."""
     from ..core.api import CandidateInvocationRecord
@@ -259,6 +267,7 @@ def _record_invocation(
             output_truncated=output_limited,
             output_bytes_seen=bytes_seen,
             output_limit_bytes=limit_bytes,
+            cleanup_limitation=cleanup_limitation,
         )
     )
 
@@ -1557,7 +1566,7 @@ def _try_package_candidates(
         )
         test_rc, test_output = _run_dependency_probe(
             test_cmd, repo_root, timeout, context, invocations, test_files)
-        if context and context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted"}:
+        if context and context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted", "resource_limit"}:
             return None
 
         # Check if this candidate resolved the package error
@@ -1688,7 +1697,7 @@ def _try_module_candidates(
             )
             test_rc, test_output = _run_dependency_probe(
                 test_cmd, repo_root, timeout, context, invocations, test_files)
-            if context and context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted"}:
+            if context and context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted", "resource_limit"}:
                 return None, []
 
             # Check if the ORIGINAL module reference error is resolved
@@ -1795,7 +1804,7 @@ def _try_module_candidates(
                 )
                 test_rc, test_output = _run_dependency_probe(
                     test_cmd, repo_root, timeout, context, invocations, test_files)
-                if context and context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted"}:
+                if context and context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted", "resource_limit"}:
                     return None, []
                 module_still_missing = (
                     f"Can't resolve module reference to '{mod_name}'" in test_output
@@ -2606,7 +2615,7 @@ def compile_incremental(
                         context,
                         invocations,
                     )
-                    if context and context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted"}:
+                    if context and context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted", "resource_limit"}:
                         return 1, "[TIMEOUT] Run deadline exhausted" if context.stop_reason == "run_timeout" else invocations[-1].raw_log, current_files, current_includes, invocations[-1].argv
                     if best_candidate and best_candidate not in current_files:
                         print_green(
@@ -2737,7 +2746,7 @@ def compile_incremental(
                 context,
                 invocations,
             )
-            if context and context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted"}:
+            if context and context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted", "resource_limit"}:
                 return 1, "[TIMEOUT] Run deadline exhausted" if context.stop_reason == "run_timeout" else invocations[-1].raw_log, current_files, current_includes, invocations[-1].argv
 
             # Use the best candidate
@@ -2862,7 +2871,7 @@ def compile_incremental(
                 context,
                 invocations,
             )
-            if context and context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted"}:
+            if context and context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted", "resource_limit"}:
                 return 1, "[TIMEOUT] Run deadline exhausted" if context.stop_reason == "run_timeout" else invocations[-1].raw_log, current_files, current_includes, invocations[-1].argv
 
             # Use the best candidate and its dependencies

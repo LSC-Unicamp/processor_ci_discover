@@ -24,7 +24,7 @@
     },
     "stop_reason": {
       "type": "string",
-      "enum": ["none", "candidate_limit", "run_timeout", "command_timeout", "output_limit", "interrupted"],
+      "enum": ["none", "candidate_limit", "run_timeout", "command_timeout", "output_limit", "interrupted", "resource_limit"],
       "description": "Limit that stopped the search; additive to report v1."
     },
     "untried_candidates": {
@@ -214,13 +214,14 @@
         },
         "outcome": {
           "type": "string",
-          "enum": ["success", "failure", "timeout", "skipped", "unavailable", "interrupted", "output_limit"],
+          "enum": ["success", "failure", "timeout", "skipped", "unavailable", "interrupted", "output_limit", "resource_limit"],
           "description": "Outcome label for this invocation.  \"unavailable\" when the executable is not found; \"interrupted\" when the subprocess was killed by an external signal (e.g. Ctrl-C).  \"output_limit\" when the tool output was truncated at a configured byte limit."
         },
         "reason": {
           "type": "string",
           "description": "Explanation, especially for skipped invocations."
         },
+        "cleanup_limitation": {"type": ["string", "null"], "description": "Detached-session descendants may remain after process-group cleanup."},
         "output_truncated": {
           "type": "boolean",
           "description": "Whether the tool output was truncated at the configured byte limit."

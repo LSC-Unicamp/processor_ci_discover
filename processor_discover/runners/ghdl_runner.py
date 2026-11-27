@@ -30,6 +30,8 @@ import tempfile
 import shutil
 import time
 
+from .hdl_resources import child_limits, exhaustion, CLEANUP_LIMITATION
+
 from ..utils.log import print_green, print_yellow, print_red, print_blue
 
 from ..core.api import RunContext, CandidateResult, DiagnosticRecord
@@ -92,6 +94,7 @@ def _run(
     pgid: Optional[int] = None
     if os.name == "posix":
         kwargs["start_new_session"] = True
+        kwargs["preexec_fn"] = child_limits
     else:  # pragma: no cover – Windows
         kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
 
@@ -183,6 +186,9 @@ def _run(
         reason = f"GHDL output exceeded {_MAX_OUTPUT_BYTES} bytes"
         if rc <= 0:
             rc = 1
+    elif os.name == "posix" and (limit := exhaustion(rc, raw_log)):
+        outcome = "resource_limit"
+        reason = limit
     elif rc != 0:
         outcome = "failure"
         reason = f"GHDL exited with code {rc}"
@@ -194,6 +200,7 @@ def _run(
         cmd, raw_log, rc, outcome, reason,
         invocations, input_files_arg, source_files, include_dirs,
         total_seen, output_limited, _MAX_OUTPUT_BYTES,
+        CLEANUP_LIMITATION if (timed_out or interrupted) and os.name == "posix" else None,
     )
     return rc, raw_log
 
@@ -247,6 +254,7 @@ def _record_invocation_for_run(
     bytes_seen: Optional[int],
     output_limited: bool,
     limit_bytes: Optional[int],
+    cleanup_limitation: Optional[str] = None,
 ) -> None:
     """Append a :class:`~processor_discover.core.api.CandidateInvocationRecord`."""
     from ..core.api import CandidateInvocationRecord
@@ -268,6 +276,7 @@ def _record_invocation_for_run(
             output_truncated=output_limited,
             output_bytes_seen=bytes_seen,
             output_limit_bytes=limit_bytes,
+            cleanup_limitation=cleanup_limitation,
         )
     )
 
@@ -1766,7 +1775,7 @@ def incremental_compilation(
 
     first_success = None
     for idx, candidate in enumerate(top_candidates, 1):
-        if context is not None and (context.remaining() == 0 or context.stop_reason in {"command_timeout", "output_limit", "interrupted"}):
+        if context is not None and (context.remaining() == 0 or context.stop_reason in {"command_timeout", "output_limit", "interrupted", "resource_limit"}):
             reason = "run_timeout" if context.remaining() == 0 else context.stop_reason
             context.untried_candidates.extend(
                 {"top_module": name, "reason": reason}
@@ -1984,7 +1993,7 @@ def incremental_compilation(
                     top_file=top_entity_file,
                     roles=roles,
                     heuristic_rank=rank,
-                    status="inconclusive" if (context and context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted"}) or any(i.outcome in {"timeout", "unavailable", "interrupted", "output_limit"} for i in candidate_invocations) or "[TIMEOUT]" in (log or "") else "failure",
+                    status="inconclusive" if (context and context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted", "resource_limit"}) or any(i.outcome in {"timeout", "unavailable", "interrupted", "output_limit", "resource_limit"} for i in candidate_invocations) or "[TIMEOUT]" in (log or "") else "failure",
                     files=list(normalized_files),
                     include_dirs=[],
                     extra_flags=list(ghdl_extra_flags or []),
