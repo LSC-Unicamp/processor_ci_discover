@@ -53,6 +53,7 @@ import json
 import shutil
 import subprocess
 import re
+import stat
 from pathlib import Path
 from typing import Any, Dict, List
 from .config import (
@@ -96,6 +97,7 @@ from ..runners.ghdl_runner import (
     incremental_compilation as ghdl_incremental,
 )
 from .preparation_execution import run_preparation_command
+from .preparation_isolation import ArtifactRejected, digest_preparation_artifact
 
 
 def _build_bluespec_candidate_result(
@@ -2928,14 +2930,68 @@ def _handle_dependency_manager(
                     print_yellow(f"[DEPS] FuseSoC setup {reason}: {raw_out[-500:]}")
                     return False
 
-                edam_files = [
-                    os.path.join(work, name)
-                    for name in os.listdir(work)
-                    if name.endswith(".eda.yml")
-                ]
-                if not edam_files:
+                # Digest after child exit, then parse only the same bounded bytes
+                # reopened through a no-symlink descriptor path.
+                edam_cap = 4 * 1024 * 1024
+                try:
+                    edam_names = []
+                    with os.scandir(work) as entries:
+                        for index, entry in enumerate(entries):
+                            if index >= 4096:
+                                raise ArtifactRejected("too many scratch entries")
+                            if entry.name.endswith(".eda.yml"):
+                                edam_names.append(entry.name)
+                    if len(edam_names) != 1:
+                        raise ArtifactRejected("expected one EDAM")
+                    edam_name = edam_names[0]
+                    expected_digest = digest_preparation_artifact(
+                        work_path, edam_name, max_bytes=edam_cap,
+                    )
+
+                    dir_fd = os.open(
+                        work, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                    )
+                    try:
+                        file_fd = os.open(
+                            edam_name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                            dir_fd=dir_fd,
+                        )
+                        try:
+                            if not stat.S_ISREG(os.fstat(file_fd).st_mode):
+                                raise ArtifactRejected("EDAM is not a regular file")
+                            edam_bytes = bytearray()
+                            while True:
+                                chunk = os.read(file_fd, min(65536, edam_cap - len(edam_bytes) + 1))
+                                if not chunk:
+                                    break
+                                edam_bytes.extend(chunk)
+                                if len(edam_bytes) > edam_cap:
+                                    raise ArtifactRejected("EDAM exceeds byte cap")
+                        finally:
+                            os.close(file_fd)
+                    finally:
+                        os.close(dir_fd)
+
+                    if hashlib.sha256(edam_bytes).hexdigest() != expected_digest:
+                        raise ArtifactRejected("EDAM changed between reads")
+                    edam = yaml.safe_load(bytes(edam_bytes)) or {}
+                    if not isinstance(edam, dict) or not isinstance(edam.get("files", []), list):
+                        raise ArtifactRejected("EDAM has invalid structure")
+                    if any(not isinstance(entry, dict) for entry in edam.get("files", [])):
+                        raise ArtifactRejected("EDAM has invalid file entry")
+                    for entry in edam.get("files", []):
+                        if entry.get("file_type") in (
+                            "verilogSource", "systemVerilogSource", "vhdlSource",
+                        ) and (
+                            not isinstance(entry.get("name"), str)
+                            or not entry["name"]
+                        ):
+                            raise ArtifactRejected("EDAM has invalid source name")
+                except (ArtifactRejected, OSError, yaml.YAMLError, ValueError, TypeError):
+                    setup_record.update({
+                        "outcome": "failure", "reason": "fusesoc EDAM artifact rejected",
+                    })
                     return False
-                edam = yaml.safe_load(open(edam_files[0], encoding="utf-8")) or {}
                 source_files = []
                 for entry in edam.get("files", []):
                     if entry.get("file_type") not in (

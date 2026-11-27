@@ -6,6 +6,8 @@ from unittest.mock import patch
 
 from processor_discover.core.config_generator import _handle_dependency_manager
 
+EDAM_CAP = 4 * 1024 * 1024  # 4 MiB
+
 
 def _core_manifest(tmp_path, name="demo", toplevel="demo_top"):
     """Write a minimal CAPI 2 .core manifest."""
@@ -278,3 +280,115 @@ def test_fusesoc_blocked_and_output_limit_fail_closed(tmp_path):
         assert rec["output_truncated"] is (outcome == "output_limit")
         assert rec["output_bytes_seen"] == 1024 * 1024 + 1
         assert not (tmp_path / ".fusesoc_flist").exists()
+
+
+def test_fusesoc_symlinked_edam_rejected(tmp_path):
+    """When the EDAM file is a symlink, artifact validation must fail."""
+    _core_manifest(tmp_path)
+    evidence = []
+
+    def fake_run_symlink(
+        inner_argv, repo_root, config_root, scratch_root,
+        *, timeout_seconds, output_limit_bytes, bwrap_path=None,
+    ):
+        captured_argv.append(list(inner_argv))
+        work_dir_arg = None
+        for i, a in enumerate(inner_argv):
+            if a == "--work-root" and i + 1 < len(inner_argv):
+                work_dir_arg = inner_argv[i + 1]
+                break
+
+        if work_dir_arg:
+            import yaml
+            # Create a real EDAM file outside work, then symlink into work
+            real_edam = tmp_path / "_real_edam.eda.yml"
+            real_edam.write_text(yaml.dump({"files": []}))
+            edam_path = os.path.join(work_dir_arg, "output.eda.yml")
+            os.makedirs(work_dir_arg, exist_ok=True)
+            os.symlink(str(real_edam), edam_path)
+
+        return _FakePrepResult(
+            outcome="success",
+            exit_code=0,
+            output=b"setup complete\n",
+            output_bytes_seen=len(b"setup complete\n"),
+            elapsed_seconds=0.02,
+            argv=("/usr/bin/bwrap", "--", *inner_argv),
+        )
+
+    captured_argv: list[list[str]] = []
+
+    with _mock_fusesoc_path():
+        with patch(
+            "processor_discover.core.config_generator.run_preparation_command",
+            side_effect=fake_run_symlink,
+        ):
+            result = _handle_dependency_manager(
+                str(tmp_path), "demo", invocation_evidence=evidence,
+            )
+
+    assert result is False
+    assert len(evidence) == 1
+    rec = evidence[0]
+    assert rec["command"] == "fusesoc"
+    assert rec["exit_code"] == 0
+    assert rec["outcome"] == "failure"
+    assert rec["reason"] == "fusesoc EDAM artifact rejected"
+    assert "setup complete" in rec["raw_log"]
+    assert rec["argv"] == captured_argv[0]
+    assert not (tmp_path / ".fusesoc_flist").exists()
+
+
+def test_fusesoc_over_cap_edam_rejected(tmp_path):
+    """When the EDAM file exceeds 4 MiB, artifact validation must fail."""
+    _core_manifest(tmp_path)
+    evidence = []
+
+    def fake_run_overcap(
+        inner_argv, repo_root, config_root, scratch_root,
+        *, timeout_seconds, output_limit_bytes, bwrap_path=None,
+    ):
+        captured_argv.append(list(inner_argv))
+        work_dir_arg = None
+        for i, a in enumerate(inner_argv):
+            if a == "--work-root" and i + 1 < len(inner_argv):
+                work_dir_arg = inner_argv[i + 1]
+                break
+
+        if work_dir_arg:
+            # The digest helper must reject the byte count before YAML parsing.
+            edam_path = os.path.join(work_dir_arg, "output.eda.yml")
+            os.makedirs(work_dir_arg, exist_ok=True)
+            with open(edam_path, "wb") as f:
+                f.write(b"A" * (EDAM_CAP + 1))
+
+        return _FakePrepResult(
+            outcome="success",
+            exit_code=0,
+            output=b"setup complete\n",
+            output_bytes_seen=len(b"setup complete\n"),
+            elapsed_seconds=0.02,
+            argv=("/usr/bin/bwrap", "--", *inner_argv),
+        )
+
+    captured_argv: list[list[str]] = []
+
+    with _mock_fusesoc_path():
+        with patch(
+            "processor_discover.core.config_generator.run_preparation_command",
+            side_effect=fake_run_overcap,
+        ):
+            result = _handle_dependency_manager(
+                str(tmp_path), "demo", invocation_evidence=evidence,
+            )
+
+    assert result is False
+    assert len(evidence) == 1
+    rec = evidence[0]
+    assert rec["command"] == "fusesoc"
+    assert rec["exit_code"] == 0
+    assert rec["outcome"] == "failure"
+    assert rec["reason"] == "fusesoc EDAM artifact rejected"
+    assert "setup complete" in rec["raw_log"]
+    assert rec["argv"] == captured_argv[0]
+    assert not (tmp_path / ".fusesoc_flist").exists()
