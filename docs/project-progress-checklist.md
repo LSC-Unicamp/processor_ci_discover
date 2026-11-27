@@ -1,6 +1,6 @@
 # Discover project progress checklist
 
-Snapshot: 2026-11-27, accepted implementation through `2872f31`. Source of scope: [Roadmap](../Roadmap.md), [Phase 2 plan](phase2-implementation-plan.md), [later-phase plan](remaining-implementation-plan.md), and [coordination evidence](coordination-state.md). The latest broad milestone baseline recorded by the supervisor is 324 passing tests at `5a2e35c`; later focused checks are listed in coordination.
+Snapshot: 2026-11-27, accepted implementation through `7ea8e19`. Source of scope: [Roadmap](../Roadmap.md), [Phase 2 plan](phase2-implementation-plan.md), [later-phase plan](remaining-implementation-plan.md), and [coordination evidence](coordination-state.md). The latest broad milestone baseline recorded by the supervisor is 324 passing tests at `5a2e35c`; later focused checks are listed in coordination.
 
 **How to read and maintain this:** `[x]` means the stated, narrow result was accepted at the cited commit. `[ ]` means its acceptance gate remains open, even if some code or tests exist. A checked sub-item never checks its parent phase automatically. After each accepted implementation/feature commit, the Discover supervisor updates the affected item, commit evidence, remaining gate and snapshot HEAD. Use focused feature validation under [testing policy v3](/home/gabcro/Code/Processor_CI/coordination/testing-policy-v3.md); update milestone status only after its full acceptance criteria pass. Do not check an item from worker self-report alone. Keep Inspector outside this work.
 
@@ -42,9 +42,10 @@ Snapshot: 2026-11-27, accepted implementation through `2872f31`. Source of scope
 
 - [x] Classify common Verilator/GHDL missing module, include/package, macro, order, parameter/port, unsupported/vendor and tool errors while preserving raw diagnostics. Existing adapter fixtures; `dfe44d0` boundary review.
 - [x] Restrict diagnostic source excerpts to paths inside the pinned checkout, including traversal, absolute outside path and symlink escape cases. `dfe44d0`.
-- [x] Bind failed GHDL analyze, retry and elaborate diagnostics to each producing invocation, retaining the full raw line and category/recovery parsing. `1b152a1`; focused worker evidence includes one real failed GHDL run. Verilator binding and complete severity coverage remain open.
+- [x] Bind failed GHDL analyze, retry and elaborate diagnostics to each producing invocation, retaining the full raw line and category/recovery parsing. `1b152a1`; focused worker evidence includes one real failed GHDL run.
+- [x] Bind Verilator retry diagnostics, including zero-exit logs with error markers and unrecognized error details, to their finalized producing invocation IDs in saved reports. `c8d85fb`, `7ea8e19`; 70 focused candidate, adapter and integration tests passed on the corrected tree.
 - [ ] Bind every recognized diagnostic to the exact candidate and invocation, with bounded source context, severity/location and recovery class; retain unknown lines without invented certainty.
-- [ ] Validate one real failed Verilator and GHDL run end to end and audit false-positive categories before checking the Phase 2 diagnostics milestone.
+- [ ] Validate one real failed Verilator and GHDL run end to end and audit false-positive categories before checking the Phase 2 diagnostics milestone; the prior GHDL fixture alone does not close this gate.
 
 ## Phase 2C — lifecycle and resource bounds (in progress)
 
