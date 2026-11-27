@@ -1,10 +1,9 @@
 """Phase 2A FuseSoC preparation evidence reaches a failed HDL report."""
 
 import json
-import subprocess
+from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
-from subprocess import CompletedProcess
 from unittest.mock import patch
 
 import jsonschema
@@ -12,23 +11,45 @@ import jsonschema
 from processor_discover.core.api import CandidateInvocationRecord, CandidateResult
 from processor_discover.core.config_generator import generate_processor_config
 
+
+@dataclass(frozen=True, slots=True, order=False, eq=True)
+class _FakePrepResult:
+    """Minimal stand-in for PreparationCommandResult used by tests."""
+    outcome: str = "failure"
+    exit_code: int | None = 7
+    output: bytes = b"setup failed\n"
+    output_bytes_seen: int = 0
+    elapsed_seconds: float = 0.01
+    sandbox_started: bool = True
+    argv: tuple[str, ...] = ()
+
+
 _EXPECTED_REPLAY = [
     "fusesoc", "--cores-root", ".", "run", "--setup", "--no-export",
     "--work-root", "__WORKDIR__", "--target", "default", "demo",
 ]
 
 
-def _build_fake_run(executed_argv):
-    """Return a ``subprocess.run`` side-effect that captures FuseSoC argv."""
-    _orig_subprocess_run = subprocess.run
+def _make_fake_run(outcome="failure"):
+    """Return a side-effect for run_preparation_command that captures argv."""
+    executed_argv: list = []
 
-    def fake_run(argv, **kwargs):
-        if len(argv) >= 2 and argv[1] == "--cores-root" and "run" in argv and "--setup" in argv:
-            executed_argv.append(list(argv))
-            return CompletedProcess(argv, 7, "", "setup failed\n")
-        return _orig_subprocess_run(argv, **kwargs)
+    def fake_run(
+        inner_argv, repo_root, config_root, scratch_root,
+        *, timeout_seconds, output_limit_bytes, bwrap_path=None,
+    ):
+        executed_argv.append(list(inner_argv))
+        return _FakePrepResult(
+            outcome=outcome,
+            exit_code=7 if outcome == "failure" else None,
+            output=b"setup failed\n",
+            output_bytes_seen=len(b"setup failed\n"),
+            elapsed_seconds=0.01,
+            sandbox_started=outcome != "blocked",
+            argv=("/usr/bin/bwrap", "--", *inner_argv),
+        )
 
-    return fake_run
+    return fake_run, executed_argv
 
 
 def _simulate(**kwargs):
@@ -51,9 +72,9 @@ def _simulate(**kwargs):
     return ["Top.sv"], [], "missing module\n", "Top", False
 
 
-def _run_one(tmp_path, repo_name):
+def _run_one(tmp_path, repo_name, outcome="failure"):
     """Run the full pipeline for one repo and return (report, manifest, executed_argv)."""
-    executed_argv: list = []
+    fake_run, executed_argv = _make_fake_run(outcome)
     repo = tmp_path / repo_name
     repo.mkdir()
     manifest = repo / "demo.core"
@@ -72,8 +93,8 @@ def _run_one(tmp_path, repo_name):
         side_effect=lambda cmd: "/usr/bin/fusesoc" if cmd == "fusesoc" else None,
     ):
         with patch(
-            "processor_discover.core.config_generator.subprocess.run",
-            side_effect=_build_fake_run(executed_argv),
+            "processor_discover.core.config_generator.run_preparation_command",
+            side_effect=fake_run,
         ):
             with patch(
                 "processor_discover.core.config_generator.interactive_simulate_and_minimize",
@@ -187,3 +208,17 @@ def test_fusesoc_replay_normalized_across_roots(tmp_path):
     jsonschema.validate(report_b, schema)
     assert not (tmp_path / "out" / "root_alpha" / "demo.json").exists()
     assert not (tmp_path / "out" / "root_beta" / "demo.json").exists()
+
+
+def test_fusesoc_blocked_setup_has_schema_valid_report(tmp_path):
+    report, _, executed_argv = _run_one(tmp_path, "blocked_repo", outcome="blocked")
+    schema = json.loads((Path(__file__).resolve().parents[1] / "schemas" / "report-schema-v1.json").read_text())
+    jsonschema.validate(report, schema)
+    prep = report["preparation_invocations"]
+    assert len(prep) == 1
+    assert prep[0]["outcome"] == "unavailable"
+    assert prep[0]["exit_code"] is None
+    assert "sandbox blocked" in prep[0]["reason"]
+    assert prep[0]["argv"] == executed_argv[0]
+    assert "elapsed_seconds" not in prep[0]
+    assert not (tmp_path / "blocked_repo" / ".fusesoc_flist").exists()

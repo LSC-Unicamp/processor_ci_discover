@@ -1,7 +1,7 @@
 """Phase 2A FuseSoC preparation command evidence producer contract."""
 
 import os
-import subprocess
+from dataclasses import dataclass
 from unittest.mock import patch
 
 from processor_discover.core.config_generator import _handle_dependency_manager
@@ -25,31 +25,51 @@ def _mock_fusesoc_path():
     )
 
 
-def test_fusesoc_success_captures_exact_argv_target_core_and_preserves_flist(tmp_path):
-    _core_manifest(tmp_path)
-    evidence = []
-    executed = []
+@dataclass(frozen=True, slots=True, order=False, eq=True)
+class _FakePrepResult:
+    """Minimal stand-in for PreparationCommandResult used by tests."""
+    outcome: str = "success"
+    exit_code: int | None = 0
+    output: bytes = b""
+    output_bytes_seen: int = 0
+    elapsed_seconds: float = 0.0
+    sandbox_started: bool = True
+    argv: tuple[str, ...] = ()
 
-    def run(argv, **kwargs):
-        executed.append(list(argv))
-        # Verify argv structure
-        assert argv[0].endswith("fusesoc")
-        assert "--cores-root" in argv
-        assert "run" in argv
-        assert "--setup" in argv
-        assert "--no-export" in argv
-        assert "--work-root" in argv
-        assert "--target" in argv
-        assert "demo" in argv
+
+def _make_fake_run_factory(tmp_repo):
+    """Return a side-effect function that simulates FuseSoC via prep runner."""
+    captured_argv: list[list[str]] = []
+
+    def fake_run_preparation_command(
+        inner_argv, repo_root, config_root, scratch_root,
+        *, timeout_seconds, output_limit_bytes, bwrap_path=None,
+    ):
+        captured_argv.append(list(inner_argv))
+        assert str(repo_root) == str(config_root) == str(tmp_repo)
+        assert str(scratch_root) == inner_argv[inner_argv.index("--work-root") + 1]
+        assert timeout_seconds == 120.0
+        assert output_limit_bytes == 1024 * 1024
+
+        # Determine what kind of result to return
+        if any("fail" in str(a).lower() for a in inner_argv):
+            return _FakePrepResult(
+                outcome="failure",
+                exit_code=7,
+                output=b"setup failed\n",
+                elapsed_seconds=0.01,
+                argv=tuple(inner_argv),
+            )
 
         # Simulate successful setup that creates an EDAM with source files
-        work_dir = None
-        for i, a in enumerate(argv):
-            if a == "--work-root" and i + 1 < len(argv):
-                work_dir = argv[i + 1]
+        work_dir_arg = None
+        for i, a in enumerate(inner_argv):
+            if a == "--work-root" and i + 1 < len(inner_argv):
+                work_dir_arg = inner_argv[i + 1]
                 break
 
-        if work_dir:
+        edam_output = ""
+        if work_dir_arg:
             import yaml
             edam = {
                 "files": [
@@ -58,26 +78,43 @@ def test_fusesoc_success_captures_exact_argv_target_core_and_preserves_flist(tmp
                     {"name": "doc/readme.txt", "file_type": "other"},
                 ]
             }
-            with open(f"{work_dir}/output.eda.yml", "w") as f:
+            edam_path = os.path.join(work_dir_arg, "output.eda.yml")
+            os.makedirs(os.path.dirname(edam_path), exist_ok=True)
+            with open(edam_path, "w") as f:
                 yaml.dump(edam, f)
             # Create the source files on disk so the resolver can find them
             for entry in edam["files"]:
                 if entry["file_type"] in (
                     "verilogSource", "systemVerilogSource", "vhdlSource"
                 ):
-                    src_path = os.path.join(work_dir, entry["name"])
+                    src_path = os.path.join(work_dir_arg, entry["name"])
                     os.makedirs(os.path.dirname(src_path), exist_ok=True)
                     with open(src_path, "w") as f:
                         f.write("")
+            edam_output = "fusesoc setup complete\n"
 
-        return subprocess.CompletedProcess(
-            argv, 0, "fusesoc setup complete\n", ""
+        return _FakePrepResult(
+            outcome="success",
+            exit_code=0,
+            output=edam_output.encode("utf-8"),
+            output_bytes_seen=len(edam_output.encode("utf-8")),
+            elapsed_seconds=0.02,
+            argv=("/usr/bin/bwrap", "--", *inner_argv),
         )
+
+    return fake_run_preparation_command, captured_argv
+
+
+def test_fusesoc_success_captures_exact_argv_target_core_and_preserves_flist(tmp_path):
+    _core_manifest(tmp_path)
+    evidence = []
+
+    fake_run, captured_argv = _make_fake_run_factory(tmp_path)
 
     with _mock_fusesoc_path():
         with patch(
-            "processor_discover.core.config_generator.subprocess.run",
-            side_effect=run,
+            "processor_discover.core.config_generator.run_preparation_command",
+            side_effect=fake_run,
         ):
             result = _handle_dependency_manager(
                 str(tmp_path), "demo", invocation_evidence=evidence
@@ -92,12 +129,14 @@ def test_fusesoc_success_captures_exact_argv_target_core_and_preserves_flist(tmp
     assert rec["reason"] == ""
     assert rec["input_files"] == ["demo.core"]
     assert rec["cwd"] is None
-    assert rec["argv"] == executed[0]
+    assert rec["argv"] == captured_argv[0]
     assert "demo" in rec["argv"]
     assert "--target" in rec["argv"]
     assert "default" in rec["argv"]
-    assert rec["raw_log"] == "fusesoc setup complete\n"
+    assert "setup complete" in rec["raw_log"]
     assert rec["elapsed_seconds"] >= 0
+    assert rec["output_bytes_seen"] == len(b"fusesoc setup complete\n")
+    assert rec["output_limit_bytes"] == 1024 * 1024
     assert (tmp_path / ".fusesoc_flist").exists()
     flist_content = (tmp_path / ".fusesoc_flist").read_text()
     assert "alu.sv" in flist_content
@@ -108,15 +147,22 @@ def test_fusesoc_nonzero_exit_records_failure_and_returns_false(tmp_path):
     _core_manifest(tmp_path)
     evidence = []
 
-    def run(argv, **kwargs):
-        return subprocess.CompletedProcess(
-            argv, 1, "", "error: target not found\n"
+    def fake_run(
+        inner_argv, repo_root, config_root, scratch_root,
+        *, timeout_seconds, output_limit_bytes, bwrap_path=None,
+    ):
+        return _FakePrepResult(
+            outcome="failure",
+            exit_code=1,
+            output=b"error: target not found\n",
+            elapsed_seconds=0.01,
+            argv=tuple(inner_argv),
         )
 
     with _mock_fusesoc_path():
         with patch(
-            "processor_discover.core.config_generator.subprocess.run",
-            side_effect=run,
+            "processor_discover.core.config_generator.run_preparation_command",
+            side_effect=fake_run,
         ):
             result = _handle_dependency_manager(
                 str(tmp_path), "demo", invocation_evidence=evidence
@@ -137,15 +183,22 @@ def test_fusesoc_timeout_records_timeout_with_partial_bytes(tmp_path):
     _core_manifest(tmp_path)
     evidence = []
 
-    def run(argv, **kwargs):
-        raise subprocess.TimeoutExpired(
-            argv, timeout=120, output=b"progressing...\n", stderr=b"stalled\n"
+    def fake_run(
+        inner_argv, repo_root, config_root, scratch_root,
+        *, timeout_seconds, output_limit_bytes, bwrap_path=None,
+    ):
+        return _FakePrepResult(
+            outcome="timeout",
+            exit_code=None,
+            output=b"progressing...\nstalled\n",
+            elapsed_seconds=120.0,
+            argv=tuple(inner_argv),
         )
 
     with _mock_fusesoc_path():
         with patch(
-            "processor_discover.core.config_generator.subprocess.run",
-            side_effect=run,
+            "processor_discover.core.config_generator.run_preparation_command",
+            side_effect=fake_run,
         ):
             result = _handle_dependency_manager(
                 str(tmp_path), "demo", invocation_evidence=evidence
@@ -171,8 +224,8 @@ def test_fusesoc_unavailable_core_name_records_unavailable(tmp_path):
 
     with _mock_fusesoc_path():
         with patch(
-            "processor_discover.core.config_generator.subprocess.run",
-            side_effect=AssertionError("should not run subprocess when unavailable"),
+            "processor_discover.core.config_generator.run_preparation_command",
+            side_effect=AssertionError("should not run prep command when unavailable"),
         ):
             result = _handle_dependency_manager(
                 str(tmp_path), "demo", invocation_evidence=evidence
@@ -187,3 +240,41 @@ def test_fusesoc_unavailable_core_name_records_unavailable(tmp_path):
     assert rec["outcome"] == "unavailable"
     assert "core VLNV name" in rec["reason"]
     assert "elapsed_seconds" not in rec
+
+
+def test_fusesoc_blocked_and_output_limit_fail_closed(tmp_path):
+    _core_manifest(tmp_path)
+    for outcome, expected, reason in (
+        ("blocked", "unavailable", "sandbox blocked"),
+        ("output_limit", "output_limit", "output limit"),
+    ):
+        evidence = []
+        inner_calls = []
+
+        def fake_run(inner_argv, **kwargs):
+            inner_calls.append(list(inner_argv))
+            return _FakePrepResult(
+                outcome=outcome, exit_code=None, output=b"partial log",
+                output_bytes_seen=1024 * 1024 + 1,
+                elapsed_seconds=0.2,
+                sandbox_started=outcome != "blocked",
+                argv=("/usr/bin/bwrap", "--", *inner_argv),
+            )
+
+        with _mock_fusesoc_path(), patch(
+            "processor_discover.core.config_generator.run_preparation_command",
+            side_effect=fake_run,
+        ):
+            assert _handle_dependency_manager(
+                str(tmp_path), "demo", invocation_evidence=evidence,
+            ) is False
+
+        assert len(inner_calls) == len(evidence) == 1
+        rec = evidence[0]
+        assert rec["argv"] == inner_calls[0]
+        assert rec["outcome"] == expected
+        assert reason in rec["reason"]
+        assert rec["exit_code"] is None
+        assert rec["output_truncated"] is (outcome == "output_limit")
+        assert rec["output_bytes_seen"] == 1024 * 1024 + 1
+        assert not (tmp_path / ".fusesoc_flist").exists()

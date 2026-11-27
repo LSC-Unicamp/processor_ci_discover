@@ -95,6 +95,7 @@ from ..runners.verilator_runner import (
 from ..runners.ghdl_runner import (
     incremental_compilation as ghdl_incremental,
 )
+from .preparation_execution import run_preparation_command
 
 
 def _build_bluespec_candidate_result(
@@ -1435,6 +1436,7 @@ def generate_processor_config(
     deps_fetched = _handle_dependency_manager(
         destination_path, repo_name, top_module_override, run_context.dependency_target,
         invocation_evidence=preparation_evidence,
+        config_root=config_path,
     )
     run_context.cache["dependency_manifest"] = deps_fetched
     if deps_fetched:
@@ -1478,6 +1480,9 @@ def generate_processor_config(
                 cwd=evid.get("cwd"),
                 elapsed_seconds=evid.get("elapsed_seconds"),
                 artifact_digests=dict(evid.get("artifact_digests", {})),
+                output_truncated=evid.get("output_truncated", False),
+                output_bytes_seen=evid.get("output_bytes_seen"),
+                output_limit_bytes=evid.get("output_limit_bytes"),
             )
         )
 
@@ -2494,6 +2499,7 @@ def _handle_dependency_manager(
     top_module_override: str | None = None,
     dependency_target: str | None = None,
     invocation_evidence: List[Dict[str, Any]] | None = None,
+    config_root: str | None = None,
 ) -> bool:
     """Detect and run dependency managers (Bender, FuseSoC) to fetch external dependencies."""
     import tempfile
@@ -2808,11 +2814,6 @@ def _handle_dependency_manager(
                 invocation_evidence.append(entry)
             return entry
 
-        def _decode(val) -> str:
-            if isinstance(val, bytes):
-                return val.decode("utf-8", errors="replace")
-            return val if val else ""
-
         try:
             core_text = open(core_path, encoding="utf-8").read()
             if core_text.startswith("CAPI=2:"):
@@ -2856,75 +2857,75 @@ def _handle_dependency_manager(
             if os.path.exists(generated_flist):
                 os.remove(generated_flist)
 
-            fusesoc_argv = [
-                fusesoc,
-                "--cores-root",
-                os.path.abspath(destination_path),
-                "run",
-                "--setup",
-                "--no-export",
-                "--work-root",
-                "<work>",
-                "--target",
-                target,
-                vlnv,
-            ]
-
             with tempfile.TemporaryDirectory(prefix="processor-ci-fusesoc-") as work:
-                fusesoc_argv[7] = work
-                env = os.environ.copy()
-                env["XDG_CACHE_HOME"] = os.path.join(work, "cache")
-                started = time.monotonic()
+                fusesoc_inner_argv = [
+                    fusesoc,
+                    "--cores-root",
+                    os.path.abspath(destination_path),
+                    "run",
+                    "--setup",
+                    "--no-export",
+                    "--work-root",
+                    work,
+                    "--target",
+                    target,
+                    vlnv,
+                ]
+
+                work_path = Path(work)
+                # A not-yet-created output directory has no files to protect;
+                # the read-only host mount still covers it.  Existing roots
+                # are validated by the builder against the writable scratch.
+                config_root_path = (
+                    Path(config_root)
+                    if config_root and Path(config_root).exists()
+                    else Path(destination_path)
+                )
                 try:
-                    result = subprocess.run(
-                        fusesoc_argv,
-                        capture_output=True,
-                        text=True,
-                        timeout=120,
-                        env=env,
+                    result = run_preparation_command(
+                        fusesoc_inner_argv,
+                        repo_root=Path(destination_path),
+                        config_root=config_root_path,
+                        scratch_root=work_path,
+                        timeout_seconds=120.0,
+                        output_limit_bytes=1024 * 1024,  # 1 MB
                     )
-                    elapsed = max(0.0, time.monotonic() - started)
-                    log_out = _decode(result.stdout) + _decode(result.stderr)
-                    if result.returncode == 0:
-                        setup_record = _append_evidence(
-                            fusesoc_argv, log_out, 0, "success", "",
-                            elapsed_seconds=elapsed,
-                        )
-                    else:
-                        _append_evidence(
-                            fusesoc_argv, log_out, result.returncode, "failure",
-                            "fusesoc setup returned non-zero exit code",
-                            elapsed_seconds=elapsed,
-                        )
-                        print_yellow(f"[DEPS] FuseSoC setup failed: {result.stderr[-500:]}")
-                        return False
-                except subprocess.TimeoutExpired as exc:
-                    elapsed = max(0.0, time.monotonic() - started)
-                    raw_out = _decode(exc.output) + _decode(exc.stderr)
+                except ValueError:
+                    # Root validation failure → blocked setup, never retry on host
                     _append_evidence(
-                        fusesoc_argv, raw_out, None, "timeout",
-                        "fusesoc setup timed out",
-                        elapsed_seconds=elapsed,
+                        fusesoc_inner_argv, "", None, "unavailable",
+                        "preparation sandbox blocked: root validation failed",
                     )
-                    print_yellow(f"[DEPS] FuseSoC setup timed out")
+                    print_yellow("[DEPS] FuseSoC sandbox unavailable (root validation)")
                     return False
-                except FileNotFoundError:
-                    elapsed = max(0.0, time.monotonic() - started)
-                    _append_evidence(
-                        fusesoc_argv, "", None, "unavailable",
-                        "fusesoc executable not found at expected path",
-                        elapsed_seconds=elapsed,
-                    )
-                    print_yellow("[DEPS] FuseSoC executable disappeared")
-                    return False
-                except OSError as exc:
-                    elapsed = max(0.0, time.monotonic() - started)
-                    _append_evidence(
-                        fusesoc_argv, "", None, "failure",
-                        f"fusesoc setup failed: {exc}",
-                        elapsed_seconds=elapsed,
-                    )
-                    print_yellow(f"[DEPS] FuseSoC setup error: {exc}")
+
+                elapsed = result.elapsed_seconds
+                raw_out = result.output.decode("utf-8", errors="replace")
+                effective_outcome = result.outcome if result.sandbox_started else "blocked"
+
+                report_outcome = {
+                    "success": "success", "failure": "failure",
+                    "timeout": "timeout", "output_limit": "output_limit",
+                }.get(effective_outcome, "unavailable")
+                reason = {
+                    "success": "",
+                    "failure": "fusesoc setup returned non-zero exit code",
+                    "timeout": "fusesoc setup timed out",
+                    "output_limit": "fusesoc setup exceeded output limit",
+                }.get(effective_outcome, "preparation sandbox blocked or unconfirmed")
+                setup_record = _append_evidence(
+                    fusesoc_inner_argv, raw_out,
+                    result.exit_code if effective_outcome in ("success", "failure") else None,
+                    report_outcome, reason,
+                    elapsed_seconds=elapsed if result.sandbox_started else None,
+                )
+                setup_record.update({
+                    "output_truncated": effective_outcome == "output_limit",
+                    "output_bytes_seen": result.output_bytes_seen,
+                    "output_limit_bytes": 1024 * 1024,
+                })
+                if effective_outcome != "success":
+                    print_yellow(f"[DEPS] FuseSoC setup {reason}: {raw_out[-500:]}")
                     return False
 
                 edam_files = [
