@@ -1,8 +1,10 @@
+import json
 from pathlib import Path
 from unittest.mock import patch
 
 from processor_discover.core.api import CandidateInvocationRecord, RunContext
 from processor_discover.core.config_generator import try_incremental_approach
+from processor_discover.core.output import build_discovery_report, save_discovery_report
 
 
 def test_requested_top_that_is_first_heuristic_has_both_roles(tmp_path):
@@ -120,10 +122,11 @@ def test_verilator_retry_diagnostics_bind_to_producing_calls(tmp_path):
     ]
 
     def failed_attempt(**kwargs):
-        for log in logs:
+        for index, log in enumerate(logs):
             kwargs["invocations"].append(CandidateInvocationRecord(
                 command="verilator", argv=["verilator", "--lint-only", "core.sv"],
-                raw_log=log, exit_code=1, outcome="failure",
+                raw_log=log, exit_code=0 if index == 0 else 1,
+                outcome="success" if index == 0 else "failure",
             ))
         return 1, logs[-1], ["core.sv"], set(), ["verilator", "--lint-only", "core.sv"]
 
@@ -146,3 +149,11 @@ def test_verilator_retry_diagnostics_bind_to_producing_calls(tmp_path):
     ]
     assert all(diag.candidate_id == candidate.candidate_id for diag in candidate.diagnostics)
     assert all(diag.source_context == "module CpuCore; endmodule" for diag in candidate.diagnostics if diag.file)
+    report = build_discovery_report("demo", "", context.candidates, repo_root=str(tmp_path))
+    saved = json.loads(Path(save_discovery_report(report, str(tmp_path / "report"), "demo")).read_text())
+    saved_candidate = saved["candidates"][0]
+    assert [diag["invocation_id"] for diag in saved_candidate["diagnostics"]] == [
+        saved_candidate["invocations"][0]["invocation_id"],
+        saved_candidate["invocations"][0]["invocation_id"],
+        saved_candidate["invocations"][1]["invocation_id"],
+    ]

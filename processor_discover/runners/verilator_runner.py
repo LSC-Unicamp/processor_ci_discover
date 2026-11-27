@@ -2275,7 +2275,7 @@ def build_verilator_diagnostics(
         lower = stripped.lower()
         if "error" in lower and not any(token in lower for token in (
             "exiting due to", "error count", "compile failed",
-            "elaborate failed", "lint failed",
+            "elaborate failed", "lint failed", "lint errors found",
         )):
             file, line_num, col_num = _parse_verilator_error_location(stripped, repo_root)
             diagnostics.append(DiagnosticRecord(

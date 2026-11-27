@@ -757,7 +757,7 @@ def try_incremental_approach(
                     )
                     candidate = context.candidates[-1]
                     for invocation in candidate.invocations:
-                        if invocation.outcome not in ("success", "skipped") and invocation.raw_log:
+                        if invocation.outcome != "skipped" and invocation.raw_log:
                             candidate.diagnostics.extend(build_verilator_diagnostics(
                                 invocation.raw_log, candidate.candidate_id,
                                 invocation.invocation_id, repo_root=repo_root,
@@ -825,7 +825,7 @@ def try_incremental_approach(
                     # Each raw log belongs to one call, including recovery retries.
                     candidate = context.candidates[-1]
                     for invocation in candidate.invocations:
-                        if invocation.outcome not in ("success", "skipped") and invocation.raw_log:
+                        if invocation.outcome != "skipped" and invocation.raw_log:
                             candidate.diagnostics.extend(build_verilator_diagnostics(
                                 invocation.raw_log, candidate.candidate_id,
                                 invocation.invocation_id, repo_root=repo_root,
