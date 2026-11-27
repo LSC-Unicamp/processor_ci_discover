@@ -110,7 +110,7 @@ def _run(
             cmd, "", 127, "unavailable",
             f"Executable not found: {cmd[0]}",
             invocations, input_files_arg, source_files, include_dirs,
-            None, False, None,
+            None, False, None, cwd=cwd,
         )
         return 127, f"[UNAVAILABLE] {cmd[0]}: executable not found"
     except subprocess.SubprocessError:
@@ -118,7 +118,7 @@ def _run(
         _record_invocation_for_run(
             cmd, "", None, "unavailable", reason,
             invocations, input_files_arg, source_files, include_dirs,
-            None, False, None,
+            None, False, None, cwd=cwd,
         )
         return 127, f"[UNAVAILABLE] {reason}"
 
@@ -167,7 +167,7 @@ def _run(
             cmd, err_msg, 1, "failure",
             f"{type(exc).__name__}: {exc}",
             invocations, input_files_arg, source_files, include_dirs,
-            total_seen, output_limited, _MAX_OUTPUT_BYTES,
+            total_seen, output_limited, _MAX_OUTPUT_BYTES, cwd=cwd,
         )
         return 1, err_msg
 
@@ -209,6 +209,7 @@ def _run(
         invocations, input_files_arg, source_files, include_dirs,
         total_seen, output_limited, _MAX_OUTPUT_BYTES,
         CLEANUP_LIMITATION if (timed_out or interrupted) and os.name == "posix" else None,
+        cwd=cwd,
     )
     return rc, raw_log
 
@@ -263,6 +264,7 @@ def _record_invocation_for_run(
     output_limited: bool,
     limit_bytes: Optional[int],
     cleanup_limitation: Optional[str] = None,
+    cwd: Optional[str] = None,
 ) -> None:
     """Append a :class:`~processor_discover.core.api.CandidateInvocationRecord`."""
     from ..core.api import CandidateInvocationRecord
@@ -274,6 +276,7 @@ def _record_invocation_for_run(
             command=cmd[0] if cmd else "",
             argv=list(cmd),
             replay_argv=_make_replay_argv(cmd),
+            cwd=cwd,
             input_files=input_files,
             source_files=list(source_files) if source_files else [],
             include_dirs=list(include_dirs) if include_dirs else [],

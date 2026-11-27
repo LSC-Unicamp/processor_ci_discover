@@ -3,6 +3,7 @@ and invocation-id stability."""
 
 import json
 import shutil
+import subprocess
 from hashlib import sha256
 from pathlib import Path
 from unittest.mock import patch
@@ -315,15 +316,24 @@ def test_replay_argv_replaces_workdir_placeholder(tmp_path):
     assert "--workdir=__WORKDIR__" in rec.replay_argv
 
 
-@pytest.mark.skipif(shutil.which("ghdl") is None, reason="GHDL is unavailable")
 def test_real_ghdl_replay_and_ordered_invocations_across_roots(tmp_path):
+    fixture = Path(__file__).parent / "fixtures/phase2a_ghdl/CpuCore.vhd"
+    fixture_bytes = fixture.read_bytes()
+    assert sha256(fixture_bytes).hexdigest() == "68007ba9d92393be3fd4c902e32afa1a2f3c5c210a7634aca642b0eb01a3d2f0"
+    ghdl = shutil.which("ghdl")
+    if ghdl is None:
+        pytest.skip("GHDL is unavailable on PATH")
+    version = subprocess.run([ghdl, "--version"], capture_output=True, text=True, timeout=30, check=True).stdout.splitlines()[0]
+    if version != "GHDL 6.0.0 (tarball) [Dunoon edition]":
+        pytest.skip(f"GHDL version mismatch: {version}")
+
     reports = []
+    repos = []
     for name in ("first", "second"):
         repo = tmp_path / name / "repo"
         repo.mkdir(parents=True)
-        (repo / "CpuCore.vhd").write_text(
-            "entity CpuCore is end entity; architecture rtl of CpuCore is begin end architecture;\n"
-        )
+        (repo / "CpuCore.vhd").write_bytes(fixture_bytes)
+        repos.append(repo)
         output = tmp_path / name / "out"
         generate_processor_config(
             "https://example.invalid/demo.git", str(output),
@@ -331,20 +341,47 @@ def test_real_ghdl_replay_and_ordered_invocations_across_roots(tmp_path):
         )
         reports.append(json.loads((output / "discovery/demo/report.json").read_text()))
 
-    for report in reports:
+    for repo, report in zip(repos, reports):
         candidate = report["candidates"][0]
+        assert candidate["status"] == "compilation_success"
+        assert candidate["files"] == ["CpuCore.vhd"]
         invocations = candidate["invocations"]
         assert [entry["invocation_index"] for entry in invocations] == [1, 2]
         assert [entry["argv"][1] for entry in invocations] == ["-a", "-e"]
         assert len({entry["invocation_id"] for entry in invocations}) == 2
         for entry in invocations:
-            assert "CpuCore.vhd" in entry["input_files"]
-            assert "CpuCore.vhd" in entry["source_files"]
+            assert entry["input_files"] == ["CpuCore.vhd"]
+            assert entry["source_files"] == ["CpuCore.vhd"]
             assert any(arg.startswith("--workdir=") and "ghdl_work_" in arg for arg in entry["argv"])
             assert "--workdir=__WORKDIR__" in entry["replay_argv"]
+            workdir_arg = next(arg for arg in entry["argv"] if arg.startswith("--workdir="))
+            assert entry["replay_argv"] == [
+                "--workdir=__WORKDIR__" if arg == workdir_arg else arg
+                for arg in entry["argv"]
+            ]
+            assert entry["cwd"] == str(repo)
+            assert entry["outcome"] == "success" and entry["exit_code"] == 0
+            assert [sha256((repo / path).read_bytes()).hexdigest() for path in entry["source_files"]] == [sha256(fixture_bytes).hexdigest()]
+    first, second = (report["candidates"][0] for report in reports)
+    assert first["candidate_id"] == second["candidate_id"]
+    assert first["extra_flags"] == second["extra_flags"]
+    for left, right in zip(first["invocations"], second["invocations"]):
+        for field in ("replay_argv", "input_files", "source_files", "include_dirs", "invocation_index", "invocation_id", "outcome", "exit_code", "raw_log"):
+            assert left[field] == right[field], field
     assert [entry["invocation_id"] for entry in reports[0]["candidates"][0]["invocations"]] == [
         entry["invocation_id"] for entry in reports[1]["candidates"][0]["invocations"]
     ]
+
+    replay_workdir = repos[1] / "fresh_replay_work"
+    replay_workdir.mkdir()
+    for entry in second["invocations"]:
+        replay_argv = [
+            f"--workdir={replay_workdir}" if arg == "--workdir=__WORKDIR__" else arg
+            for arg in entry["replay_argv"]
+        ]
+        result = subprocess.run(replay_argv, cwd=repos[1], capture_output=True, text=True, timeout=60)
+        assert result.returncode == entry["exit_code"] == 0
+        assert result.stdout + result.stderr == entry["raw_log"]
 
 
 def test_invocation_id_stable_for_same_replay_argv():
