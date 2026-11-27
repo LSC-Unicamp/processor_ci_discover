@@ -70,7 +70,7 @@ def compute_candidate_id(
 # The third element mirrors the ``_WORKDIR_RE`` compiled pattern in
 # ``ghdl_runner.py`` so that both modules stay in sync.
 _WORKDIR_PATTERNS: list[tuple[str, str, str]] = [
-    (r"^--workdir=.+", "--workdir=__WORKDIR__", r"^--workdir=.+"),
+    (r"^--workdir=.*?ghdl_work_.+", "--workdir=__WORKDIR__", r"^--workdir=.*?ghdl_work_.+"),
 ]
 
 
