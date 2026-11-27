@@ -1,6 +1,6 @@
 # Discover project progress checklist
 
-Snapshot: 2026-11-27, accepted implementation through `c1d3bcc`. Source of scope: [Roadmap](../Roadmap.md), [Phase 2 plan](phase2-implementation-plan.md), [later-phase plan](remaining-implementation-plan.md), and [coordination evidence](coordination-state.md). The latest broad milestone baseline recorded by the supervisor is 324 passing tests at `5a2e35c`; later focused checks are listed in coordination.
+Snapshot: 2026-11-27, accepted implementation through `87a227c`. Source of scope: [Roadmap](../Roadmap.md), [Phase 2 plan](phase2-implementation-plan.md), [later-phase plan](remaining-implementation-plan.md), and [coordination evidence](coordination-state.md). The latest Phase 2C checkpoint is 372 passing tests and 1 skipped on the corrected tree; focused checks are listed in coordination.
 
 **How to read and maintain this:** `[x]` means the stated, narrow result was accepted at the cited commit. `[ ]` means its acceptance gate remains open, even if some code or tests exist. A checked sub-item never checks its parent phase automatically. After each accepted implementation/feature commit, the Discover supervisor updates the affected item, commit evidence, remaining gate and snapshot HEAD. Use focused feature validation under [testing policy v3](/home/gabcro/Code/Processor_CI/coordination/testing-policy-v3.md); update milestone status only after its full acceptance criteria pass. Do not check an item from worker self-report alone. Keep Inspector outside this work.
 
@@ -47,14 +47,14 @@ Snapshot: 2026-11-27, accepted implementation through `c1d3bcc`. Source of scope
 - [x] Bind recognized diagnostics to finalized candidate and invocation IDs with bounded source context, evidence-based severity/location and recovery class; retain unknown error lines. `93c73e5`, `01c96d6` and prior binding/context commits.
 - [x] Validate real failed Verilator and GHDL saved reports against report schema v1 and audit malformed, summary and vendor-name false positives. `93c73e5`, `01c96d6`; focused adapter, source-boundary and integration command passed 85 tests after correction. This closes frozen Phase 2B.
 
-## Phase 2C — lifecycle and resource bounds (in progress)
+## Phase 2C — lifecycle and resource bounds (complete)
 
 - [x] Enforce per-command HDL timeout and process-group cleanup, including descendants retaining stdout after the leader exits. `7cbc713`.
 - [x] Bound GHDL and Verilator streamed stdout to 1 MiB with prefix/tail evidence and report-schema `output_limit` plus streamed byte counts. `bf4ff1a`, `76c1a46` and coordination review.
 - [x] Bound HDL validation calls, including Verilator dependency probes, by one monotonic run deadline; count attempted distinct tops, retain earlier successful candidates, and save schema-valid stop evidence without inventing unlaunched invocations or publishing an unvalidated config. `d7017fa`, `8b864fc`; 120 focused tests passed on the corrected integration tree, followed by 52 and 10 passing checks after final refinements.
 - [x] Bound Bender and FuseSoC preparation, Chisel and Bluespec generation, and generated RTL lint by the remaining run budget; record actual timeouts and skipped no-launch commands, and prevent a stopped preparation from promoting an unvalidated generated config. `df07d52`, `5ce16b8`, `c1d3bcc`; 34 focused producer, generator and handoff tests passed after correction.
-- [ ] Add remaining memory/CPU/output-resource policies and exact stop-reason semantics for interrupted or detached descendants; prove no unvalidated config is published.
-- [ ] Complete Phase 2C feature validation before declaring resource-bounded discovery.
+- [x] Bound HDL children by CPU and address-space limits; classify supported exhaustion evidence as inconclusive `resource_limit`, record child setup failure as `unavailable`, and report the process-group cleanup limitation for detached sessions on timeout/interruption. `d1e390f`, `87a227c`; four focused subprocess cases plus narrow correction regressions passed.
+- [x] Complete the frozen Phase 2C lifecycle checkpoint: bounded real GHDL invocation, schema-valid stopped report with no usable config, focused runner/report checks, and full suite of 372 passed and 1 skipped on the corrected tree. `d1e390f`, `87a227c`; exact commands and limits are in coordination state. Detached-session termination remains explicitly unverified, as allowed by the original contract.
 
 ## Phase 2D — repository execution isolation (in progress)
 
