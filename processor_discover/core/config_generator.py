@@ -755,6 +755,13 @@ def try_incremental_approach(
                             invocations=invocations,
                         )
                     )
+                    candidate = context.candidates[-1]
+                    for invocation in candidate.invocations:
+                        if invocation.outcome not in ("success", "skipped") and invocation.raw_log:
+                            candidate.diagnostics.extend(build_verilator_diagnostics(
+                                invocation.raw_log, candidate.candidate_id,
+                                invocation.invocation_id, repo_root=repo_root,
+                            ))
             # Record the first successful candidate and continue trying
             # remaining heuristic candidates before returning (Blocker 1).
             if first_success is None:
@@ -815,16 +822,17 @@ def try_incremental_approach(
                             invocations=invocations,
                         )
                     )
-                    # Build structured diagnostics from the Verilator log.
-                    if log:
-                        last_inv_id = ""
-                        if invocations and len(invocations) > 0:
-                            last_inv_id = invocations[-1].invocation_id
-                        context.candidates[-1].diagnostics = build_verilator_diagnostics(
-                            log,
-                            candidate_id=context.candidates[-1].candidate_id,
-                            invocation_id=last_inv_id,
-                            repo_root=repo_root,
+                    # Each raw log belongs to one call, including recovery retries.
+                    candidate = context.candidates[-1]
+                    for invocation in candidate.invocations:
+                        if invocation.outcome not in ("success", "skipped") and invocation.raw_log:
+                            candidate.diagnostics.extend(build_verilator_diagnostics(
+                                invocation.raw_log, candidate.candidate_id,
+                                invocation.invocation_id, repo_root=repo_root,
+                            ))
+                    if not candidate.invocations and log:
+                        candidate.diagnostics = build_verilator_diagnostics(
+                            log, candidate.candidate_id, "", repo_root=repo_root,
                         )
 
             # Save the failed config to candidates/ directory

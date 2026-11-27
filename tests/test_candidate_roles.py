@@ -1,7 +1,7 @@
 from pathlib import Path
 from unittest.mock import patch
 
-from processor_discover.core.api import RunContext
+from processor_discover.core.api import CandidateInvocationRecord, RunContext
 from processor_discover.core.config_generator import try_incremental_approach
 
 
@@ -109,3 +109,40 @@ def test_each_failed_verilator_candidate_keeps_its_source_set_and_log(tmp_path):
     assert len({candidate.log_path for candidate in context.candidates}) == 2
     for candidate in context.candidates:
         assert candidate.top_module in Path(candidate.log_path).read_text()
+
+
+def test_verilator_retry_diagnostics_bind_to_producing_calls(tmp_path):
+    (tmp_path / "core.sv").write_text("module CpuCore; endmodule\n")
+    context = RunContext(repo_root=tmp_path, repo_name="demo")
+    logs = [
+        "%Error: core.sv:1:1: first syntax error\nerror: unusual first detail",
+        "%Error: core.sv:1:2: second syntax error",
+    ]
+
+    def failed_attempt(**kwargs):
+        for log in logs:
+            kwargs["invocations"].append(CandidateInvocationRecord(
+                command="verilator", argv=["verilator", "--lint-only", "core.sv"],
+                raw_log=log, exit_code=1, outcome="failure",
+            ))
+        return 1, logs[-1], ["core.sv"], set(), ["verilator", "--lint-only", "core.sv"]
+
+    with patch("processor_discover.core.config_generator.verilator_incremental", side_effect=failed_attempt):
+        try_incremental_approach(
+            str(tmp_path), "demo", ["CpuCore"], [("CpuCore", "core.sv")],
+            {"CpuCore": []}, context=context,
+        )
+
+    candidate = context.candidates[0]
+    assert [call.invocation_index for call in candidate.invocations] == [1, 2]
+    assert [diag.invocation_id for diag in candidate.diagnostics] == [
+        candidate.invocations[0].invocation_id,
+        candidate.invocations[0].invocation_id,
+        candidate.invocations[1].invocation_id,
+    ]
+    assert candidate.invocations[0].invocation_id != candidate.invocations[1].invocation_id
+    assert [diag.category for diag in candidate.diagnostics] == [
+        "syntax_error", "unknown", "syntax_error",
+    ]
+    assert all(diag.candidate_id == candidate.candidate_id for diag in candidate.diagnostics)
+    assert all(diag.source_context == "module CpuCore; endmodule" for diag in candidate.diagnostics if diag.file)
