@@ -1,7 +1,7 @@
 from pathlib import Path
 from unittest.mock import patch
 
-from processor_discover.core.api import RunContext
+from processor_discover.core.api import CandidateInvocationRecord, RunContext
 from processor_discover.runners.ghdl_runner import incremental_compilation
 
 
@@ -66,6 +66,51 @@ def test_ghdl_no_success_preserves_each_failure(tmp_path):
     assert len(context.candidates) == 2
     assert all(candidate.status == "failure" for candidate in context.candidates)
     assert len(list((tmp_path / "configs/discovery/demo/candidates").glob("*.json"))) == 2
+
+
+def test_ghdl_diagnostics_bind_to_each_analyze_retry_and_elaboration(tmp_path):
+    source = tmp_path / "CpuCore.vhd"
+    source.write_text("entity CpuCore is end entity;\n")
+    context = RunContext(repo_root=tmp_path, repo_name="demo")
+    logs = [
+        'CpuCore.vhd:1:1:error: no declaration for "first"',
+        'CpuCore.vhd:1:2:error: syntax error near retry',
+        'error: malformed elaboration diagnostic',
+    ]
+
+    def compile_attempt(_root, _repo, _top, *_args, **kwargs):
+        calls = kwargs["invocations"]
+        for argv, log in zip((
+            ["ghdl", "-a", "CpuCore.vhd"],
+            ["ghdl", "-a", "CpuCore.vhd"],
+            ["ghdl", "-e", "CpuCore"],
+        ), logs):
+            calls.append(CandidateInvocationRecord(
+                command="ghdl", argv=argv, raw_log=log,
+                outcome="failure", exit_code=1,
+            ))
+        return 1, logs[-1], ["CpuCore.vhd"], [], ["ghdl", "-e", "CpuCore"]
+
+    with patch("processor_discover.runners.ghdl_runner.compile_incremental", side_effect=compile_attempt):
+        incremental_compilation(
+            str(tmp_path), "demo", ["CpuCore"], [("CpuCore", "CpuCore.vhd")],
+            context=context,
+        )
+
+    candidate = context.candidates[0]
+    assert [inv.invocation_index for inv in candidate.invocations] == [1, 2, 3]
+    assert [diag.invocation_id for diag in candidate.diagnostics] == [
+        inv.invocation_id for inv in candidate.invocations
+    ]
+    assert [diag.raw_message for diag in candidate.diagnostics] == [
+        logs[0], logs[1], logs[-1],
+    ]
+    assert [diag.category for diag in candidate.diagnostics] == [
+        "missing_entity", "syntax_error", "unknown",
+    ]
+    assert candidate.diagnostics[-1].recovery_class == "none"
+    assert all(diag.candidate_id == candidate.candidate_id for diag in candidate.diagnostics)
+    assert candidate.diagnostics[0].source_context == source.read_text().strip()
 
 
 def test_missing_requested_vhdl_entity_has_partial_result(tmp_path):

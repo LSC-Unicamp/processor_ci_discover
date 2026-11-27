@@ -49,4 +49,9 @@ def test_real_ghdl_failure_preserves_source_set_and_log(tmp_path):
     assert failed["files"] == ["CpuCore.vhd"]
     assert failed["compile_command"][:2] == ["ghdl", "-a"]
     assert "error" in Path(failed["log_file"]).read_text().lower()
+    assert failed["diagnostics"]
+    assert all(
+        diagnostic["invocation_id"] == failed["invocations"][0]["invocation_id"]
+        for diagnostic in failed["diagnostics"]
+    )
     assert not (output / "demo.json").exists()

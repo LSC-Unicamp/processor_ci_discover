@@ -1443,7 +1443,7 @@ def compile_incremental(
 # GHDL diagnostic adapter
 # ---------------------------------------------------------------------------
 
-_GHDL_ERROR_RE = re.compile(r"^(\S+\.vhd?):(\d+):(\d+):error:\s*(.*)$")
+_GHDL_ERROR_RE = re.compile(r"^(\S+\.vhdl?):(\d+):(\d+):error:\s*(.*)$")
 
 
 def _classify_ghdl_category(message: str) -> str:
@@ -1589,9 +1589,10 @@ def build_ghdl_diagnostics(
         file, line_num, col_num = _parse_ghdl_error_location(stripped)
         if file and line_num is not None:
             # Extract message after "error: "
-            msg_match = re.search(r"^\S+:\d+:\d+:error:\s*(.*)$", stripped)
-            raw_message = msg_match.group(1) if msg_match else stripped
-            category = _classify_ghdl_category(raw_message)
+            msg_match = _GHDL_ERROR_RE.match(stripped)
+            message = msg_match.group(4) if msg_match else stripped
+            raw_message = stripped
+            category = _classify_ghdl_category(message)
             recovery = _classify_ghdl_recovery(category)
             source_ctx = _extract_ghdl_source_context(log_text, file, line_num, repo_root)
 
@@ -1666,6 +1667,23 @@ def build_ghdl_diagnostics(
                 recovery_class=recovery,
             ))
 
+    return diagnostics
+
+
+def _diagnostics_for_invocations(candidate: CandidateResult, repo_root: str) -> List[DiagnosticRecord]:
+    """Parse each captured GHDL output with the ID of its producing call.
+
+    Invocation IDs are finalized by CandidateResult.__post_init__, so this
+    must run after constructing the candidate. Repeated messages from retries
+    remain separate evidence because each call has a distinct invocation ID.
+    """
+    diagnostics: List[DiagnosticRecord] = []
+    for invocation in candidate.invocations:
+        if invocation.raw_log:
+            diagnostics.extend(build_ghdl_diagnostics(
+                invocation.raw_log, candidate.candidate_id,
+                invocation.invocation_id, repo_root,
+            ))
     return diagnostics
 
 
@@ -1938,17 +1956,9 @@ def incremental_compilation(
                     invocations=list(candidate_invocations),
                 )
             )
-            # Build structured diagnostics from the GHDL log.
-            if log:
-                last_inv_id = ""
-                if candidate_invocations and len(candidate_invocations) > 0:
-                    last_inv_id = candidate_invocations[-1].invocation_id
-                context.candidates[-1].diagnostics = build_ghdl_diagnostics(
-                    log,
-                    candidate_id=context.candidates[-1].candidate_id,
-                    invocation_id=last_inv_id,
-                    repo_root=repo_root,
-                )
+            context.candidates[-1].diagnostics = _diagnostics_for_invocations(
+                context.candidates[-1], repo_root,
+            )
             if context.config_path:
                 from ..core.config import save_failed_candidate_config
                 from ..core.output import create_output_json
