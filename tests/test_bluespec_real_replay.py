@@ -1,0 +1,75 @@
+"""Real BSC replay fixture; requires the pinned compiler and matching GHC runtime."""
+
+import json
+import shutil
+import subprocess
+import tempfile
+from hashlib import sha256
+from pathlib import Path
+
+import jsonschema
+import pytest
+
+from processor_discover.core.config_generator import generate_processor_config
+from processor_discover.core.preparation_execution import run_preparation_command
+
+
+FIXTURE = Path(__file__).parent / "fixtures/phase2a_bsc/Top.bsv"
+VERSION_PIN = "2026.07"
+FIXTURE_SHA256 = "36dda6599dffcefcb38321fb474869ab29b45c6ca85da24c16138aa35fc5d30d"
+
+
+def test_bsc_saved_command_replays_across_roots(tmp_path):
+    assert sha256(FIXTURE.read_bytes()).hexdigest() == FIXTURE_SHA256
+    bsc = shutil.which("bsc")
+    if bsc is None:
+        pytest.skip("BSC executable unavailable")
+    version = subprocess.run([bsc, "-version"], capture_output=True, text=True, timeout=5)
+    version_text = version.stdout + version.stderr
+    if version.returncode != 0:
+        pytest.skip(f"BSC runtime unavailable: {version_text.strip()[:300]}")
+    if VERSION_PIN not in version_text:
+        pytest.skip(f"BSC version differs from {VERSION_PIN}: {version_text.strip()[:150]}")
+
+    schema = json.loads((Path(__file__).resolve().parents[1] / "schemas/report-schema-v1.json").read_text())
+    reports = []
+    roots = []
+    for name in ("alpha", "beta"):
+        repo = tmp_path / name / "repo"
+        repo.mkdir(parents=True)
+        (repo / "Top.bsv").write_bytes(FIXTURE.read_bytes())
+        output = tmp_path / name / "out"
+        output.mkdir()
+        generate_processor_config("https://example.invalid/demo", str(output),
+                                  local_repo=str(repo), core_name="demo",
+                                  add_to_config=False, max_candidates=2)
+        report = json.loads((output / "discovery/demo/report.json").read_text())
+        jsonschema.validate(report, schema)
+        reports.append(report)
+        roots.append(repo)
+
+    a, b = reports
+    assert a["report_id"] == b["report_id"]
+    assert a["provenance"]["source_digests"] == b["provenance"]["source_digests"]
+    assert b["provenance"]["source_digests"]["Top.bsv"] == FIXTURE_SHA256
+    ca, cb = a["candidates"][0], b["candidates"][0]
+    assert ca["candidate_id"] == cb["candidate_id"]
+    ia = [item for item in ca["invocations"] if item["command"] == "bsc"]
+    ib = [item for item in cb["invocations"] if item["command"] == "bsc"]
+    assert ia and len(ia) == len(ib)
+    assert [item["invocation_id"] for item in ia] == [item["invocation_id"] for item in ib]
+    assert [item["replay_argv"] for item in ia] == [item["replay_argv"] for item in ib]
+    saved = ib[-1]
+    assert saved["outcome"] == "success" and saved["isolation_mode"] == "bubblewrap"
+    digest = saved["artifact_digests"]["mkTop.v"]
+    assert digest == sha256((roots[1] / "mkTop.v").read_bytes()).hexdigest()
+
+    with tempfile.TemporaryDirectory(prefix="dbr-") as temporary:
+        scratch = Path(temporary) / "source"
+        shutil.copytree(roots[1], scratch)
+        (scratch / "mkTop.v").unlink()
+        replay = run_preparation_command(saved["replay_argv"], roots[1],
+                                         tmp_path / "beta/out", scratch,
+                                         timeout_seconds=30, output_limit_bytes=1024 * 1024)
+        assert replay.sandbox_started and replay.outcome == "success" and replay.exit_code == 0
+        assert sha256((scratch / "mkTop.v").read_bytes()).hexdigest() == digest
