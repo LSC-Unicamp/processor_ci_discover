@@ -284,6 +284,8 @@ class DiagnosticRecord:
         ``undefined_macro``, ``tool_failure``, ``unknown``,
         ``source_ordering``, ``parameter_port_mismatch``,
         ``unsupported_language_construct``, ``vendor_ip_dependency``.
+    severity : str
+        Tool-evidenced ``error`` or ``warning``, otherwise ``unknown``.
     raw_message : str
         The original error / warning line emitted by the tool.
     candidate_id : str
@@ -318,6 +320,7 @@ class DiagnosticRecord:
     column: Optional[int] = None
     source_context: Optional[str] = None
     recovery_class: str = "none"
+    severity: str = "unknown"
 
     def __post_init__(self) -> None:
         if self.source_context and len(self.source_context) > SOURCE_CONTEXT_MAX:
@@ -331,6 +334,7 @@ class DiagnosticRecord:
     def to_dict(self) -> Dict[str, Any]:
         return {
             "category": self.category,
+            "severity": self.severity,
             "raw_message": self.raw_message,
             "candidate_id": self.candidate_id,
             "invocation_id": self.invocation_id,

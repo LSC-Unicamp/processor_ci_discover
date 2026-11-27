@@ -49,6 +49,16 @@ def test_real_ghdl_failure_preserves_source_set_and_log(tmp_path):
     assert failed["files"] == ["CpuCore.vhd"]
     assert failed["compile_command"][:2] == ["ghdl", "-a"]
     assert "error" in Path(failed["log_file"]).read_text().lower()
+    from jsonschema import validate
+    schema = json.loads(Path("schemas/report-schema-v1.json").read_text())
+    validate(report, schema)
+    assert failed["diagnostics"]
+    invocation_ids = {item["invocation_id"] for item in failed["invocations"]}
+    assert all(d["candidate_id"] == failed["candidate_id"] and
+               d["invocation_id"] in invocation_ids and
+               d["severity"] in ("error", "warning", "unknown")
+               for d in failed["diagnostics"])
+    assert any(d["severity"] == "error" for d in failed["diagnostics"])
     assert failed["diagnostics"]
     assert all(
         diagnostic["invocation_id"] == failed["invocations"][0]["invocation_id"]

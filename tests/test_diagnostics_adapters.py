@@ -766,3 +766,31 @@ def test_ghdl_real_failure_fixture(tmp_path):
         assert d.candidate_id == _CANDIDATE_ID
         assert d.invocation_id == _INVOCATION_ID
         assert d.raw_message
+
+
+def test_severity_evidence_and_vendor_false_positives():
+    v = build_verilator_diagnostics(
+        "%Warning-WIDTH: core.sv:2:3: port width mismatch\n"
+        "%Error: core.sv:4:1: syntax error\n"
+        "module xilinx_pcie instantiated\n"
+        "error malformed detail\n"
+        "%Error: Exiting due to 1 error(s)", _CANDIDATE_ID, _INVOCATION_ID)
+    assert [d.severity for d in v] == ["warning", "error", "unknown"]
+    assert all(d.category != "vendor_ip_dependency" for d in v)
+    assert v[-1].file is None and v[-1].line is None
+    g = build_ghdl_diagnostics(
+        "core.vhd:2:3:warning: unused signal\n"
+        "core.vhd:4:1:error: syntax error\n"
+        "error: malformed detail\n"
+        "info: compiling xilinx_pcie", _CANDIDATE_ID, _INVOCATION_ID)
+    assert [d.severity for d in g] == ["warning", "error", "error"]
+    assert g[-1].file is None and g[-1].line is None
+
+
+def test_severity_schema_accepts_old_record():
+    import jsonschema
+    from pathlib import Path
+    schema = json.loads(Path("schemas/report-schema-v1.json").read_text())
+    old = {"category": "unknown", "raw_message": "error: malformed", "recovery_class": "none"}
+    jsonschema.validate(old, schema["definitions"]["diagnostic_record"])
+    jsonschema.validate({**old, "severity": "unknown"}, schema["definitions"]["diagnostic_record"])

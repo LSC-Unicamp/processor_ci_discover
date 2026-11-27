@@ -1466,7 +1466,7 @@ def compile_incremental(
 # GHDL diagnostic adapter
 # ---------------------------------------------------------------------------
 
-_GHDL_ERROR_RE = re.compile(r"^(\S+\.vhdl?):(\d+):(\d+):error:\s*(.*)$")
+_GHDL_ERROR_RE = re.compile(r"^(\S+\.vhdl?):(\d+):(\d+):(error|warning):\s*(.*)$", re.I)
 
 
 def _classify_ghdl_category(message: str) -> str:
@@ -1513,7 +1513,7 @@ def _classify_ghdl_recovery(category: str) -> str:
 def _parse_ghdl_error_location(line: str):
     """Extract (file, line, col) from a GHDL error line.
 
-    Format: file.vhd:line:col:error: message
+    Format: file.vhd:line:col:(error|warning): message
     Returns (file, line, col) where line/col are ints or None.
     """
     m = _GHDL_ERROR_RE.match(line)
@@ -1596,6 +1596,7 @@ def build_ghdl_diagnostics(
             seen.add(key)
             diagnostics.append(DiagnosticRecord(
                 category="tool_failure",
+                severity="unknown",
                 raw_message=log_text.strip()[:1024],
                 candidate_id=candidate_id,
                 invocation_id=invocation_id,
@@ -1608,12 +1609,12 @@ def build_ghdl_diagnostics(
         if not stripped:
             continue
 
-        # Parse structured GHDL errors: file.vhd:line:col:error: message
+        # Parse structured GHDL errors and warnings with source positions
         file, line_num, col_num = _parse_ghdl_error_location(stripped)
         if file and line_num is not None:
-            # Extract message after "error: "
+            # Extract message after the severity marker
             msg_match = _GHDL_ERROR_RE.match(stripped)
-            message = msg_match.group(4) if msg_match else stripped
+            message = msg_match.group(5) if msg_match else stripped
             raw_message = stripped
             category = _classify_ghdl_category(message)
             recovery = _classify_ghdl_recovery(category)
@@ -1624,6 +1625,7 @@ def build_ghdl_diagnostics(
                 seen.add(key)
                 diagnostics.append(DiagnosticRecord(
                     category=category,
+                    severity=msg_match.group(4).lower(),
                     raw_message=raw_message,
                     candidate_id=candidate_id,
                     invocation_id=invocation_id,
@@ -1649,6 +1651,7 @@ def build_ghdl_diagnostics(
                 diagnostics.append(DiagnosticRecord(
                     category="source_ordering",
                     raw_message=stripped,
+                    severity="error" if re.search(r"(?:^|:)\s*error\s*:", stripped, re.I) else "unknown",
                     candidate_id=candidate_id,
                     invocation_id=invocation_id,
                     file=file,
@@ -1660,14 +1663,15 @@ def build_ghdl_diagnostics(
             continue
 
         # Vendor IP dependency — only on error-context lines
-        if (re.search(r"(?:intel|xilinx|altera|nvidia|quartus|vivado|ip_core|aldec)", lower_stripped)
-                and any(kw in lower_stripped for kw in ("error", "not found", "missing", "undefined", "no declaration"))):
+        if (re.search(r"[\"']\S*(?:intel|xilinx|altera|nvidia|quartus|vivado|ip_core|aldec)\S*[\"']", lower_stripped)
+                and any(kw in lower_stripped for kw in ("not found", "missing", "undefined", "no declaration"))):
             key = ("vendor_ip_dependency", None, None, None, stripped)
             if key not in seen:
                 seen.add(key)
                 diagnostics.append(DiagnosticRecord(
                     category="vendor_ip_dependency",
                     raw_message=stripped,
+                    severity="error" if re.search(r"(?:^|:)\s*error\s*:", stripped, re.I) else "unknown",
                     candidate_id=candidate_id,
                     invocation_id=invocation_id,
                     recovery_class="fallback",
@@ -1685,6 +1689,7 @@ def build_ghdl_diagnostics(
             diagnostics.append(DiagnosticRecord(
                 category="unknown",
                 raw_message=stripped,
+                severity="error" if re.search(r"(?:^|:)\s*error\s*:", stripped, re.I) else "unknown",
                 candidate_id=candidate_id,
                 invocation_id=invocation_id,
                 recovery_class=recovery,

@@ -2068,6 +2068,7 @@ def build_verilator_diagnostics(
             seen.add(key)
             diagnostics.append(DiagnosticRecord(
                 category="tool_failure",
+                severity="unknown",
                 raw_message=log_text.strip()[:1024],
                 candidate_id=candidate_id,
                 invocation_id=invocation_id,
@@ -2081,15 +2082,17 @@ def build_verilator_diagnostics(
         if not stripped:
             continue
 
+        explicit_severity = re.match(r"^%+(Error|Warning)(?:-[A-Za-z0-9_]+)?\s*:", stripped)
+        severity = explicit_severity.group(1).lower() if explicit_severity else "unknown"
+
         # Match %Error lines (including %Error-CODE: variants)
-        if (
-            bool(re.search(r"%Error(?:-\w+)?\s*:", stripped))
-            or ("%Warning:" in stripped and "error" in stripped.lower())
-        ):
+        if explicit_severity:
             if "Location of original declaration" in stripped:
                 continue  # Skip location reference lines
 
             category = _classify_verilator_category(stripped, repo_root)
+            if severity == "warning" and category == "unknown":
+                continue
             # Skip boilerplate / summary lines, but retain unknown tool errors.
             if category == "unknown":
                 if any(token in stripped.lower() for token in (
@@ -2107,6 +2110,7 @@ def build_verilator_diagnostics(
                 seen.add(key)
                 diagnostics.append(DiagnosticRecord(
                     category=category,
+                    severity=severity,
                     raw_message=stripped,
                     candidate_id=candidate_id,
                     invocation_id=invocation_id,
@@ -2132,6 +2136,7 @@ def build_verilator_diagnostics(
                 diagnostics.append(DiagnosticRecord(
                     category="missing_module",
                     raw_message=stripped,
+                    severity="unknown",
                     candidate_id=candidate_id,
                     invocation_id=invocation_id,
                     recovery_class="auto_add_file",
@@ -2151,6 +2156,7 @@ def build_verilator_diagnostics(
                 diagnostics.append(DiagnosticRecord(
                     category="missing_package",
                     raw_message=stripped,
+                    severity="unknown",
                     candidate_id=candidate_id,
                     invocation_id=invocation_id,
                     recovery_class="auto_add_file",
@@ -2170,6 +2176,7 @@ def build_verilator_diagnostics(
                 diagnostics.append(DiagnosticRecord(
                     category="missing_include",
                     raw_message=stripped,
+                    severity="unknown",
                     candidate_id=candidate_id,
                     invocation_id=invocation_id,
                     recovery_class="auto_add_include_dir",
@@ -2189,6 +2196,7 @@ def build_verilator_diagnostics(
                 diagnostics.append(DiagnosticRecord(
                     category="undefined_macro",
                     raw_message=stripped,
+                    severity="unknown",
                     candidate_id=candidate_id,
                     invocation_id=invocation_id,
                     recovery_class="auto_define",
@@ -2209,6 +2217,7 @@ def build_verilator_diagnostics(
                 diagnostics.append(DiagnosticRecord(
                     category=cat,
                     raw_message=stripped,
+                    severity="unknown",
                     candidate_id=candidate_id,
                     invocation_id=invocation_id,
                     file=file,
@@ -2229,6 +2238,7 @@ def build_verilator_diagnostics(
                 diagnostics.append(DiagnosticRecord(
                     category="source_ordering",
                     raw_message=stripped,
+                    severity="unknown",
                     candidate_id=candidate_id,
                     invocation_id=invocation_id,
                     file=file,
@@ -2250,6 +2260,7 @@ def build_verilator_diagnostics(
                 diagnostics.append(DiagnosticRecord(
                     category="parameter_port_mismatch",
                     raw_message=stripped,
+                    severity="unknown",
                     candidate_id=candidate_id,
                     invocation_id=invocation_id,
                     file=file,
@@ -2273,6 +2284,7 @@ def build_verilator_diagnostics(
                 diagnostics.append(DiagnosticRecord(
                     category=cat,
                     raw_message=stripped,
+                    severity="unknown",
                     candidate_id=candidate_id,
                     invocation_id=invocation_id,
                     file=file,
@@ -2288,7 +2300,7 @@ def build_verilator_diagnostics(
             r"(?:file|module|reference|instance)\s+(?:contains|for|in)?\s*['\"]?(\S*(?:intel|xilinx|altera|nvidia|quartus|vivado|ip_core)\S*)['\"]?",
             stripped.lower(),
         )
-        if vendor_m:
+        if vendor_m and any(token in stripped.lower() for token in ("not found", "missing", "cannot find", "can't resolve", "no declaration", "undefined")):
             vendor_name = vendor_m.group(1)
             key = ("vendor_ip_dependency", vendor_name, None, None, stripped)
             if key not in seen:
@@ -2296,6 +2308,7 @@ def build_verilator_diagnostics(
                 diagnostics.append(DiagnosticRecord(
                     category="vendor_ip_dependency",
                     raw_message=stripped,
+                    severity="unknown",
                     candidate_id=candidate_id,
                     invocation_id=invocation_id,
                     recovery_class="fallback",
@@ -2311,7 +2324,7 @@ def build_verilator_diagnostics(
         )):
             file, line_num, col_num = _parse_verilator_error_location(stripped, repo_root)
             diagnostics.append(DiagnosticRecord(
-                category="unknown", raw_message=stripped,
+                category="unknown", raw_message=stripped, severity="unknown",
                 candidate_id=candidate_id, invocation_id=invocation_id,
                 file=file, line=line_num, column=col_num,
                 source_context=_extract_source_context(log_text, file, line_num, repo_root),

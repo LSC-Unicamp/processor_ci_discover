@@ -266,6 +266,11 @@
           "type": "string",
           "description": "Original error/warning line from the tool."
         },
+        "severity": {
+          "type": "string",
+          "enum": ["error", "warning", "unknown"],
+          "description": "Severity established by the tool line; optional for older reports."
+        },
         "candidate_id": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",
