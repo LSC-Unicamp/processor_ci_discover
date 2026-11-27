@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
 from hashlib import sha256
 import re
+import time
 from pathlib import Path
 from typing import List, Optional, Dict, Any
 
@@ -482,6 +483,8 @@ class DiscoveryReport:
     output_json: Optional[Dict[str, Any]] = None
     provenance: Dict[str, Any] = field(default_factory=dict)
     preparation_invocations: List[CandidateInvocationRecord] = field(default_factory=list)
+    stop_reason: str = "none"
+    untried_candidates: List[Dict[str, str]] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         import json
@@ -509,6 +512,8 @@ class DiscoveryReport:
             "output_json": self.output_json,
             "provenance": self.provenance,
             "preparation_invocations": [inv.to_dict() for inv in self.preparation_invocations],
+            "stop_reason": self.stop_reason,
+            "untried_candidates": self.untried_candidates,
         }
 
 
@@ -537,12 +542,20 @@ class RunContext:
     dry_run: bool = False
     seed: Optional[str] = None
     max_candidates: int = 3
+    run_timeout: Optional[float] = None
+    deadline: Optional[float] = None
+    stop_reason: str = "none"
+    untried_candidates: List[Dict[str, str]] = field(default_factory=list)
     cache: Dict[str, Any] = field(default_factory=dict)
 
     # Accumulated candidate results from discovery (populated by callers).
     candidates: List[CandidateResult] = field(default_factory=list)
 
     def __post_init__(self) -> None:
+        if self.max_candidates <= 0:
+            raise ValueError("max_candidates must be positive")
+        if self.run_timeout is not None and self.run_timeout <= 0:
+            raise ValueError("run_timeout must be positive")
         if not isinstance(self.repo_root, Path):
             self.repo_root = Path(self.repo_root)
         if self.config_path is not None and not isinstance(self.config_path, Path):
@@ -553,6 +566,30 @@ class RunContext:
             self.top_file_override = Path(self.top_file_override)
         self.include_dirs = [Path(p) for p in self.include_dirs]
         self.module_files = [Path(p) for p in self.module_files]
+
+    def start_deadline(self) -> None:
+        if self.run_timeout is not None and self.deadline is None:
+            self.deadline = time.monotonic() + self.run_timeout
+
+    def remaining(self) -> Optional[float]:
+        if self.deadline is None:
+            return None
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            self.stop_reason = "run_timeout"
+        return max(0.0, remaining)
+
+    def command_timeout(self, per_command: float) -> float:
+        remaining = self.remaining()
+        return per_command if remaining is None else min(per_command, remaining)
+
+    def note_invocation(self, invocation: CandidateInvocationRecord) -> bool:
+        outcome = invocation.outcome
+        if outcome == "timeout":
+            self.stop_reason = "run_timeout" if self.remaining() == 0 else "command_timeout"
+        elif outcome in {"interrupted", "output_limit"}:
+            self.stop_reason = outcome
+        return outcome in {"timeout", "interrupted", "output_limit", "unavailable"}
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -573,6 +610,7 @@ class RunContext:
             "dependency_target": self.dependency_target,
             "maximize_attempts": self.maximize_attempts,
             "max_candidates": self.max_candidates,
+            "run_timeout": self.run_timeout,
             "dry_run": self.dry_run,
             "seed": self.seed,
             "candidates": [c.to_dict() for c in self.candidates],

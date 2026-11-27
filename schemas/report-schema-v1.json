@@ -22,6 +22,22 @@
       "type": "string",
       "description": "Canonical config schema version (e.g. \"2.0\").  Independent of report_schema_version."
     },
+    "stop_reason": {
+      "type": "string",
+      "enum": ["none", "candidate_limit", "run_timeout", "command_timeout", "output_limit", "interrupted"],
+      "description": "Limit that stopped the search; additive to report v1."
+    },
+    "untried_candidates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["top_module", "reason"],
+        "properties": {
+          "top_module": {"type": "string"},
+          "reason": {"type": "string"}
+        }
+      }
+    },
     "candidates": {
       "type": "array",
       "items": {

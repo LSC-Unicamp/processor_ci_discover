@@ -25,6 +25,7 @@ def build_run_context(
     language_version: str | None = None,
     maximize_attempts: int = 6,
     max_candidates: int = 3,
+    run_timeout: float | None = None,
     include_dirs: Optional[Iterable[Path | str]] = None,
     module_files: Optional[Iterable[Path | str]] = None,
 ) -> RunContext:
@@ -52,4 +53,5 @@ def build_run_context(
         dependency_target=dependency_target,
         maximize_attempts=maximize_attempts,
         max_candidates=max_candidates,
+        run_timeout=run_timeout,
     )

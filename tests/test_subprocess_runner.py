@@ -83,6 +83,23 @@ def test_verilator_fast_success(verilator_run, tmp_path):
 
 
 @pytest.mark.parametrize("runner_fixture", ["ghdl_run", "verilator_run"])
+def test_fractional_run_budget_bounds_partial_output(request, runner_fixture, tmp_path):
+    runner = request.getfixturevalue(runner_fixture)
+    script = _python_script(tmp_path, "slow.py", "import time; print('partial', flush=True); time.sleep(2)\n")
+    from processor_discover.core.api import RunContext
+    context = RunContext(repo_root=tmp_path, run_timeout=0.3)
+    context.start_deadline()
+    invocations = []
+    started = time.monotonic()
+    rc, output = runner([sys.executable, str(script)], cwd=str(tmp_path),
+                        timeout=context.command_timeout(10), invocations=invocations)
+    assert rc != 0 and "partial" in output
+    assert time.monotonic() - started < 1.5
+    assert context.note_invocation(invocations[-1])
+    assert context.stop_reason == "run_timeout"
+
+
+@pytest.mark.parametrize("runner_fixture", ["ghdl_run", "verilator_run"])
 def test_exited_leader_with_inherited_stdout_obeys_timeout(
     request, runner_fixture, tmp_path
 ):

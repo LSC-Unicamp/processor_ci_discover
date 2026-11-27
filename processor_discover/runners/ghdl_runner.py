@@ -55,7 +55,7 @@ def _make_replay_argv(cmd: List[str]) -> List[str]:
 def _run(
     cmd: List[str],
     cwd: str,
-    timeout: int,
+    timeout: float,
     invocations: Optional[List["CandidateInvocationRecord"]] = None,
     source_files: Optional[List[str]] = None,
     include_dirs: Optional[List[str]] = None,
@@ -78,6 +78,12 @@ def _run(
     * **unavailable**   – the executable was not found.
     * **interrupted**   – caller received ``KeyboardInterrupt`` during run.
     """
+
+    if timeout <= 0:
+        _record_invocation_for_run(cmd, "", 1, "timeout", "Run deadline exhausted",
+                                   invocations, list(source_files or []), source_files,
+                                   include_dirs, 0, False, _MAX_OUTPUT_BYTES)
+        return 1, "[TIMEOUT] Run deadline exhausted"
 
     # --- process group (POSIX only) ----------------------------------------
     kwargs: Dict[str, object] = {
@@ -1178,7 +1184,9 @@ def compile_incremental(
 
             print_blue(f"[GHDL-INCREMENTAL] Files: {', '.join(ordered_files)}")
 
-            rc, output = _run(cmd, repo_root, timeout, invocations=invocations, source_files=ordered_files)
+            rc, output = _run(cmd, repo_root, context.command_timeout(timeout) if context else timeout, invocations=invocations, source_files=ordered_files)
+            if context and invocations and context.note_invocation(invocations[-1]):
+                return rc, output, current_files, [], last_cmd
 
             if rc == 0:
                 # Analysis successful, now try elaboration to catch missing entity instantiations
@@ -1194,7 +1202,9 @@ def compile_incremental(
                     repo_root,
                 )
                 last_cmd = elab_cmd
-                rc_elab, output_elab = _run(elab_cmd, repo_root, timeout, invocations=invocations, source_files=ordered_files)
+                rc_elab, output_elab = _run(elab_cmd, repo_root, context.command_timeout(timeout) if context else timeout, invocations=invocations, source_files=ordered_files)
+                if context and invocations and context.note_invocation(invocations[-1]):
+                    return rc_elab, output + "\n" + output_elab, current_files, [], last_cmd
 
                 if rc_elab == 0:
                     print_green(
@@ -1221,7 +1231,9 @@ def compile_incremental(
                     reordered_files, top_entity, workdir, ghdl_extra_flags, work_library
                 )
                 last_cmd = cmd
-                rc, output = _run(cmd, repo_root, timeout, invocations=invocations, source_files=reordered_files)
+                rc, output = _run(cmd, repo_root, context.command_timeout(timeout) if context else timeout, invocations=invocations, source_files=reordered_files)
+                if context and invocations and context.note_invocation(invocations[-1]):
+                    return rc, output, current_files, [], last_cmd
 
                 # Mark files as dependency-ordered so we preserve this order in next iteration
                 files_are_dependency_ordered = True
@@ -1235,7 +1247,9 @@ def compile_incremental(
                         top_entity, workdir, ghdl_extra_flags, work_library
                     )
                     last_cmd = elab_cmd
-                    rc_elab, output_elab = _run(elab_cmd, repo_root, timeout, invocations=invocations, source_files=reordered_files)
+                    rc_elab, output_elab = _run(elab_cmd, repo_root, context.command_timeout(timeout) if context else timeout, invocations=invocations, source_files=reordered_files)
+                    if context and invocations and context.note_invocation(invocations[-1]):
+                        return rc_elab, output + "\n" + output_elab, current_files, [], last_cmd
 
                     if rc_elab == 0:
                         print_green(
@@ -1721,9 +1735,16 @@ def incremental_compilation(
         f"[GHDL-INCREMENTAL] Candidates to try: {', '.join(top_candidates[:10])}"
     )
 
-    # Limit candidates for performance
+    top_candidates = list(dict.fromkeys(top_candidates))
+    # Limit attempted distinct candidates, including a requested top.
     MAX_CANDIDATES = context.max_candidates if context else 10
     if len(top_candidates) > MAX_CANDIDATES:
+        if context is not None:
+            context.stop_reason = "candidate_limit"
+            context.untried_candidates.extend(
+                {"top_module": name, "reason": "candidate_limit"}
+                for name in top_candidates[MAX_CANDIDATES:]
+            )
         print_yellow(
             f"[GHDL-INCREMENTAL] Limiting to top {MAX_CANDIDATES} candidates (out of {len(top_candidates)})"
         )
@@ -1731,6 +1752,13 @@ def incremental_compilation(
 
     first_success = None
     for idx, candidate in enumerate(top_candidates, 1):
+        if context is not None and (context.remaining() == 0 or context.stop_reason in {"command_timeout", "output_limit", "interrupted"}):
+            reason = "run_timeout" if context.remaining() == 0 else context.stop_reason
+            context.untried_candidates.extend(
+                {"top_module": name, "reason": reason}
+                for name in top_candidates[idx - 1:]
+            )
+            break
         # Each candidate gets its own invocations list so that records
         # from one candidate never leak into another candidate's report.
         candidate_invocations: List["CandidateInvocationRecord"] = []
@@ -1942,7 +1970,7 @@ def incremental_compilation(
                     top_file=top_entity_file,
                     roles=roles,
                     heuristic_rank=rank,
-                    status="inconclusive" if "[TIMEOUT]" in (log or "") else "failure",
+                    status="inconclusive" if any(i.outcome in {"timeout", "unavailable", "interrupted", "output_limit"} for i in candidate_invocations) or "[TIMEOUT]" in (log or "") else "failure",
                     files=list(normalized_files),
                     include_dirs=[],
                     extra_flags=list(ghdl_extra_flags or []),

@@ -8,6 +8,20 @@ import shutil
 from processor_discover.utils.log import print_red
 
 
+def _positive_number(value: str) -> float:
+    number = float(value)
+    if not 0 < number < float("inf"):
+        raise argparse.ArgumentTypeError("value must be positive and finite")
+    return number
+
+
+def _positive_integer(value: str) -> int:
+    number = int(value)
+    if number <= 0:
+        raise argparse.ArgumentTypeError("value must be positive")
+    return number
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line parser for config discovery."""
     parser = argparse.ArgumentParser(description="Generate processor configurations")
@@ -72,10 +86,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--max-candidates",
-        type=int,
+        type=_positive_integer,
         default=3,
-        help="Maximum number of distinct candidate configs to preserve (default: 3)",
+        help="Maximum attempted distinct configurations (default: 3)",
     )
+    parser.add_argument("--run-timeout", type=_positive_number, default=None,
+                        help="Total discovery wall-clock budget in seconds (default: unlimited)")
 
     return parser
 
@@ -101,6 +117,7 @@ def main(argv: list[str] | None = None) -> int | None:
             top_file_override=args.top_file,
             dependency_target=args.dependency_target,
             max_candidates=args.max_candidates,
+            run_timeout=args.run_timeout,
         )
         print("Result: ")
         print(json.dumps(config, indent=4))

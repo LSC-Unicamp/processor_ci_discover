@@ -92,7 +92,7 @@ def _normalize_path(path: str, repo_root: str) -> str:
 def _run(
     cmd: List[str],
     cwd: str,
-    timeout: int = 300,
+    timeout: float = 300,
     invocations: Optional[List["CandidateInvocationRecord"]] = None,
     source_files: Optional[List[str]] = None,
 ) -> Tuple[int, str]:
@@ -114,6 +114,11 @@ def _run(
     * **unavailable**   – the executable was not found (``FileNotFoundError``).
     * **interrupted**   – the caller received ``KeyboardInterrupt`` during run.
     """
+
+    if timeout <= 0:
+        _record_invocation(cmd, "", 1, "timeout", "Run deadline exhausted",
+                           invocations, source_files, 0, False, _MAX_OUTPUT_BYTES)
+        return 1, "[TIMEOUT] Run deadline exhausted"
 
     # --- process group (POSIX only) ----------------------------------------
     kwargs: Dict[str, object] = {
@@ -2398,8 +2403,10 @@ def compile_incremental(
 
         print_blue(f"[INCREMENTAL] Files: {', '.join(current_files)}")
 
-        rc, output = _run(cmd, repo_root, timeout, invocations=invocations, source_files=current_files)
+        rc, output = _run(cmd, repo_root, context.command_timeout(timeout) if context else timeout, invocations=invocations, source_files=current_files)
         last_log = output
+        if context and invocations and context.note_invocation(invocations[-1]):
+            return rc, output, current_files, current_includes, last_cmd
 
         # Check for SystemVerilog keyword conflicts on first iteration
         # If detected and we're using SystemVerilog mode, retry with plain Verilog
@@ -2423,8 +2430,10 @@ def compile_incremental(
                         module_graph,
                     )
                     print_blue(f"[INCREMENTAL] Retrying with Verilog mode")
-                    rc, output = _run(cmd, repo_root, timeout, invocations=invocations, source_files=current_files)
+                    rc, output = _run(cmd, repo_root, context.command_timeout(timeout) if context else timeout, invocations=invocations, source_files=current_files)
                     last_log = output
+                    if context and invocations and context.note_invocation(invocations[-1]):
+                        return rc, output, current_files, current_includes, last_cmd
 
         # Check if compilation is actually successful (rc==0 AND no errors in output)
         # Note: -Wno-fatal can make Verilator return 0 even with errors

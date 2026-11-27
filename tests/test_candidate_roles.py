@@ -1,8 +1,9 @@
 import json
 from pathlib import Path
+import time
 from unittest.mock import patch
 
-from processor_discover.core.api import CandidateInvocationRecord, RunContext
+from processor_discover.core.api import CandidateInvocationRecord, DiscoveryReport, RunContext
 from processor_discover.core.config_generator import try_incremental_approach
 from processor_discover.core.output import build_discovery_report, save_discovery_report
 
@@ -157,3 +158,44 @@ def test_verilator_retry_diagnostics_bind_to_producing_calls(tmp_path):
         saved_candidate["invocations"][0]["invocation_id"],
         saved_candidate["invocations"][1]["invocation_id"],
     ]
+
+
+def test_candidate_limit_reports_untried_heuristic(tmp_path):
+    for name in ("Requested", "CpuCore"):
+        (tmp_path / f"{name}.sv").write_text(f"module {name}; endmodule\n")
+    context = RunContext(repo_root=tmp_path, repo_name="demo", max_candidates=1,
+                         top_module_override="Requested", config_path=tmp_path / "config")
+    context.cache["heuristic_first_top"] = "CpuCore"
+    with patch("processor_discover.core.config_generator.verilator_incremental",
+               return_value=(1, "error: failed", ["Requested.sv"], set(), ["verilator"])) as run:
+        try_incremental_approach(str(tmp_path), "demo", ["Requested", "CpuCore"],
+                                 [("Requested", "Requested.sv"), ("CpuCore", "CpuCore.sv")],
+                                 {}, context=context)
+    assert run.call_count == 1
+    assert [candidate.top_module for candidate in context.candidates] == ["Requested"]
+    assert context.stop_reason == "candidate_limit"
+    report = DiscoveryReport(candidates=context.candidates, stop_reason=context.stop_reason,
+                             untried_candidates=context.untried_candidates).to_dict()
+    assert report["untried_candidates"] == [{"top_module": "CpuCore", "reason": "candidate_limit"}]
+
+
+def test_deadline_between_candidates_retains_completed_attempt(tmp_path):
+    for name in ("CpuCore", "CpuOther"):
+        (tmp_path / f"{name}.sv").write_text(f"module {name}; endmodule\n")
+    context = RunContext(repo_root=tmp_path, repo_name="demo", config_path=tmp_path / "config",
+                         run_timeout=2)
+    context.start_deadline()
+
+    def expire_after_first(**kwargs):
+        context.deadline = time.monotonic() - 1
+        return 1, "error: failed", ["CpuCore.sv"], set(), ["verilator"]
+
+    with patch("processor_discover.core.config_generator.verilator_incremental",
+               side_effect=expire_after_first) as run:
+        try_incremental_approach(str(tmp_path), "demo", ["CpuCore", "CpuOther"],
+                                 [("CpuCore", "CpuCore.sv"), ("CpuOther", "CpuOther.sv")],
+                                 {}, context=context)
+    assert run.call_count == 1
+    assert [candidate.top_module for candidate in context.candidates] == ["CpuCore"]
+    assert context.stop_reason == "run_timeout"
+    assert context.untried_candidates == [{"top_module": "CpuOther", "reason": "run_timeout"}]

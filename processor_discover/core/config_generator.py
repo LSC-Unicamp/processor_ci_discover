@@ -408,6 +408,8 @@ def try_incremental_approach(
     Returns: (final_files, final_includes, last_log, selected_top, is_simulable)
     """
     print_green(f"[INCREMENTAL] Trying bottom-up incremental approach for {repo_name}")
+    if context is not None and context.top_module_override is not None:
+        top_module_override = context.top_module_override
 
     bender_files = context.cache.get("bender_files", []) if context else []
     if bender_files and context and context.dependency_target and top_module_override:
@@ -429,10 +431,13 @@ def try_incremental_approach(
         cmd.extend(manifest_files)
         try:
             result = subprocess.run(
-                cmd, cwd=repo_root, capture_output=True, text=True, timeout=timeout
+                cmd, cwd=repo_root, capture_output=True, text=True,
+                timeout=context.command_timeout(timeout) if context else timeout
             )
             manifest_log = result.stdout + result.stderr
         except subprocess.TimeoutExpired as exc:
+            if context is not None:
+                context.stop_reason = "run_timeout" if context.remaining() == 0 else "command_timeout"
             manifest_log = (exc.stdout or "") + (exc.stderr or "")
             result = None
         if result is not None and result.returncode == 0:
@@ -505,9 +510,17 @@ def try_incremental_approach(
             )
         top_candidates = filtered_candidates
 
-    # Limit number of candidates to avoid excessive testing
+    # A repeated top with the same build context is one attempted configuration.
+    top_candidates = list(dict.fromkeys(top_candidates))
+    # Limit the number of attempted candidates, including a requested top.
     max_candidates_limit = context.max_candidates if context else 3
     if len(top_candidates) > max_candidates_limit:
+        if context is not None:
+            context.stop_reason = "candidate_limit"
+            context.untried_candidates.extend(
+                {"top_module": name, "reason": "candidate_limit"}
+                for name in top_candidates[max_candidates_limit:]
+            )
         print_yellow(
             f"[INCREMENTAL] Limiting to top {max_candidates_limit} candidates (out of {len(top_candidates)})"
         )
@@ -542,6 +555,13 @@ def try_incremental_approach(
     ))
 
     for idx, top_module in enumerate(top_candidates, 1):
+        if context is not None and (context.remaining() == 0 or context.stop_reason in {"command_timeout", "output_limit", "interrupted"}):
+            reason = "run_timeout" if context.remaining() == 0 else context.stop_reason
+            context.untried_candidates.extend(
+                {"top_module": name, "reason": reason}
+                for name in top_candidates[idx - 1:]
+            )
+            break
         print_green(
             f"[INCREMENTAL] === Candidate {idx}/{len(top_candidates)}: {top_module} ==="
         )
@@ -808,7 +828,7 @@ def try_incremental_approach(
                             top_file=top_module_file,
                             roles=roles,
                             heuristic_rank=requested_rank if role == "requested" else heuristic_rank,
-                            status="inconclusive" if "[TIMEOUT]" in (log or "") else "failure",
+                            status="inconclusive" if any(i.outcome in {"timeout", "unavailable", "interrupted", "output_limit"} for i in invocations) or "[TIMEOUT]" in (log or "") else "failure",
                             files=list(final_files),
                             include_dirs=list(final_includes),
                             extra_flags=list(verilator_extra_flags or []),
@@ -1335,6 +1355,7 @@ def generate_processor_config(
     top_file_override: str | None = None,
     dependency_target: str | None = None,
     max_candidates: int = 3,
+    run_timeout: float | None = None,
 ) -> dict:
     """
     Main function to generate a processor configuration.
@@ -1384,9 +1405,12 @@ def generate_processor_config(
         top_file_override=top_file_override,
         dependency_target=dependency_target,
         max_candidates=max_candidates,
+        run_timeout=run_timeout,
     )
     if context is not None:
         run_context.repo_name = repo_name
+        if run_timeout is not None:
+            run_context.run_timeout = run_timeout
         run_context.repository_url = url
         run_context.config_path = Path(config_path)
         run_context.local_repo = Path(local_repo) if local_repo is not None else None
@@ -1397,6 +1421,8 @@ def generate_processor_config(
         )
         run_context.top_file_override = Path(top_file_override) if top_file_override else run_context.top_file_override
         run_context.dependency_target = dependency_target or run_context.dependency_target
+
+    run_context.start_deadline()
 
     config_path = str(run_context.config_path or config_path)
     local_repo = (
@@ -2167,7 +2193,7 @@ def generate_processor_config(
     # final CandidateResult here when no candidates were recorded yet
     # (i.e. the old path where interactive_simulate_and_minimize returned
     # without a context or when the caller never passed one).
-    if not run_context.candidates:
+    if not run_context.candidates and run_context.stop_reason in {"none", "candidate_limit"}:
         role_labels = ["requested"] if run_context.top_module_override else ["first_heuristic"]
         top_module = top_module or run_context.top_module_override or ""
         output_json["top_module"] = top_module
@@ -2276,6 +2302,8 @@ def generate_processor_config(
             repo_root=destination_path,
             preparation_invocations=preparation_invocations,
         )
+        report.stop_reason = run_context.stop_reason
+        report.untried_candidates = run_context.untried_candidates
         report_path = save_discovery_report(report, os.path.join(config_path, "discovery", repo_name), repo_name)
         print_green(f"[LOG] Discovery report saved to {report_path}")
     except Exception as e:
