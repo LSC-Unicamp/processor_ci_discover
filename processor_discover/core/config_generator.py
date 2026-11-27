@@ -2391,7 +2391,8 @@ def _extract_repo_owner(url: str) -> str:
 
 def _detect_and_run_config_script(repo_path: str, repo_name: str) -> bool:
     """
-    Detects and runs configuration scripts that generate necessary defines/headers.
+    Detect repository configuration scripts.  An unreviewed script cannot run
+    during clone preparation: it may write outside the checkout or fetch inputs.
     """
     # Pattern 1: configs directory with scripts
     config_dir = os.path.join(repo_path, "configs")
@@ -2405,69 +2406,7 @@ def _detect_and_run_config_script(repo_path: str, repo_name: str) -> bool:
                 config_files.append(f)
 
         if config_files:
-            config_file = config_files[0]
-            config_script = os.path.join(config_dir, config_file)
-            print_yellow(f"[CONFIG] Found configuration script: {config_script}")
-
-            try:
-                os.chmod(config_script, 0o755)
-            except Exception:
-                pass
-
-            env = os.environ.copy()
-            env["RV_ROOT"] = repo_path
-            env["ROOT"] = repo_path
-            env["REPO_ROOT"] = repo_path
-
-            if config_file.endswith(".py"):
-                base_cmd = ["python3", config_script]
-            else:
-                base_cmd = [config_script]
-
-            arg_patterns = [[], ["-target=default"], ["--default"]]
-
-            for args in arg_patterns:
-                cmd = base_cmd + args
-                cmd_str = " ".join(cmd)
-                print_yellow(f"[CONFIG] Attempting: {cmd_str}")
-
-                try:
-                    result = subprocess.run(
-                        cmd,
-                        cwd=repo_path,
-                        env=env,
-                        capture_output=True,
-                        text=True,
-                        timeout=60,
-                    )
-
-                    if result.returncode == 0:
-                        print_green(
-                            f"[CONFIG] Configuration script completed successfully"
-                        )
-                        return True
-                    else:
-                        error_msg = result.stderr if result.stderr else result.stdout
-                        if "Can't locate" in error_msg or "BEGIN failed" in error_msg:
-                            print_yellow(
-                                f"[CONFIG] Config script requires dependencies: {error_msg.split(chr(10))[0]}"
-                            )
-                            return False
-                        elif "usage:" in error_msg.lower() and args == []:
-                            continue
-                        else:
-                            continue
-
-                except subprocess.TimeoutExpired:
-                    print_yellow(f"[CONFIG] Config script timed out")
-                    return False
-                except Exception as e:
-                    print_yellow(f"[CONFIG] Could not run config script: {str(e)}")
-                    continue
-
-            print_yellow(
-                f"[CONFIG] Config script found but could not determine correct arguments, continuing..."
-            )
+            print_yellow("[CONFIG] Repository configuration script blocked during clone preparation")
             return False
 
     return False
@@ -2483,7 +2422,15 @@ def _clone_and_validate_repo(url: str, repo_name: str) -> str:
     else:
         print_green("[LOG] Repositório clonado com sucesso\n")
         abs_path = os.path.abspath(destination_path)
-        _detect_and_run_config_script(abs_path, repo_name)
+        # A checkout requiring a configuration script cannot be scanned as if
+        # preparation succeeded.  In particular, do not run it on the host.
+        if os.path.isdir(os.path.join(abs_path, "configs")) and any(
+            f.endswith((".config", ".py")) or
+            (os.access(os.path.join(abs_path, "configs", f), os.X_OK) and not f.startswith("."))
+            for f in os.listdir(os.path.join(abs_path, "configs"))
+        ):
+            _detect_and_run_config_script(abs_path, repo_name)
+            return ""
 
     return destination_path
 

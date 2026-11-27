@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import resource
 import selectors
 import signal
 import subprocess
@@ -127,6 +128,14 @@ def _parse_info_bytes(raw: bytes) -> int | None:
     if child_pid <= 0:
         return None
     return child_pid
+
+
+def _bound_child_resources(timeout_seconds: float) -> None:
+    """Apply finite CPU and virtual-memory limits before executing Bubblewrap."""
+    cpu_seconds = max(1, math.ceil(timeout_seconds))
+    resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds))
+    address_bytes = 4 * 1024 * 1024 * 1024
+    resource.setrlimit(resource.RLIMIT_AS, (address_bytes, address_bytes))
 
 
 # ---------------------------------------------------------------------------
@@ -244,8 +253,9 @@ def run_preparation_command(
             outer_argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, pass_fds=(info_write_fd,),
             start_new_session=True, close_fds=True,
+            preexec_fn=lambda: _bound_child_resources(timeout_seconds),
         )
-    except OSError:
+    except (OSError, subprocess.SubprocessError):
         return _make_blocked(argv_tuple)
     finally:
         os.close(info_write_fd)
