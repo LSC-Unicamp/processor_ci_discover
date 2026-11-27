@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 from hashlib import sha256
+import math
 import re
 import time
 from pathlib import Path
@@ -554,8 +555,8 @@ class RunContext:
     def __post_init__(self) -> None:
         if self.max_candidates <= 0:
             raise ValueError("max_candidates must be positive")
-        if self.run_timeout is not None and self.run_timeout <= 0:
-            raise ValueError("run_timeout must be positive")
+        if self.run_timeout is not None and (not math.isfinite(self.run_timeout) or self.run_timeout <= 0):
+            raise ValueError("run_timeout must be positive and finite")
         if not isinstance(self.repo_root, Path):
             self.repo_root = Path(self.repo_root)
         if self.config_path is not None and not isinstance(self.config_path, Path):
@@ -568,6 +569,8 @@ class RunContext:
         self.module_files = [Path(p) for p in self.module_files]
 
     def start_deadline(self) -> None:
+        if self.run_timeout is not None and (not math.isfinite(self.run_timeout) or self.run_timeout <= 0):
+            raise ValueError("run_timeout must be positive and finite")
         if self.run_timeout is not None and self.deadline is None:
             self.deadline = time.monotonic() + self.run_timeout
 
@@ -583,10 +586,12 @@ class RunContext:
         remaining = self.remaining()
         return per_command if remaining is None else min(per_command, remaining)
 
-    def note_invocation(self, invocation: CandidateInvocationRecord) -> bool:
+    def note_invocation(self, invocation: CandidateInvocationRecord, *, run_budget_limited: Optional[bool] = None) -> bool:
         outcome = invocation.outcome
         if outcome == "timeout":
-            self.stop_reason = "run_timeout" if self.remaining() == 0 else "command_timeout"
+            if run_budget_limited is None:
+                run_budget_limited = self.remaining() == 0
+            self.stop_reason = "run_timeout" if run_budget_limited else "command_timeout"
         elif outcome in {"interrupted", "output_limit"}:
             self.stop_reason = outcome
         return outcome in {"timeout", "interrupted", "output_limit", "unavailable"}

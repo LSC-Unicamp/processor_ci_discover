@@ -116,8 +116,6 @@ def _run(
     """
 
     if timeout <= 0:
-        _record_invocation(cmd, "", 1, "timeout", "Run deadline exhausted",
-                           invocations, source_files, 0, False, _MAX_OUTPUT_BYTES)
         return 1, "[TIMEOUT] Run deadline exhausted"
 
     # --- process group (POSIX only) ----------------------------------------
@@ -1485,6 +1483,22 @@ def _build_verilator_cmd(
     return cmd
 
 
+def _run_dependency_probe(
+    cmd: List[str], repo_root: str, timeout: float,
+    context: Optional[RunContext], invocations: Optional[List["CandidateInvocationRecord"]],
+    source_files: List[str],
+) -> Tuple[int, str]:
+    """Run a dependency probe within the same budget and evidence stream."""
+    effective_timeout = context.command_timeout(timeout) if context else timeout
+    if effective_timeout <= 0:
+        return 1, "[TIMEOUT] Run deadline exhausted"
+    rc, output = _run(cmd, repo_root, effective_timeout, invocations=invocations,
+                      source_files=source_files)
+    if context and invocations:
+        context.note_invocation(invocations[-1], run_budget_limited=context.deadline is not None and effective_timeout < timeout)
+    return rc, output
+
+
 def _try_package_candidates(
     pkg_name: str,
     pkg_files: List[str],
@@ -1495,6 +1509,8 @@ def _try_package_candidates(
     language_version: str,
     extra_flags: List[str],
     timeout: int,
+    context: Optional[RunContext] = None,
+    invocations: Optional[List["CandidateInvocationRecord"]] = None,
 ) -> Optional[str]:
     """
     Try multiple package file candidates and select the best one based on scoring.
@@ -1539,7 +1555,10 @@ def _try_package_candidates(
             language_version,
             extra_flags,
         )
-        test_rc, test_output = _run(test_cmd, repo_root, timeout)
+        test_rc, test_output = _run_dependency_probe(
+            test_cmd, repo_root, timeout, context, invocations, test_files)
+        if context and context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted"}:
+            return None
 
         # Check if this candidate resolved the package error
         package_not_found = (
@@ -1617,6 +1636,8 @@ def _try_module_candidates(
     extra_flags: List[str],
     timeout: int,
     module_graph: Dict,
+    context: Optional[RunContext] = None,
+    invocations: Optional[List["CandidateInvocationRecord"]] = None,
 ) -> Tuple[Optional[str], List[str]]:
     """
     Try multiple module file candidates with dependency resolution mini-loop.
@@ -1665,7 +1686,10 @@ def _try_module_candidates(
                 extra_flags,
                 module_graph,
             )
-            test_rc, test_output = _run(test_cmd, repo_root, timeout)
+            test_rc, test_output = _run_dependency_probe(
+                test_cmd, repo_root, timeout, context, invocations, test_files)
+            if context and context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted"}:
+                return None, []
 
             # Check if the ORIGINAL module reference error is resolved
             module_not_found = (
@@ -1769,7 +1793,10 @@ def _try_module_candidates(
                     extra_flags,
                     module_graph,
                 )
-                test_rc, test_output = _run(test_cmd, repo_root, timeout)
+                test_rc, test_output = _run_dependency_probe(
+                    test_cmd, repo_root, timeout, context, invocations, test_files)
+                if context and context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted"}:
+                    return None, []
                 module_still_missing = (
                     f"Can't resolve module reference to '{mod_name}'" in test_output
                     or f"Can't resolve module reference: '{mod_name}'" in test_output
@@ -2403,9 +2430,12 @@ def compile_incremental(
 
         print_blue(f"[INCREMENTAL] Files: {', '.join(current_files)}")
 
-        rc, output = _run(cmd, repo_root, context.command_timeout(timeout) if context else timeout, invocations=invocations, source_files=current_files)
+        effective_timeout = context.command_timeout(timeout) if context else timeout
+        if effective_timeout <= 0:
+            return 1, "[TIMEOUT] Run deadline exhausted", current_files, current_includes, invocations[-1].argv if invocations else []
+        rc, output = _run(cmd, repo_root, effective_timeout, invocations=invocations, source_files=current_files)
         last_log = output
-        if context and invocations and context.note_invocation(invocations[-1]):
+        if context and invocations and context.note_invocation(invocations[-1], run_budget_limited=context.deadline is not None and effective_timeout < timeout):
             return rc, output, current_files, current_includes, last_cmd
 
         # Check for SystemVerilog keyword conflicts on first iteration
@@ -2430,9 +2460,12 @@ def compile_incremental(
                         module_graph,
                     )
                     print_blue(f"[INCREMENTAL] Retrying with Verilog mode")
-                    rc, output = _run(cmd, repo_root, context.command_timeout(timeout) if context else timeout, invocations=invocations, source_files=current_files)
+                    effective_timeout = context.command_timeout(timeout) if context else timeout
+                    if effective_timeout <= 0:
+                        return 1, "[TIMEOUT] Run deadline exhausted", current_files, current_includes, invocations[-1].argv if invocations else []
+                    rc, output = _run(cmd, repo_root, effective_timeout, invocations=invocations, source_files=current_files)
                     last_log = output
-                    if context and invocations and context.note_invocation(invocations[-1]):
+                    if context and invocations and context.note_invocation(invocations[-1], run_budget_limited=context.deadline is not None and effective_timeout < timeout):
                         return rc, output, current_files, current_includes, last_cmd
 
         # Check if compilation is actually successful (rc==0 AND no errors in output)
@@ -2557,7 +2590,11 @@ def compile_incremental(
                         language_version,
                         extra_flags,
                         timeout,
+                        context,
+                        invocations,
                     )
+                    if context and context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted"}:
+                        return 1, "[TIMEOUT] Run deadline exhausted" if context.stop_reason == "run_timeout" else invocations[-1].raw_log, current_files, current_includes, invocations[-1].argv
                     if best_candidate and best_candidate not in current_files:
                         print_green(
                             f"[INCREMENTAL] + Adding import package file: {best_candidate} (provides '{pkg_name}')"
@@ -2684,7 +2721,11 @@ def compile_incremental(
                 language_version,
                 extra_flags,
                 timeout,
+                context,
+                invocations,
             )
+            if context and context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted"}:
+                return 1, "[TIMEOUT] Run deadline exhausted" if context.stop_reason == "run_timeout" else invocations[-1].raw_log, current_files, current_includes, invocations[-1].argv
 
             # Use the best candidate
             if best_candidate and best_candidate not in current_files:
@@ -2805,7 +2846,11 @@ def compile_incremental(
                 extra_flags,
                 timeout,
                 module_graph,
+                context,
+                invocations,
             )
+            if context and context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted"}:
+                return 1, "[TIMEOUT] Run deadline exhausted" if context.stop_reason == "run_timeout" else invocations[-1].raw_log, current_files, current_includes, invocations[-1].argv
 
             # Use the best candidate and its dependencies
             if best_candidate and best_candidate not in current_files:

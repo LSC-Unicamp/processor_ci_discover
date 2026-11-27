@@ -80,9 +80,6 @@ def _run(
     """
 
     if timeout <= 0:
-        _record_invocation_for_run(cmd, "", 1, "timeout", "Run deadline exhausted",
-                                   invocations, list(source_files or []), source_files,
-                                   include_dirs, 0, False, _MAX_OUTPUT_BYTES)
         return 1, "[TIMEOUT] Run deadline exhausted"
 
     # --- process group (POSIX only) ----------------------------------------
@@ -1184,8 +1181,11 @@ def compile_incremental(
 
             print_blue(f"[GHDL-INCREMENTAL] Files: {', '.join(ordered_files)}")
 
-            rc, output = _run(cmd, repo_root, context.command_timeout(timeout) if context else timeout, invocations=invocations, source_files=ordered_files)
-            if context and invocations and context.note_invocation(invocations[-1]):
+            effective_timeout = context.command_timeout(timeout) if context else timeout
+            if effective_timeout <= 0:
+                return 1, "[TIMEOUT] Run deadline exhausted", current_files, [], invocations[-1].argv if invocations else []
+            rc, output = _run(cmd, repo_root, effective_timeout, invocations=invocations, source_files=ordered_files)
+            if context and invocations and context.note_invocation(invocations[-1], run_budget_limited=context.deadline is not None and effective_timeout < timeout):
                 return rc, output, current_files, [], last_cmd
 
             if rc == 0:
@@ -1202,8 +1202,11 @@ def compile_incremental(
                     repo_root,
                 )
                 last_cmd = elab_cmd
-                rc_elab, output_elab = _run(elab_cmd, repo_root, context.command_timeout(timeout) if context else timeout, invocations=invocations, source_files=ordered_files)
-                if context and invocations and context.note_invocation(invocations[-1]):
+                effective_timeout = context.command_timeout(timeout) if context else timeout
+                if effective_timeout <= 0:
+                    return 1, output + "\n[TIMEOUT] Run deadline exhausted", current_files, [], invocations[-1].argv if invocations else []
+                rc_elab, output_elab = _run(elab_cmd, repo_root, effective_timeout, invocations=invocations, source_files=ordered_files)
+                if context and invocations and context.note_invocation(invocations[-1], run_budget_limited=context.deadline is not None and effective_timeout < timeout):
                     return rc_elab, output + "\n" + output_elab, current_files, [], last_cmd
 
                 if rc_elab == 0:
@@ -1231,8 +1234,11 @@ def compile_incremental(
                     reordered_files, top_entity, workdir, ghdl_extra_flags, work_library
                 )
                 last_cmd = cmd
-                rc, output = _run(cmd, repo_root, context.command_timeout(timeout) if context else timeout, invocations=invocations, source_files=reordered_files)
-                if context and invocations and context.note_invocation(invocations[-1]):
+                effective_timeout = context.command_timeout(timeout) if context else timeout
+                if effective_timeout <= 0:
+                    return 1, "[TIMEOUT] Run deadline exhausted", current_files, [], invocations[-1].argv if invocations else []
+                rc, output = _run(cmd, repo_root, effective_timeout, invocations=invocations, source_files=reordered_files)
+                if context and invocations and context.note_invocation(invocations[-1], run_budget_limited=context.deadline is not None and effective_timeout < timeout):
                     return rc, output, current_files, [], last_cmd
 
                 # Mark files as dependency-ordered so we preserve this order in next iteration
@@ -1247,8 +1253,11 @@ def compile_incremental(
                         top_entity, workdir, ghdl_extra_flags, work_library
                     )
                     last_cmd = elab_cmd
-                    rc_elab, output_elab = _run(elab_cmd, repo_root, context.command_timeout(timeout) if context else timeout, invocations=invocations, source_files=reordered_files)
-                    if context and invocations and context.note_invocation(invocations[-1]):
+                    effective_timeout = context.command_timeout(timeout) if context else timeout
+                    if effective_timeout <= 0:
+                        return 1, output + "\n[TIMEOUT] Run deadline exhausted", current_files, [], invocations[-1].argv if invocations else []
+                    rc_elab, output_elab = _run(elab_cmd, repo_root, effective_timeout, invocations=invocations, source_files=reordered_files)
+                    if context and invocations and context.note_invocation(invocations[-1], run_budget_limited=context.deadline is not None and effective_timeout < timeout):
                         return rc_elab, output + "\n" + output_elab, current_files, [], last_cmd
 
                     if rc_elab == 0:
@@ -1970,7 +1979,7 @@ def incremental_compilation(
                     top_file=top_entity_file,
                     roles=roles,
                     heuristic_rank=rank,
-                    status="inconclusive" if any(i.outcome in {"timeout", "unavailable", "interrupted", "output_limit"} for i in candidate_invocations) or "[TIMEOUT]" in (log or "") else "failure",
+                    status="inconclusive" if (context and context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted"}) or any(i.outcome in {"timeout", "unavailable", "interrupted", "output_limit"} for i in candidate_invocations) or "[TIMEOUT]" in (log or "") else "failure",
                     files=list(normalized_files),
                     include_dirs=[],
                     extra_flags=list(ghdl_extra_flags or []),

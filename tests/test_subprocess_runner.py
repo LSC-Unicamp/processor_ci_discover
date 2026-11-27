@@ -83,6 +83,17 @@ def test_verilator_fast_success(verilator_run, tmp_path):
 
 
 @pytest.mark.parametrize("runner_fixture", ["ghdl_run", "verilator_run"])
+def test_expired_budget_does_not_record_unlaunched_command(request, runner_fixture, tmp_path):
+    runner = request.getfixturevalue(runner_fixture)
+    invocations = []
+    from unittest.mock import patch
+    with patch("subprocess.Popen", side_effect=AssertionError("command was launched")):
+        rc, output = runner(["unused-tool"], str(tmp_path), 0, invocations=invocations)
+    assert rc != 0 and "[TIMEOUT]" in output
+    assert invocations == []
+
+
+@pytest.mark.parametrize("runner_fixture", ["ghdl_run", "verilator_run"])
 def test_fractional_run_budget_bounds_partial_output(request, runner_fixture, tmp_path):
     runner = request.getfixturevalue(runner_fixture)
     script = _python_script(tmp_path, "slow.py", "import time; print('partial', flush=True); time.sleep(2)\n")

@@ -828,7 +828,7 @@ def try_incremental_approach(
                             top_file=top_module_file,
                             roles=roles,
                             heuristic_rank=requested_rank if role == "requested" else heuristic_rank,
-                            status="inconclusive" if any(i.outcome in {"timeout", "unavailable", "interrupted", "output_limit"} for i in invocations) or "[TIMEOUT]" in (log or "") else "failure",
+                            status="inconclusive" if (context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted"} or any(i.outcome in {"timeout", "unavailable", "interrupted", "output_limit"} for i in invocations) or "[TIMEOUT]" in (log or "")) else "failure",
                             files=list(final_files),
                             include_dirs=list(final_includes),
                             extra_flags=list(verilator_extra_flags or []),
@@ -2193,7 +2193,7 @@ def generate_processor_config(
     # final CandidateResult here when no candidates were recorded yet
     # (i.e. the old path where interactive_simulate_and_minimize returned
     # without a context or when the caller never passed one).
-    if not run_context.candidates and run_context.stop_reason in {"none", "candidate_limit"}:
+    if not run_context.candidates and run_context.stop_reason == "none":
         role_labels = ["requested"] if run_context.top_module_override else ["first_heuristic"]
         top_module = top_module or run_context.top_module_override or ""
         output_json["top_module"] = top_module

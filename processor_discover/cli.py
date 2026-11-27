@@ -91,7 +91,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Maximum attempted distinct configurations (default: 3)",
     )
     parser.add_argument("--run-timeout", type=_positive_number, default=None,
-                        help="Total discovery wall-clock budget in seconds (default: unlimited)")
+                        help="HDL validation wall-clock budget in seconds (default: unlimited)")
 
     return parser
 

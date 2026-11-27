@@ -4,8 +4,9 @@ import time
 from unittest.mock import patch
 
 from processor_discover.core.api import CandidateInvocationRecord, DiscoveryReport, RunContext
-from processor_discover.core.config_generator import try_incremental_approach
+from processor_discover.core.config_generator import generate_processor_config, try_incremental_approach
 from processor_discover.core.output import build_discovery_report, save_discovery_report
+from processor_discover.runners import verilator_runner
 
 
 def test_requested_top_that_is_first_heuristic_has_both_roles(tmp_path):
@@ -179,7 +180,7 @@ def test_candidate_limit_reports_untried_heuristic(tmp_path):
     assert report["untried_candidates"] == [{"top_module": "CpuCore", "reason": "candidate_limit"}]
 
 
-def test_deadline_between_candidates_retains_completed_attempt(tmp_path):
+def test_deadline_between_candidates_retains_completed_success(tmp_path):
     for name in ("CpuCore", "CpuOther"):
         (tmp_path / f"{name}.sv").write_text(f"module {name}; endmodule\n")
     context = RunContext(repo_root=tmp_path, repo_name="demo", config_path=tmp_path / "config",
@@ -188,14 +189,65 @@ def test_deadline_between_candidates_retains_completed_attempt(tmp_path):
 
     def expire_after_first(**kwargs):
         context.deadline = time.monotonic() - 1
-        return 1, "error: failed", ["CpuCore.sv"], set(), ["verilator"]
+        return 0, "lint passed", ["CpuCore.sv"], set(), ["verilator"]
 
     with patch("processor_discover.core.config_generator.verilator_incremental",
                side_effect=expire_after_first) as run:
-        try_incremental_approach(str(tmp_path), "demo", ["CpuCore", "CpuOther"],
-                                 [("CpuCore", "CpuCore.sv"), ("CpuOther", "CpuOther.sv")],
-                                 {}, context=context)
+        result = try_incremental_approach(str(tmp_path), "demo", ["CpuCore", "CpuOther"],
+                                          [("CpuCore", "CpuCore.sv"), ("CpuOther", "CpuOther.sv")],
+                                          {}, context=context)
     assert run.call_count == 1
     assert [candidate.top_module for candidate in context.candidates] == ["CpuCore"]
+    assert context.candidates[0].status == "compilation_success"
+    assert result[-1] is True
     assert context.stop_reason == "run_timeout"
     assert context.untried_candidates == [{"top_module": "CpuOther", "reason": "run_timeout"}]
+
+
+def test_expired_deadline_saves_stop_report_without_usable_config(tmp_path):
+    (tmp_path / "CpuCore.sv").write_text("module CpuCore; endmodule\n")
+    output = tmp_path / "config"
+    context = RunContext(repo_root=tmp_path, repo_name="demo", run_timeout=1)
+    context.deadline = time.monotonic() - 1
+    with patch("processor_discover.core.config_generator._handle_dependency_manager", return_value=False), patch(
+        "processor_discover.core.config_generator.verilator_incremental",
+        side_effect=AssertionError("expired run launched Verilator"),
+    ):
+        result = generate_processor_config(
+            "https://example.invalid/demo", str(output), local_repo=str(tmp_path),
+            core_name="demo", context=context,
+        )
+    report = json.loads((output / "discovery/demo/report.json").read_text())
+    assert result["is_simulable"] is False
+    assert report["stop_reason"] == "run_timeout"
+    assert report["successful_candidate"] is None
+    assert not (output / "demo.json").exists()
+
+
+def test_verilator_dependency_probe_uses_run_budget_and_records_timeout(tmp_path):
+    context = RunContext(repo_root=tmp_path, run_timeout=1)
+    context.deadline = time.monotonic() + 0.2
+    invocations = []
+    observed_timeouts = []
+
+    def timed_out_probe(cmd, cwd, timeout, *, invocations, source_files):
+        observed_timeouts.append(timeout)
+        invocations.append(CandidateInvocationRecord(
+            command="verilator", argv=cmd, source_files=source_files,
+            raw_log="partial probe output", outcome="timeout", exit_code=1,
+        ))
+        return 1, "partial probe output"
+
+    with patch.object(verilator_runner, "_build_verilator_cmd", return_value=["verilator"]), patch.object(
+        verilator_runner, "_run", side_effect=timed_out_probe,
+    ):
+        selected = verilator_runner._try_package_candidates(
+            "pkg", ["pkg1.sv", "pkg2.sv"], ["core.sv"], set(), str(tmp_path),
+            "CpuCore", "1800-2023", [], 30, context, invocations,
+        )
+
+    assert selected is None
+    assert len(observed_timeouts) == 1 and 0 < observed_timeouts[0] < 1
+    assert context.stop_reason == "run_timeout"
+    assert invocations[0].source_files == ["core.sv", "pkg1.sv"]
+    assert invocations[0].raw_log == "partial probe output"
