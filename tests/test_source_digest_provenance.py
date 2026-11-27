@@ -86,6 +86,41 @@ def test_report_identity_evidence_status_and_core_input(tmp_path):
     assert persistent.replay_argv[-1] == "--workdir=/usr/local/hdl_cache"
 
 
+def test_report_id_masks_disposable_generator_stage_in_reason(tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+
+    def report(stage_name, detail):
+        stage = tmp_path / stage_name / "source"
+        invocation = CandidateInvocationRecord(
+            command="sbt", argv=["sbt", "runMain Cpu"],
+            input_files=["Top.scala"], outcome="blocked",
+            reason=f"{detail}: {stage}/Cpu.v",
+        )
+        candidate = CandidateResult(top_module=None, status="inconclusive",
+                                    invocations=[invocation], repo_root=str(root))
+        return build_discovery_report("demo", "", [candidate], repo_root=str(root)).to_dict()
+
+    first = report("discover-chisel-one", "artifact rejected")
+    second = report("discover-chisel-two", "artifact rejected")
+    changed = report("discover-chisel-two", "sandbox blocked")
+    assert first["report_id"] == second["report_id"]
+    assert first["candidates"][0]["invocations"][0]["reason"] != second["candidates"][0]["invocations"][0]["reason"]
+    assert changed["report_id"] != first["report_id"]
+
+    def ghdl_failure(workdir):
+        invocation = CandidateInvocationRecord(
+            command="ghdl", argv=["ghdl", "-a", f"--workdir={root / workdir}", "Top.vhd"],
+            input_files=["Top.vhd"], outcome="failure",
+            reason=f"analysis failed in {root / workdir}",
+        )
+        candidate = CandidateResult(top_module="Top", status="failure",
+                                    invocations=[invocation], repo_root=str(root))
+        return build_discovery_report("demo", "", [candidate], repo_root=str(root)).to_dict()
+
+    assert ghdl_failure("ghdl_work_a")["report_id"] == ghdl_failure("ghdl_work_b")["report_id"]
+
+
 def test_missing_and_escaping_sources_are_not_hashed(tmp_path):
     root = tmp_path / "repo"
     root.mkdir()

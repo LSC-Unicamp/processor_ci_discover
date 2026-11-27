@@ -512,6 +512,7 @@ class DiscoveryReport:
 
     def to_dict(self) -> Dict[str, Any]:
         import json
+        import tempfile
 
         for i, inv in enumerate(self.preparation_invocations, 1):
             inv.invocation_index = i
@@ -563,10 +564,17 @@ class DiscoveryReport:
             "stop_reason": self.stop_reason,
             "untried_candidates": self.untried_candidates,
         }
-        import json
+        temporary_root = re.escape(tempfile.gettempdir().rstrip("/"))
+        staged_path = re.compile(
+            temporary_root
+            + r"(?:/[^/\s\"']+)*/(?:discover-chisel|processor-ci-bluespec|processor-ci-bender|processor-ci-fusesoc)-[^/\s\"']+"
+        )
         def normalize(value):
-            if isinstance(value, str) and self.repo_root:
-                return value.replace(self.repo_root, "__REPO__")
+            if isinstance(value, str):
+                if self.repo_root:
+                    value = value.replace(self.repo_root, "__REPO__")
+                value = staged_path.sub("__WORKDIR__", value)
+                return re.sub(r"__REPO__/ghdl_work_[^/\s\"']+", "__WORKDIR__", value)
             return value
         def invocation_identity(inv):
             return {key: normalize(inv.get(key)) for key in ("command", "outcome", "exit_code", "reason", "not_run_reason")} | {
