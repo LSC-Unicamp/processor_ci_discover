@@ -4,7 +4,9 @@ import os
 from dataclasses import dataclass
 from unittest.mock import patch
 
-from processor_discover.core.config_generator import _handle_dependency_manager
+from processor_discover.core.config_generator import (
+    _find_and_log_files, _handle_dependency_manager, _read_fusesoc_flist,
+)
 
 EDAM_CAP = 4 * 1024 * 1024  # 4 MiB
 
@@ -136,6 +138,7 @@ def test_fusesoc_success_captures_exact_argv_target_core_and_preserves_flist(tmp
     assert rec["output_limit_bytes"] == 1024 * 1024
     assert (tmp_path / ".fusesoc_flist").exists()
     flist_content = (tmp_path / ".fusesoc_flist").read_text()
+    assert _read_fusesoc_flist(str(tmp_path), rec["artifact_digests"][".fusesoc_flist"]) == flist_content.splitlines()
     assert "alu.sv" in flist_content
     assert "ctrl.v" in flist_content
     assert all(line.startswith(str(tmp_path)) for line in flist_content.splitlines())
@@ -427,3 +430,41 @@ def test_fusesoc_scratch_generated_source_is_not_published(tmp_path):
     assert evidence[0]["exit_code"] == 0
     assert evidence[0]["argv"] == executed[0]
     assert not (tmp_path / ".fusesoc_flist").exists()
+
+
+def test_fusesoc_symlinked_host_target_is_rejected_without_external_write(tmp_path):
+    _core_manifest(tmp_path)
+    outside = tmp_path.parent / f"{tmp_path.name}-outside"
+    outside.write_text("keep me\n")
+    (tmp_path / ".fusesoc_flist").symlink_to(outside)
+    evidence = []
+    with _mock_fusesoc_path(), patch(
+        "processor_discover.core.config_generator.run_preparation_command"
+    ) as runner:
+        result = _handle_dependency_manager(str(tmp_path), "demo", invocation_evidence=evidence)
+    assert result is False
+    runner.assert_not_called()
+    assert outside.read_text() == "keep me\n"
+    assert evidence[0]["outcome"] == "failure"
+    assert evidence[0]["reason"] == "fusesoc file-list target rejected"
+    assert _read_fusesoc_flist(str(tmp_path), None) == []
+
+
+def test_fusesoc_stale_manifest_is_ignored_after_failed_setup(tmp_path):
+    _core_manifest(tmp_path)
+    source = tmp_path / "safe.v"
+    source.write_text("module safe; endmodule\n")
+    stale_source = tmp_path / "missing.v"
+    (tmp_path / ".fusesoc_flist").write_text(str(stale_source) + "\n")
+    evidence = []
+    with _mock_fusesoc_path(), patch(
+        "processor_discover.core.config_generator.run_preparation_command",
+        return_value=_FakePrepResult(outcome="failure", exit_code=7, sandbox_started=True),
+    ):
+        result = _handle_dependency_manager(str(tmp_path), "demo", invocation_evidence=evidence)
+    assert result is False
+    assert not (tmp_path / ".fusesoc_flist").exists()
+    files, _ = _find_and_log_files(str(tmp_path))
+    assert str(stale_source) not in files
+    assert str(source) in files
+    assert evidence[0]["outcome"] == "failure"

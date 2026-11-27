@@ -1488,7 +1488,12 @@ def generate_processor_config(
             )
         )
 
-    files, extension = _find_and_log_files(destination_path)
+    fusesoc_digest = next((
+        evid.get("artifact_digests", {}).get(".fusesoc_flist")
+        for evid in preparation_evidence
+        if evid.get("command") == "fusesoc" and evid.get("outcome") == "success"
+    ), None)
+    files, extension = _find_and_log_files(destination_path, fusesoc_digest)
     run_context.repo_root = Path(destination_path)
 
     # Check if this is a Bluespec project
@@ -1891,14 +1896,9 @@ def generate_processor_config(
     except Exception:
         pass
     include_dirs = _find_and_log_include_dirs(destination_path)
-    fusesoc_flist = os.path.join(destination_path, ".fusesoc_flist")
-    if os.path.exists(fusesoc_flist):
-        with open(fusesoc_flist, encoding="utf-8") as flist:
-            manifest_include_dirs = {
-                os.path.dirname(line.strip())
-                for line in flist
-                if line.strip()
-            }
+    fusesoc_files = _read_fusesoc_flist(destination_path, fusesoc_digest)
+    if fusesoc_files:
+        manifest_include_dirs = {os.path.dirname(path) for path in fusesoc_files}
         include_dirs = sorted(set(include_dirs) | manifest_include_dirs)
         print_yellow(
             f"[DEPS] Added {len(manifest_include_dirs)} FuseSoC source/include directories"
@@ -2416,20 +2416,86 @@ def _clone_and_validate_repo(url: str, repo_name: str) -> str:
     return destination_path
 
 
-def _find_and_log_files(destination_path: str) -> tuple:
+def _read_fusesoc_flist(destination_path: str, expected_digest: str | None) -> list[str]:
+    """Read only the bounded, regular manifest published by this preparation."""
+    if not expected_digest:
+        return []
+    try:
+        root_fd = os.open(destination_path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fd = os.open(".fusesoc_flist", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=root_fd)
+            try:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode) or info.st_size > 1024 * 1024:
+                    return []
+                data = os.read(fd, 1024 * 1024 + 1)
+            finally:
+                os.close(fd)
+        finally:
+            os.close(root_fd)
+        if hashlib.sha256(data).hexdigest() != expected_digest:
+            return []
+        return [line for line in data.decode("utf-8").splitlines() if line]
+    except (OSError, UnicodeError):
+        return []
+
+
+def _prepare_fusesoc_target(destination_path: str) -> bool:
+    """Discard an old regular manifest without following an existing target."""
+    root_fd = os.open(destination_path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try:
+            info = os.stat(".fusesoc_flist", dir_fd=root_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return True
+        if not stat.S_ISREG(info.st_mode):
+            return False
+        os.unlink(".fusesoc_flist", dir_fd=root_fd)
+        return True
+    finally:
+        os.close(root_fd)
+
+
+def _publish_fusesoc_flist(destination_path: str, content: bytes) -> None:
+    """Publish through a private inode and a directory anchored replacement."""
+    root_fd = os.open(destination_path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    temp_name = None
+    try:
+        for _ in range(8):
+            temp_name = f".fusesoc_flist.{os.urandom(12).hex()}.tmp"
+            try:
+                fd = os.open(temp_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                             0o600, dir_fd=root_fd)
+                break
+            except FileExistsError:
+                continue
+        else:
+            raise OSError("could not allocate FuseSoC manifest temporary file")
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(content)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temp_name, ".fusesoc_flist", src_dir_fd=root_fd, dst_dir_fd=root_fd)
+            temp_name = None
+        finally:
+            if temp_name is not None:
+                os.unlink(temp_name, dir_fd=root_fd)
+    finally:
+        os.close(root_fd)
+
+
+def _find_and_log_files(destination_path: str, fusesoc_digest: str | None = None) -> tuple:
     """Finds files with specific extensions in the repository and logs the result."""
     print_green(
         "[LOG] Procurando arquivos com extensão .v, .sv, .vhdl, .vhd, .scala ou .bsv\n"
     )
 
-    fusesoc_flist = os.path.join(destination_path, ".fusesoc_flist")
-    if os.path.exists(fusesoc_flist):
-        with open(fusesoc_flist, encoding="utf-8") as flist:
-            files = [line.strip() for line in flist if line.strip()]
-        if files:
-            extension = ".sv" if any(path.endswith((".sv", ".svh")) for path in files) else ".v"
-            print_green(f"[DEPS] Using {len(files)} files from FuseSoC manifest")
-            return files, extension
+    files = _read_fusesoc_flist(destination_path, fusesoc_digest)
+    if files:
+        extension = ".sv" if any(path.endswith((".sv", ".svh")) for path in files) else ".v"
+        print_green(f"[DEPS] Using {len(files)} files from FuseSoC manifest")
+        return files, extension
 
     bsv_files = find_bsv_files(destination_path)
     if bsv_files:
@@ -2855,9 +2921,13 @@ def _handle_dependency_manager(
                 )
                 return False
 
-            generated_flist = os.path.join(destination_path, ".fusesoc_flist")
-            if os.path.exists(generated_flist):
-                os.remove(generated_flist)
+            try:
+                target_ready = _prepare_fusesoc_target(destination_path)
+            except OSError:
+                target_ready = False
+            if not target_ready:
+                _append_evidence([], "", None, "failure", "fusesoc file-list target rejected")
+                return False
 
             with tempfile.TemporaryDirectory(prefix="processor-ci-fusesoc-") as work:
                 fusesoc_inner_argv = [
@@ -3033,12 +3103,13 @@ def _handle_dependency_manager(
                     return False
                 if source_files:
                     flist_text = "\n".join(source_files) + "\n"
-                    with open(
-                        generated_flist,
-                        "w",
-                        encoding="utf-8",
-                    ) as flist:
-                        flist.write(flist_text)
+                    try:
+                        _publish_fusesoc_flist(destination_path, flist_text.encode("utf-8"))
+                    except OSError:
+                        setup_record.update({
+                            "outcome": "failure", "reason": "fusesoc file-list publication rejected",
+                        })
+                        return False
                     setup_record["artifact_digests"] = {
                         ".fusesoc_flist": hashlib.sha256(
                             flist_text.encode("utf-8")
@@ -3048,6 +3119,9 @@ def _handle_dependency_manager(
                         f"[DEPS] FuseSoC resolved {len(source_files)} HDL files (target={target})"
                     )
                     return True
+                setup_record.update({
+                    "outcome": "failure", "reason": "fusesoc EDAM has no HDL sources",
+                })
         except (OSError, yaml.YAMLError) as exc:
             print_yellow(f"[DEPS] FuseSoC setup error: {exc}")
         return False
