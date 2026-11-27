@@ -1,6 +1,6 @@
 # Discover project progress checklist
 
-Snapshot: 2026-11-27, accepted implementation through `7ea8e19`. Source of scope: [Roadmap](../Roadmap.md), [Phase 2 plan](phase2-implementation-plan.md), [later-phase plan](remaining-implementation-plan.md), and [coordination evidence](coordination-state.md). The latest broad milestone baseline recorded by the supervisor is 324 passing tests at `5a2e35c`; later focused checks are listed in coordination.
+Snapshot: 2026-11-27, accepted implementation through `8b864fc`. Source of scope: [Roadmap](../Roadmap.md), [Phase 2 plan](phase2-implementation-plan.md), [later-phase plan](remaining-implementation-plan.md), and [coordination evidence](coordination-state.md). The latest broad milestone baseline recorded by the supervisor is 324 passing tests at `5a2e35c`; later focused checks are listed in coordination.
 
 **How to read and maintain this:** `[x]` means the stated, narrow result was accepted at the cited commit. `[ ]` means its acceptance gate remains open, even if some code or tests exist. A checked sub-item never checks its parent phase automatically. After each accepted implementation/feature commit, the Discover supervisor updates the affected item, commit evidence, remaining gate and snapshot HEAD. Use focused feature validation under [testing policy v3](/home/gabcro/Code/Processor_CI/coordination/testing-policy-v3.md); update milestone status only after its full acceptance criteria pass. Do not check an item from worker self-report alone. Keep Inspector outside this work.
 
@@ -51,7 +51,8 @@ Snapshot: 2026-11-27, accepted implementation through `7ea8e19`. Source of scope
 
 - [x] Enforce per-command HDL timeout and process-group cleanup, including descendants retaining stdout after the leader exits. `7cbc713`.
 - [x] Bound GHDL and Verilator streamed stdout to 1 MiB with prefix/tail evidence and report-schema `output_limit` plus streamed byte counts. `bf4ff1a`, `76c1a46` and coordination review.
-- [ ] Enforce an overall discovery run deadline and candidate-search stop budget while retaining earlier useful candidates.
+- [x] Bound HDL validation calls, including Verilator dependency probes, by one monotonic run deadline; count attempted distinct tops, retain earlier successful candidates, and save schema-valid stop evidence without inventing unlaunched invocations or publishing an unvalidated config. `d7017fa`, `8b864fc`; 120 focused tests passed on the corrected integration tree, followed by 52 and 10 passing checks after final refinements.
+- [ ] Extend the deadline across repository preparation, generated RTL validation and the remaining pre-HDL discovery work before claiming an overall discovery run budget.
 - [ ] Add remaining memory/CPU/output-resource policies and exact stop-reason semantics for interrupted or detached descendants; prove no unvalidated config is published.
 - [ ] Complete Phase 2C feature validation before declaring resource-bounded discovery.
 
