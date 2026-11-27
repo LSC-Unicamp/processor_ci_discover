@@ -2992,19 +2992,45 @@ def _handle_dependency_manager(
                         "outcome": "failure", "reason": "fusesoc EDAM artifact rejected",
                     })
                     return False
+                # The EDAM bytes are validated above; each referenced HDL
+                # source still needs its own path and regular-file boundary.
                 source_files = []
-                for entry in edam.get("files", []):
-                    if entry.get("file_type") not in (
-                        "verilogSource",
-                        "systemVerilogSource",
-                        "vhdlSource",
-                    ):
-                        continue
-                    path = entry.get("name", "")
-                    if not os.path.isabs(path):
-                        path = os.path.abspath(os.path.join(work, path))
-                    if os.path.exists(path):
-                        source_files.append(path)
+                repo_display = Path(os.path.abspath(destination_path))
+                try:
+                    repo_canonical = repo_display.resolve(strict=True)
+                    for entry in edam.get("files", []):
+                        if entry.get("file_type") not in (
+                            "verilogSource", "systemVerilogSource", "vhdlSource",
+                        ):
+                            continue
+                        if len(source_files) >= 4096:
+                            raise ArtifactRejected("too many FuseSoC HDL sources")
+                        name = entry["name"]
+                        if any(char in name for char in ("\x00", "\n", "\r")):
+                            raise ArtifactRejected("unsafe FuseSoC source name")
+                        source_ref = Path(name)
+                        if not source_ref.is_absolute():
+                            source_ref = work_path / source_ref
+                        source_abs = Path(os.path.abspath(source_ref))
+                        try:
+                            relative = source_abs.relative_to(repo_display)
+                        except ValueError:
+                            relative = source_abs.relative_to(repo_canonical)
+                        if not relative.parts or source_ref.resolve(strict=True) != (
+                            repo_canonical / relative
+                        ).resolve(strict=True):
+                            raise ArtifactRejected("FuseSoC source escapes repository")
+                        # The descriptor-anchored helper rejects symlink
+                        # components, nonregular files and oversized sources.
+                        digest_preparation_artifact(
+                            repo_canonical, relative, max_bytes=16 * 1024 * 1024,
+                        )
+                        source_files.append(str(repo_display / relative))
+                except (ArtifactRejected, OSError, ValueError, TypeError):
+                    setup_record.update({
+                        "outcome": "failure", "reason": "fusesoc source artifact rejected",
+                    })
+                    return False
                 if source_files:
                     flist_text = "\n".join(source_files) + "\n"
                     with open(

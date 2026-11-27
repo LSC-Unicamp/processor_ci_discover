@@ -73,10 +73,14 @@ def _make_fake_run_factory(tmp_repo):
         edam_output = ""
         if work_dir_arg:
             import yaml
+            source_paths = [tmp_repo / "src" / "alu.sv", tmp_repo / "src" / "ctrl.v"]
+            for source_path in source_paths:
+                source_path.parent.mkdir(parents=True, exist_ok=True)
+                source_path.write_text("module m; endmodule\n")
             edam = {
                 "files": [
-                    {"name": "src/alu.sv", "file_type": "systemVerilogSource"},
-                    {"name": "src/ctrl.v", "file_type": "verilogSource"},
+                    {"name": os.path.relpath(source_paths[0], work_dir_arg), "file_type": "systemVerilogSource"},
+                    {"name": os.path.relpath(source_paths[1], work_dir_arg), "file_type": "verilogSource"},
                     {"name": "doc/readme.txt", "file_type": "other"},
                 ]
             }
@@ -84,15 +88,6 @@ def _make_fake_run_factory(tmp_repo):
             os.makedirs(os.path.dirname(edam_path), exist_ok=True)
             with open(edam_path, "w") as f:
                 yaml.dump(edam, f)
-            # Create the source files on disk so the resolver can find them
-            for entry in edam["files"]:
-                if entry["file_type"] in (
-                    "verilogSource", "systemVerilogSource", "vhdlSource"
-                ):
-                    src_path = os.path.join(work_dir_arg, entry["name"])
-                    os.makedirs(os.path.dirname(src_path), exist_ok=True)
-                    with open(src_path, "w") as f:
-                        f.write("")
             edam_output = "fusesoc setup complete\n"
 
         return _FakePrepResult(
@@ -143,6 +138,7 @@ def test_fusesoc_success_captures_exact_argv_target_core_and_preserves_flist(tmp
     flist_content = (tmp_path / ".fusesoc_flist").read_text()
     assert "alu.sv" in flist_content
     assert "ctrl.v" in flist_content
+    assert all(line.startswith(str(tmp_path)) for line in flist_content.splitlines())
 
 
 def test_fusesoc_nonzero_exit_records_failure_and_returns_false(tmp_path):
@@ -391,4 +387,43 @@ def test_fusesoc_over_cap_edam_rejected(tmp_path):
     assert rec["reason"] == "fusesoc EDAM artifact rejected"
     assert "setup complete" in rec["raw_log"]
     assert rec["argv"] == captured_argv[0]
+    assert not (tmp_path / ".fusesoc_flist").exists()
+
+
+def test_fusesoc_scratch_generated_source_is_not_published(tmp_path):
+    """A source in disposable work cannot become a dead file-list path."""
+    _core_manifest(tmp_path)
+    evidence = []
+    executed = []
+
+    def fake_run(inner_argv, **kwargs):
+        import yaml
+
+        executed.append(list(inner_argv))
+        work = inner_argv[inner_argv.index("--work-root") + 1]
+        source = os.path.join(work, "generated.sv")
+        with open(source, "w") as stream:
+            stream.write("module generated; endmodule\n")
+        with open(os.path.join(work, "output.eda.yml"), "w") as stream:
+            yaml.safe_dump({"files": [{
+                "name": "generated.sv", "file_type": "systemVerilogSource",
+            }]}, stream)
+        return _FakePrepResult(
+            outcome="success", exit_code=0, output=b"setup complete\n",
+            output_bytes_seen=len(b"setup complete\n"), elapsed_seconds=0.02,
+            argv=("/usr/bin/bwrap", "--", *inner_argv),
+        )
+
+    with _mock_fusesoc_path(), patch(
+        "processor_discover.core.config_generator.run_preparation_command",
+        side_effect=fake_run,
+    ):
+        result = _handle_dependency_manager(str(tmp_path), "demo", invocation_evidence=evidence)
+
+    assert result is False
+    assert len(evidence) == 1
+    assert evidence[0]["outcome"] == "failure"
+    assert evidence[0]["reason"] == "fusesoc source artifact rejected"
+    assert evidence[0]["exit_code"] == 0
+    assert evidence[0]["argv"] == executed[0]
     assert not (tmp_path / ".fusesoc_flist").exists()
