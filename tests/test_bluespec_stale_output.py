@@ -1,6 +1,7 @@
 """A failed Bluespec rerun invalidates only this core's prior publication."""
 
 import json
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
@@ -24,7 +25,7 @@ def test_failed_bluespec_rerun_removes_stale_core_outputs(tmp_path, failure, exp
     other_index = central / "other.json"
     other_index.write_text("other core index\n")
 
-    def generate(_directory, _repo_name, invocation_evidence=None):
+    def generate(_directory, _repo_name, invocation_evidence=None, execution_runner=None, **kwargs):
         code = 7 if failure == "bsc" else 0
         invocation_evidence.append({
             "command": "bsc", "argv": ["bsc", "-verilog", "Top.bsv"],
@@ -39,7 +40,7 @@ def test_failed_bluespec_rerun_removes_stale_core_outputs(tmp_path, failure, exp
                 "top_module": "mkTop", "is_simulable": False,
                 "error": "Compilation failed: bsc failed",
             }
-        (tmp_path / "mkTop.v").write_text("module mkTop; endmodule\n")
+        (Path(_directory) / "mkTop.v").write_text("module mkTop; endmodule\n")
         return {
             "name": "demo", "folder": "demo", "files": ["mkTop.v"],
             "top_module": "mkTop", "is_simulable": True,

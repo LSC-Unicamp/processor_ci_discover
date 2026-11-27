@@ -1,13 +1,13 @@
 """Bluespec invocation evidence in the saved discovery report."""
 
 import json
-import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from processor_discover.core.config_generator import generate_processor_config
+from processor_discover.core.preparation_execution import PreparationCommandResult
 
 
 def _write_bsv(root: Path, name: str, content: str) -> None:
@@ -31,8 +31,6 @@ def test_e2e_bluespec_branch_saved_report(tmp_path: Path):
 
     config_path = tmp_path / "output"
 
-    call_num = [0]
-
     def side_effect(*args, **kwargs):
         cmd = args[0] if args else kwargs.get("args", [])
         if isinstance(cmd, list) and cmd[0] == "verilator":
@@ -41,19 +39,22 @@ def test_e2e_bluespec_branch_saved_report(tmp_path: Path):
             m.stdout = ""
             m.stderr = ""
             return m
-        call_num[0] += 1
         m = MagicMock()
-        if call_num[0] == 1:
-            # First bsc attempt: missing package dependency
-            m.returncode = 1
-            m.stdout = ""
-            m.stderr = 'Error: Cannot find package "Helper"\\n'
-        else:
-            # Second bsc attempt (after adding include dir): success
-            m.returncode = 0
-            m.stdout = "Generated Verilog\\n"
-            m.stderr = ""
+        m.returncode = 1 if cmd[0] == "git" else 0
+        m.stdout = "" if cmd[0] == "git" else "tool 1.0\n"
+        m.stderr = ""
         return m
+
+    attempts = []
+
+    def sandbox_bsc(argv, **kwargs):
+        attempts.append(list(argv))
+        if len(attempts) == 1:
+            output = b'Error: Cannot find package "Helper"\n'
+            return PreparationCommandResult("failure", 1, output, len(output), 0.01, True, ())
+        (kwargs["scratch_root"] / "mkTop.v").write_text("module mkTop; endmodule\n")
+        output = b"Generated Verilog\n"
+        return PreparationCommandResult("success", 0, output, len(output), 0.01, True, ())
 
     with (
         patch("subprocess.run", side_effect=side_effect),
@@ -72,7 +73,7 @@ def test_e2e_bluespec_branch_saved_report(tmp_path: Path):
             side_effect=lambda d, p, f: "Helper_dir",
         ),
         patch("shutil.which", return_value="/usr/bin/verilator"),
-        patch("os.path.isfile", return_value=True),
+        patch("processor_discover.core.config_generator.run_preparation_command", side_effect=sandbox_bsc),
     ):
         config = generate_processor_config(
             url="https://example.invalid/demo",
@@ -102,6 +103,7 @@ def test_e2e_bluespec_branch_saved_report(tmp_path: Path):
 
     # Failed BSC attempt, successful BSC retry, then generated RTL lint.
     assert len(candidates[0]["invocations"]) == 3
+    assert len(attempts) == 2
 
     # First invocation is a failure, second is success
     assert candidates[0]["invocations"][0]["outcome"] == "failure"
@@ -136,18 +138,20 @@ def test_e2e_bluespec_branch_saved_report(tmp_path: Path):
     assert candidates[0]["exit_code"] == 0
 
 
-@pytest.mark.parametrize("failure, outcome", [
-    (FileNotFoundError("bsc missing"), "unavailable"),
-    (subprocess.TimeoutExpired(["bsc"], 1), "timeout"),
-])
-def test_e2e_failed_bsc_keeps_inconclusive_report(tmp_path: Path, failure, outcome):
+@pytest.mark.parametrize("outcome", ["unavailable", "timeout"])
+def test_e2e_failed_bsc_keeps_inconclusive_report(tmp_path: Path, outcome):
     _write_bsv(tmp_path, "Top.bsv", "module mkTop() ; endmodule\n")
     output = tmp_path / "output"
-    with patch("subprocess.run", side_effect=failure):
+    sandbox = PreparationCommandResult("timeout", None, b"partial\n", 8, 0.01, True, ())
+    with patch("shutil.which", side_effect=lambda tool: None if tool == "bsc" and outcome == "unavailable" else "/usr/bin/bsc"), patch(
+        "processor_discover.core.config_generator.run_preparation_command", return_value=sandbox
+    ) as run:
         config = generate_processor_config(
             url="https://example.invalid/demo", config_path=str(output),
             local_repo=str(tmp_path), core_name="demo_repo", add_to_config=False,
         )
+    if outcome == "unavailable":
+        run.assert_not_called()
     assert config["discovery"]["has_successful_candidate"] is False
     report = json.loads((output / "discovery" / "demo_repo" / "report.json").read_text())
     candidate = report["candidates"][0]

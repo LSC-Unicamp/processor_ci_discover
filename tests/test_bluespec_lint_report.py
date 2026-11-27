@@ -85,6 +85,46 @@ def test_blocked_bsc_preserves_checkout_and_published_config(tmp_path):
     assert report["candidates"][0]["invocations"][0]["outcome"] == "unavailable"
 
 
+def test_unsafe_bsc_artifact_keeps_checkout_and_prior_config(tmp_path):
+    import hashlib
+    import jsonschema
+
+    source = tmp_path / "Top.bsv"
+    source.write_text("module mkTop() ; endmodule\n")
+    outside = tmp_path.parent / "outside.v"
+    outside.write_text("module outside; endmodule\n")
+    output = tmp_path / "output"
+    output.mkdir()
+    prior = output / "demo.json"
+    prior.write_text("prior config\n")
+
+    def digest(path):
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    before = (digest(source), digest(outside), digest(prior))
+
+    def fake_preparation(argv, **kwargs):
+        (kwargs["scratch_root"] / "mkTop.v").symlink_to(outside)
+        return PreparationCommandResult("success", 0, b"generated\n", 10, 0.01, True, tuple(argv))
+
+    with patch("shutil.which", side_effect=lambda name: "/usr/bin/bsc" if name == "bsc" else None), patch(
+        "processor_discover.core.config_generator.run_preparation_command", side_effect=fake_preparation
+    ):
+        assert generate_processor_config("https://example.invalid/demo", str(output),
+                                         local_repo=str(tmp_path), core_name="demo") == {}
+    assert (digest(source), digest(outside), digest(prior)) == before
+    assert not (tmp_path / "mkTop.v").exists()
+    report = json.loads((output / "discovery" / "demo" / "report.json").read_text())
+    schema = json.loads((Path(__file__).resolve().parent.parent / "schemas" / "report-schema-v1.json").read_text())
+    jsonschema.validate(report, schema)
+    invocations = report["candidates"][0]["invocations"]
+    assert len(invocations) == 1
+    assert invocations[0]["argv"][0] == "bsc"
+    assert invocations[0]["exit_code"] == 0
+    assert invocations[0]["outcome"] == "failure"
+    assert "rejected" in invocations[0]["reason"]
+
+
 def test_bsc_success_lint_failure_has_final_invocation_and_exit(tmp_path):
     config, output, calls = _run_bluespec(tmp_path, lint_code=1)
     candidate = json.loads((output / "discovery" / "demo" / "report.json").read_text())["candidates"][0]

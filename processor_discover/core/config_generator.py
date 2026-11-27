@@ -1574,6 +1574,7 @@ def generate_processor_config(
     if extension == ".bsv":
         print_green("[LOG] Processando projeto Bluespec\n")
         invocation_evidence: List[Dict[str, Any]] = []
+        preparation_blocked = False
         # BSC sees only a disposable writable checkout. Its argv still uses
         # source-relative inputs, so the recorded command can be replayed.
         with tempfile.TemporaryDirectory(prefix="processor-ci-bluespec-") as work:
@@ -1597,17 +1598,22 @@ def generate_processor_config(
                             scratch_root=stage, timeout_seconds=limit, output_limit_bytes=1024 * 1024)
                     except ValueError as exc:
                         return SimpleNamespace(returncode=None, stdout="", stderr=str(exc),
-                                               outcome="blocked", evidence={"reason": "sandbox root validation failed"})
+                                               outcome="blocked", evidence={"reason": "sandbox root validation failed",
+                                                                            "isolation_mode": "blocked"})
                     outcome = result.outcome if result.sandbox_started else "blocked"
+                    evidence = {"elapsed_seconds": result.elapsed_seconds,
+                                "output_bytes_seen": result.output_bytes_seen,
+                                "output_limit_bytes": 1024 * 1024,
+                                "output_truncated": outcome == "output_limit",
+                                "isolation_mode": "bubblewrap" if result.sandbox_started else "blocked"}
+                    if outcome == "blocked":
+                        evidence["reason"] = "sandbox start blocked or unconfirmed"
+                    elif outcome == "resource_limit":
+                        evidence["reason"] = "BSC execution stopped by resource bound"
                     return SimpleNamespace(
                         returncode=result.exit_code if outcome in {"success", "failure"} else None,
                         stdout=result.output.decode("utf-8", "replace"), stderr="",
-                        outcome=outcome,
-                        evidence={"elapsed_seconds": result.elapsed_seconds,
-                                  "output_bytes_seen": result.output_bytes_seen,
-                                  "output_limit_bytes": 1024 * 1024,
-                                  "output_truncated": outcome == "output_limit",
-                                  "isolation_mode": "bubblewrap" if result.sandbox_started else "blocked"})
+                        outcome=outcome, evidence=evidence)
 
                 config = process_bluespec_project(str(stage), repo_name,
                     invocation_evidence=invocation_evidence, execution_runner=_run_bsc,
@@ -1656,16 +1662,26 @@ def generate_processor_config(
                         temporary.unlink(missing_ok=True)
                     invocation_evidence[-1]["artifact_digests"] = {expected.as_posix(): digest}
             except (ArtifactRejected, OSError, ValueError) as exc:
-                invocation_evidence.append({"command": "bsc", "argv": [], "input_files": [],
-                                            "exit_code": None, "outcome": "unavailable",
-                                            "reason": str(exc), "raw_log": ""})
+                preparation_blocked = True
+                if invocation_evidence:
+                    invocation_evidence[-1].update(
+                        outcome="failure", reason=f"generated RTL rejected: {exc}")
+                else:
+                    invocation_evidence.append({"command": "bsc", "argv": [], "input_files": [],
+                                                "exit_code": None, "outcome": "unavailable",
+                                                "reason": f"Bluespec staging blocked: {exc}", "raw_log": ""})
                 config = {}
+
+        preparation_blocked = preparation_blocked or any(
+            evid.get("isolation_mode") == "blocked" for evid in invocation_evidence)
 
         if not config or "error" in config:
             print_yellow(
                 "[WARNING] Failed to process Bluespec project or compilation failed"
             )
-            if not config or "error" in config:
+            if not config or preparation_blocked:
+                if not preparation_blocked:
+                    _remove_stale_core_output(config_path, repo_name)
 
                 # Build a failed CandidateResult from the no-config result
                 candidate_result = CandidateResult(
