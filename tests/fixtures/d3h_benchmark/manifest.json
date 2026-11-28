@@ -95,7 +95,7 @@
     },
     {
       "id": "03_duplicate_top",
-      "description": "Duplicate top — same module name in two files; both appear as distinct ranking records.",
+      "description": "Duplicate top — same module name in two files; both appear as distinct ranked and validated candidates.",
       "fixture_path": "tests/fixtures/d3h_benchmark/03_duplicate_top",
       "expected_cpu_top": [
         "CpuCore"
@@ -139,8 +139,7 @@
         }
       ],
       "expected_validation_outcome": "compilation_success",
-      "required_tool": "verilator",
-      "pending": "3C must keep duplicate declarations distinct at validation."
+      "required_tool": "verilator"
     },
     {
       "id": "04_failing_include",
