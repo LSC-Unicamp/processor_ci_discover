@@ -148,20 +148,21 @@ class ReportHandoffTests(unittest.TestCase):
             self.assertEqual(ctx.report_data["repo_name"], "tiny")
             self.assertEqual(ctx.report_data["schema_version"], "2.0")
 
-    def test_failed_save_leaves_fields_unset(self) -> None:
-        """A failed save must not set report_path or report_data."""
+    def test_failed_save_clears_fields_and_surfaces_error(self) -> None:
+        """A failed save clears stale handoff without hiding the write error."""
         ctx = RunContext(repo_root=Path("/tmp"))
         ctx.report_path = "stale"  # simulate prior invocation
         ctx.report_data = {"old": True}
 
-        saved = _save_report_with_context(
-            DiscoveryReport(repo_name="x"),
-            "/no/such/dir",
-            "x",
-            ctx,
-        )
+        with patch("processor_discover.core.config_generator.save_discovery_report", side_effect=ValueError("report write failed")):
+            with self.assertRaisesRegex(ValueError, "report write failed"):
+                _save_report_with_context(
+                    DiscoveryReport(repo_name="x"),
+                    "/no/such/dir",
+                    "x",
+                    ctx,
+                )
 
-        self.assertIsNone(saved)
         self.assertIsNone(ctx.report_path)
         self.assertIsNone(ctx.report_data)
 

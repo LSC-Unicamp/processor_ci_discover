@@ -108,15 +108,13 @@ def _save_report_with_context(
     output_dir: str,
     repo_name: str,
     run_context: "RunContext",
-) -> str | None:
+) -> str:
     """Save the discovery report and hand off the path/data on the context.
 
     On success, sets ``run_context.report_path`` and
     ``run_context.report_data`` to the saved path and the exact
-    dictionary that was written to disk.  On failure the fields
-    are left unset (``None``).
-
-    Returns the saved path on success, or ``None`` on failure.
+    dictionary that was written to disk. On failure, clear both fields
+    and preserve the caller's existing error handling.
     """
     import json as _json
 
@@ -129,7 +127,7 @@ def _save_report_with_context(
     except Exception:
         run_context.report_path = None
         run_context.report_data = None
-        return None
+        raise
 
 
 def _capture_staged_artifacts(stage: Path, original: Path, evidence: Dict[str, Any],
@@ -1512,6 +1510,9 @@ def generate_processor_config(
         run_context.top_file_override = Path(top_file_override) if top_file_override else run_context.top_file_override
         run_context.dependency_target = dependency_target or run_context.dependency_target
 
+    run_context.report_path = None
+    run_context.report_data = None
+
     run_context.start_deadline()
 
     config_path = str(run_context.config_path or config_path)
@@ -2658,8 +2659,7 @@ def generate_processor_config(
         report.stop_reason = run_context.stop_reason
         report.untried_candidates = run_context.untried_candidates
         saved_path = _save_report_with_context(report, os.path.join(config_path, "discovery", repo_name), repo_name, run_context)
-        if saved_path is not None:
-            print_green(f"[LOG] Discovery report saved to {saved_path}")
+        print_green(f"[LOG] Discovery report saved to {saved_path}")
     except Exception as e:
         print_yellow(f"[WARN] Could not save discovery report: {e}")
 
