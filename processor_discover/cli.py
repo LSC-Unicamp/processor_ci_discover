@@ -10,6 +10,11 @@ from pathlib import Path
 
 from processor_discover.utils.log import print_red
 
+# ---------------------------------------------------------------------------
+# Exit codes for the candidates subcommand
+# ---------------------------------------------------------------------------
+EXIT_CANDIDATES_INPUT_ERROR = 2
+
 
 # ---------------------------------------------------------------------------
 # Exit codes
@@ -153,6 +158,111 @@ def _exit_code_for_status(status: str) -> int:
 
 
 # ---------------------------------------------------------------------------
+# Candidates subcommand
+# ---------------------------------------------------------------------------
+
+_CANDIDATES_VERSION = "1.0"
+
+
+def _build_candidates_parser() -> argparse.ArgumentParser:
+    """Build the parser for the ``candidates`` subcommand."""
+    parser = argparse.ArgumentParser(
+        description="List candidate top modules from a local RTL tree.",
+    )
+    parser.add_argument(
+        "--local-repo",
+        type=str,
+        required=True,
+        help="Path to the local repository to inspect.",
+    )
+    parser.add_argument(
+        "--top-module",
+        type=str,
+        default=None,
+        help="Force a specific top module (added as a ``requested`` candidate).",
+    )
+    parser.add_argument(
+        "--top-file",
+        type=str,
+        default=None,
+        help="Select the source file when multiple files declare the requested top module.",
+    )
+    parser.add_argument(
+        "--output-mode",
+        type=str,
+        choices=["json", "text"],
+        default="json",
+        help="Output mode: json (machine-readable, default), text (human summary).",
+    )
+    return parser
+
+
+def _handle_candidates(args: argparse.Namespace) -> int:
+    """Handle the ``candidates`` subcommand."""
+    repo_path = Path(args.local_repo).resolve()
+
+    # Validate repo path (input error -> stderr + nonzero exit).
+    if not repo_path.exists():
+        print(f"error: repository path does not exist: {repo_path}", file=sys.stderr)
+        return EXIT_CANDIDATES_INPUT_ERROR
+    if not repo_path.is_dir():
+        print(f"error: repository path is not a directory: {repo_path}", file=sys.stderr)
+        return EXIT_CANDIDATES_INPUT_ERROR
+
+    # Resolve top-file override.
+    top_file_override: Path | None = None
+    if args.top_file is not None:
+        tf = Path(args.top_file)
+        if tf.is_absolute():
+            top_file_override = tf
+        else:
+            top_file_override = repo_path / tf
+
+    # Run inspection.
+    try:
+        from processor_discover.core.inspection import inspect_repo_to_dicts
+
+        records = inspect_repo_to_dicts(
+            repo_root=repo_path,
+            top_module_override=args.top_module,
+            top_file_override=top_file_override,
+        )
+    except Exception as exc:
+        print(f"error: inspection failed: {exc}", file=sys.stderr)
+        return EXIT_CANDIDATES_INPUT_ERROR
+
+    # Build the output object.
+    output: dict = {
+        "version": _CANDIDATES_VERSION,
+        "repo": str(repo_path),
+        "requested_top": args.top_module,
+        "candidates": records,
+    }
+
+    if args.output_mode == "json":
+        print(json.dumps(output, indent=2, ensure_ascii=False))
+    else:
+        # Human-readable text output.
+        print(f"Candidates (version {_CANDIDATES_VERSION}) from {repo_path}")
+        print(f"Requested top: {args.top_module or '(none)'}")
+        print(f"Total candidates: {len(records)}")
+        print()
+        for rec in records:
+            rank = rec.get("heuristic_rank", 0)
+            rank_str = f"#{rank}" if rank else "  -"
+            print(f"  {rank_str} {rec['top_module']:<40s} {rec['status']:<12s} kind={rec['kind']}")
+            if rec.get("top_file"):
+                print(f"        file: {rec['top_file']}")
+            if rec.get("evidence"):
+                print(f"        evidence: {', '.join(rec['evidence'])}")
+            print(f"        roles: {', '.join(rec['roles'])}")
+            print(f"        candidate_id: {rec['candidate_id']}")
+            print()
+
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # Argument parser
 # ---------------------------------------------------------------------------
 
@@ -249,6 +359,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int | None:
     """Run the config discovery CLI."""
+    # Detect the ``candidates`` subcommand before the existing discovery parser.
+    if argv is None:
+        argv = sys.argv[1:]
+    if argv and argv[0] == "candidates":
+        candidates_parser = _build_candidates_parser()
+        args = candidates_parser.parse_args(argv[1:])
+        return _handle_candidates(args)
+
     parser = build_parser()
     args = parser.parse_args(argv)
 

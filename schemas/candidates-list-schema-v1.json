@@ -1,0 +1,118 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ProcessorCI Discover Candidates List v1.0",
+  "description": "Machine-readable schema for the candidate-list output produced by the ``candidates`` CLI subcommand.",
+  "type": "object",
+  "required": [
+    "version",
+    "repo",
+    "candidates"
+  ],
+  "properties": {
+    "version": {
+      "type": "string",
+      "const": "1.0",
+      "description": "Schema version marker."
+    },
+    "repo": {
+      "type": "string",
+      "description": "Absolute path of the inspected repository."
+    },
+    "requested_top": {
+      "oneOf": [
+        { "type": "string" },
+        { "type": "null" }
+      ],
+      "description": "The top module requested via --top-module, or null if not requested."
+    },
+    "candidates": {
+      "type": "array",
+      "description": "Ordered list of candidate records.",
+      "items": {
+        "$ref": "#/$defs/CandidateRecord"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "CandidateRecord": {
+      "type": "object",
+      "required": [
+        "candidate_id",
+        "top_module",
+        "top_file",
+        "roles",
+        "heuristic_rank",
+        "status",
+        "files",
+        "include_dirs",
+        "score",
+        "kind",
+        "evidence",
+        "confidence"
+      ],
+      "properties": {
+        "candidate_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Deterministic SHA-256 hex of the candidate identity."
+        },
+        "top_module": {
+          "type": "string",
+          "description": "Module name."
+        },
+        "top_file": {
+          "oneOf": [
+            { "type": "string" },
+            { "type": "null" }
+          ],
+          "description": "Source file where the top module is declared (repo-relative), or null."
+        },
+        "roles": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Role labels (e.g. ``requested``, ``first_heuristic``, ``unknown``)."
+        },
+        "heuristic_rank": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "1-based rank from the ranking engine (0 when unranked)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["unknown", "requested", "heuristic"],
+          "description": "Candidate status."
+        },
+        "files": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Effective input file list (empty for unattempted records)."
+        },
+        "include_dirs": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Effective include directories (empty for unattempted records)."
+        },
+        "score": {
+          "type": "number",
+          "description": "Raw ranking score (0 when not ranked)."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Structural classification (e.g. ``cpu_core``, ``unknown``, ``functional_unit``)."
+        },
+        "evidence": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Evidence strings for the structural classification."
+        },
+        "confidence": {
+          "type": "string",
+          "enum": ["high", "medium", "low", "unknown"],
+          "description": "Confidence level of the structural classification."
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}
