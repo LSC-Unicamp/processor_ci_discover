@@ -205,6 +205,16 @@
         "defines": {"type": "array", "items": {"type": "string"}},
         "diagnostics": {"type": "array", "items": {"type": "object", "required": ["code", "path", "details"], "properties": {"code": {"type": "string"}, "path": {"type": "string"}, "details": {"type": "string"}}}}
       }
+    },
+    "source_plan": {
+      "type": ["object", "null"],
+      "properties": {
+        "effective_files": {"type": "array", "items": {"type": "string"}},
+        "ordered_include_dirs": {"type": "array", "items": {"type": "string"}},
+        "ordered_defines": {"type": "array", "items": {"type": "string"}},
+        "edges": {"type": "array", "items": {"type": "object", "required": ["prerequisite", "consumer", "kind", "evidence"], "properties": {"prerequisite": {"type": "string"}, "consumer": {"type": "string"}, "kind": {"type": "string"}, "evidence": {"type": "string"}}}},
+        "diagnostics": {"type": "array", "items": {"type": "object", "required": ["code", "path", "details"], "properties": {"code": {"type": "string"}, "path": {"type": "string"}, "details": {"type": "string"}}}}
+      }
     }
   },
   "definitions": {

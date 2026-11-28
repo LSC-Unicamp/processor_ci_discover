@@ -162,6 +162,19 @@ def _static_manifest_selection(
     return record, plan, True
 
 
+def _source_plan_record(plan: SourcePlan) -> Dict[str, Any]:
+    """Keep planner paths and dependency evidence repository-relative."""
+    return {
+        "effective_files": list(plan.effective_files),
+        "ordered_include_dirs": list(plan.ordered_include_dirs),
+        "ordered_defines": list(plan.ordered_defines),
+        "edges": [{"prerequisite": edge.prerequisite, "consumer": edge.consumer,
+                   "kind": edge.kind, "evidence": edge.evidence} for edge in plan.edges],
+        "diagnostics": [{"code": item.code, "path": item.path, "details": item.details}
+                        for item in plan.diagnostics],
+    }
+
+
 def _save_report_with_context(
     report: "DiscoveryReport",
     output_dir: str,
@@ -228,6 +241,7 @@ def _save_report_with_context(
             record["roles"] = roles
         report.ranking = ranking
         report.manifest_selection = run_context.cache.get("manifest_selection")
+        report.source_plan = run_context.cache.get("source_plan")
         path = save_discovery_report(report, output_dir, repo_name)
         with open(path, "r", encoding="utf-8") as fh:
             run_context.report_data = _json.load(fh)
@@ -1633,6 +1647,7 @@ def generate_processor_config(
     run_context.cache.pop("ranking_language_version", None)
     run_context.cache.pop("manifest_selection", None)
     run_context.cache.pop("bender_defines", None)
+    run_context.cache.pop("source_plan", None)
 
     run_context.start_deadline()
 
@@ -2375,6 +2390,38 @@ def generate_processor_config(
 
         return config
 
+    # Plan source order before module extraction, graph building or lint. The
+    # accepted manager file lists keep their Phase-2 preparation behavior.
+    include_dirs = _find_and_log_include_dirs(destination_path)
+    if manifest_plan is not None:
+        source_plan = manifest_plan
+        include_dirs = set(manifest_plan.ordered_include_dirs)
+    elif files and not deps_fetched:
+        relative_files = [os.path.relpath(path, destination_path) if os.path.isabs(path)
+                          else path for path in files]
+        source_plan = order_sources(destination_path, relative_files,
+                                    include_dirs=sorted(include_dirs))
+    else:
+        source_plan = None
+    if source_plan is not None:
+        run_context.cache["source_plan"] = _source_plan_record(source_plan)
+        fatal_codes = {"path_escape", "missing_source_file", "missing_include",
+                       "missing_include_dir", "unreadable_source", "cycle_detected",
+                       "ambiguous_package"}
+        if any(item.code in fatal_codes for item in source_plan.diagnostics):
+            _remove_stale_core_output(config_path, repo_name)
+            report = build_discovery_report(
+                repo_name=repo_name, repository_url=url, candidates=[], output_json=None,
+                repo_root=destination_path, preparation_invocations=preparation_invocations,
+                core_input_path=core_input_path,
+            )
+            report.stop_reason = run_context.stop_reason
+            _save_report_with_context(report, os.path.join(config_path, "discovery", repo_name), repo_name, run_context)
+            if not local_repo:
+                remove_repo(repo_name)
+            return {}
+        files = [str(Path(destination_path) / path) for path in source_plan.effective_files]
+
     # Continue with HDL processing (existing code)
     modulename_list, modules = _extract_and_log_modules(files, destination_path)
     run_context.module_files = [
@@ -2431,9 +2478,6 @@ def generate_processor_config(
             ]
     except Exception:
         pass
-    include_dirs = _find_and_log_include_dirs(destination_path)
-    if manifest_plan is not None:
-        include_dirs = set(manifest_plan.ordered_include_dirs)
     fusesoc_files = _read_fusesoc_flist(destination_path, fusesoc_digest)
     if fusesoc_files:
         manifest_include_dirs = {os.path.dirname(path) for path in fusesoc_files}
