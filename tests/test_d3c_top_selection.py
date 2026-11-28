@@ -52,6 +52,27 @@ def test_ambiguous_explicit_name_records_both_without_command_or_config(tmp_path
     assert not (out / "demo.json").exists()
 
 
+def test_heuristic_duplicate_name_is_not_arbitrarily_compiled(tmp_path):
+    root = _repo(tmp_path)
+    out = tmp_path / "out"
+    with patch("processor_discover.core.config_generator.verilator_incremental") as tool:
+        generate_processor_config(
+            "https://example.invalid/demo", str(out), local_repo=str(root),
+        )
+    tool.assert_not_called()
+    report = _report(out)
+    assert {candidate["top_file"] for candidate in report["candidates"]} == {
+        "rv32/CpuCore.sv", "rv64/CpuCore.sv",
+    }
+    assert len({candidate["candidate_id"] for candidate in report["candidates"]}) == 2
+    assert {item["top_file"] for item in report["ranking"]} == {
+        "rv32/CpuCore.sv", "rv64/CpuCore.sv",
+    }
+    assert {entry["reason"] for entry in report["untried_candidates"]} == {"ambiguous_top"}
+    assert report["successful_candidate"] is None
+    assert not (out / "demo.json").exists()
+
+
 @pytest.mark.parametrize("selected", ["rv32/missing.sv", "../outside.sv", "rv32/Other.sv"])
 def test_invalid_exact_file_fails_before_tool_execution(tmp_path, selected):
     root = _repo(tmp_path)

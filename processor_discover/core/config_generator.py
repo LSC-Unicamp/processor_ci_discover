@@ -1211,6 +1211,9 @@ def interactive_simulate_and_minimize(
         context.cache["ranking_language_version"] = language_version
     if not candidates:
         candidates = [m for m, _ in modules] if modules else []
+    if context is not None and context.cache.get("ambiguous_names"):
+        candidates = [name for name in candidates
+                      if name not in context.cache["ambiguous_names"]]
     if context is not None:
         context.cache["heuristic_first_top"] = candidates[0] if candidates else None
 
@@ -1699,6 +1702,7 @@ def generate_processor_config(
     run_context.report_data = None
     run_context.cache.pop("ranking", None)
     run_context.cache.pop("ranking_language_version", None)
+    run_context.cache.pop("ambiguous_names", None)
     run_context.cache.pop("manifest_selection", None)
     run_context.cache.pop("bender_defines", None)
     run_context.cache.pop("source_plan", None)
@@ -2537,6 +2541,30 @@ def generate_processor_config(
                     file for file in run_context.cache["source_plan"]["effective_files"]
                     if file not in excluded
                 ]
+    else:
+        # A name-only heuristic cannot choose one of two declarations. Keep
+        # both visible as distinct unattempted candidates, then rank only
+        # names that have an unambiguous declaration in this source closure.
+        by_name: dict[str, set[str]] = {}
+        root = Path(destination_path).resolve()
+        for name, path in modules:
+            source = Path(path).resolve().relative_to(root).as_posix()
+            by_name.setdefault(name, set()).add(source)
+        duplicate_names = {name for name, paths in by_name.items() if len(paths) > 1}
+        for name in sorted(duplicate_names):
+            message = f"ambiguous top {name!r}: declared in {', '.join(sorted(by_name[name]))}"
+            for source in sorted(by_name[name]):
+                run_context.candidates.append(CandidateResult(
+                    top_module=name, top_file=source, status="failure",
+                    files=list(run_context.cache.get("source_plan", {}).get("effective_files", [])),
+                    build_context={"dependency_target": run_context.dependency_target},
+                    errors=[message], repo_root=destination_path,
+                ))
+                run_context.untried_candidates.append({
+                    "top_module": name, "top_file": source, "reason": "ambiguous_top",
+                })
+        if duplicate_names:
+            run_context.cache["ambiguous_names"] = duplicate_names
     run_context.module_files = [
         Path(
             os.path.relpath(file_path, destination_path)
