@@ -1,6 +1,7 @@
 """Original D3-C exact declaration selection and fail-closed ambiguity."""
 
 import json
+import shutil
 from pathlib import Path
 from unittest.mock import patch
 
@@ -53,64 +54,53 @@ def test_ambiguous_explicit_name_records_both_without_command_or_config(tmp_path
 
 
 def test_heuristic_duplicate_name_attempts_both_pairs(tmp_path):
-    """Phase 3C: heuristic duplicate names are attempted as distinct (name, file) pairs."""
+    """Real Verilator receives one source at a time for duplicate tops."""
+    if shutil.which("verilator") is None:
+        pytest.skip("verilator executable unavailable")
     root = _repo(tmp_path)
     out = tmp_path / "out"
-
-    # Track calls and populate invocations properly
-    call_index = [0]
-    call_order = []
-
-    def mock_incremental(*args, **kwargs):
-        idx = call_index[0]
-        call_index[0] += 1
-        call_order.append(idx)
-        # The caller passes invocations=[] via kwargs; populate it so
-        # diagnostics can reference a valid invocation_id.
-        invocations_list = kwargs.get("invocations")
-        if idx == 0:
-            from processor_discover.core.api import CandidateInvocationRecord
-            invocations_list.append(CandidateInvocationRecord(
-                command="verilator", argv=["verilator", "--lint-only", "CpuCore.sv"],
-                input_files=["rv32/CpuCore.sv"], source_files=["rv32/CpuCore.sv"],
-                include_dirs=[], raw_log="error: undefined symbol",
-                exit_code=1, outcome="failure", reason="Compilation failed",
-                invocation_id="a" * 64, replay_fingerprint="b" * 64,
-            ))
-            return (1, "error", [], set(), invocations_list[-1].argv)
-        else:
-            from processor_discover.core.api import CandidateInvocationRecord
-            invocations_list.append(CandidateInvocationRecord(
-                command="verilator", argv=["verilator", "--lint-only", "CpuCore.sv"],
-                input_files=["rv64/CpuCore.sv"], source_files=["rv64/CpuCore.sv"],
-                include_dirs=[], raw_log="",
-                exit_code=0, outcome="success", reason="Compilation succeeded",
-                invocation_id="c" * 64, replay_fingerprint="d" * 64,
-            ))
-            return (0, "", [], set(), invocations_list[-1].argv)
-
-    with patch("processor_discover.core.config_generator.verilator_incremental", side_effect=mock_incremental):
-        generate_processor_config(
-            "https://example.invalid/demo", str(out), local_repo=str(root),
-        )
-    # Both pairs should have been attempted
-    assert call_index[0] == 2
+    generate_processor_config(
+        "https://example.invalid/demo", str(out), local_repo=str(root),
+    )
     report = _report(out)
-    # Both files appear as candidates
-    assert {candidate["top_file"] for candidate in report["candidates"]} == {
+    candidates = report["candidates"]
+    assert [candidate["top_file"] for candidate in candidates] == [
         "rv32/CpuCore.sv", "rv64/CpuCore.sv",
-    }
-    # Each candidate has a unique ID
-    assert len({candidate["candidate_id"] for candidate in report["candidates"]}) == 2
-    # Both files appear in ranking
+    ]
+    assert len({candidate["candidate_id"] for candidate in candidates}) == 2
     assert {item["top_file"] for item in report["ranking"]} == {
         "rv32/CpuCore.sv", "rv64/CpuCore.sv",
     }
-    # No untried candidates (both were attempted)
     assert not report["untried_candidates"]
-    # Second pair succeeded
-    assert report["successful_candidate"] is not None
-    assert not (out / "demo.json").exists()
+    assert [candidate["roles"][0] for candidate in candidates] == [
+        "first_heuristic", "fallback",
+    ]
+    assert all(candidate["status"] == "compilation_success" for candidate in candidates)
+    for candidate in candidates:
+        invocation = candidate["invocations"][0]
+        assert invocation["input_files"] == [candidate["top_file"]]
+        assert candidate["top_file"] in invocation["argv"]
+        assert all(other["top_file"] not in invocation["argv"]
+                   for other in candidates if other is not candidate)
+    assert report["successful_candidate"]["top_file"] == "rv32/CpuCore.sv"
+    assert (out / "demo.json").exists()
+
+
+def test_duplicate_pair_limit_names_untried_file(tmp_path):
+    if shutil.which("verilator") is None:
+        pytest.skip("verilator executable unavailable")
+    root = _repo(tmp_path)
+    out = tmp_path / "out"
+    generate_processor_config(
+        "https://example.invalid/demo", str(out), local_repo=str(root),
+        max_candidates=1,
+    )
+    report = _report(out)
+    assert [candidate["top_file"] for candidate in report["candidates"]] == ["rv32/CpuCore.sv"]
+    assert report["untried_candidates"] == [{
+        "top_module": "CpuCore", "top_file": "rv64/CpuCore.sv",
+        "reason": "candidate_limit",
+    }]
 
 
 @pytest.mark.parametrize("selected", ["rv32/missing.sv", "../outside.sv", "rv32/Other.sv"])

@@ -1913,13 +1913,10 @@ def incremental_compilation(
     print_green(
         f"[GHDL-INCREMENTAL] Trying incremental bottom-up approach for {repo_name}"
     )
-    # Phase 3C: top_candidates are (name, file) pairs; print names only.
-    candidate_names = [c[0] if isinstance(c, tuple) else c for c in top_candidates[:10]]
     print_blue(
-        f"[GHDL-INCREMENTAL] Candidates to try: {', '.join(candidate_names)}"
+        f"[GHDL-INCREMENTAL] Candidates to try: {', '.join(top_candidates[:10])}"
     )
 
-    # Phase 3C: deduplicate by (name, file) pair instead of name only.
     top_candidates = list(dict.fromkeys(top_candidates))
     # Limit attempted distinct candidates, including a requested top.
     MAX_CANDIDATES = context.max_candidates if context else 10
@@ -1927,10 +1924,8 @@ def incremental_compilation(
         if context is not None:
             context.stop_reason = "candidate_limit"
             context.untried_candidates.extend(
-                {"top_module": name, "top_file": fpath, "reason": "candidate_limit"}
-                for name, fpath in (
-                    (c[0] if isinstance(c, tuple) else c, "") for c in top_candidates[MAX_CANDIDATES:]
-                )
+                {"top_module": name, "reason": "candidate_limit"}
+                for name in top_candidates[MAX_CANDIDATES:]
             )
         print_yellow(
             f"[GHDL-INCREMENTAL] Limiting to top {MAX_CANDIDATES} candidates (out of {len(top_candidates)})"
@@ -1938,40 +1933,28 @@ def incremental_compilation(
         top_candidates = top_candidates[:MAX_CANDIDATES]
 
     first_success = None
-    for idx, _entry in enumerate(top_candidates, 1):
-        # Phase 3C: handle both pairs and legacy strings.
-        if isinstance(_entry, tuple):
-            candidate, candidate_file = _entry[0], _entry[1]
-        else:
-            candidate = _entry
-            candidate_file = ""
+    for idx, candidate in enumerate(top_candidates, 1):
         if context is not None and (context.remaining() == 0 or context.stop_reason in {"command_timeout", "output_limit", "interrupted", "resource_limit"}):
             reason = "run_timeout" if context.remaining() == 0 else context.stop_reason
             context.untried_candidates.extend(
-                {"top_module": c[0] if isinstance(c, tuple) else c,
-                 "top_file": c[1] if isinstance(c, tuple) else "",
-                 "reason": reason}
-                for c in top_candidates[idx - 1:]
+                {"top_module": name, "reason": reason}
+                for name in top_candidates[idx - 1:]
             )
             break
         # Each candidate gets its own invocations list so that records
         # from one candidate never leak into another candidate's report.
         candidate_invocations: List["CandidateInvocationRecord"] = []
         print_blue(
-            f"[GHDL-INCREMENTAL] === Candidate {idx}/{len(top_candidates)}: {candidate} ({candidate_file}) ==="
+            f"[GHDL-INCREMENTAL] === Candidate {idx}/{len(top_candidates)}: {candidate} ==="
         )
         print_green(f"[GHDL-INCREMENTAL] Testing top entity: {candidate}")
 
-        # Phase 3C: use the file from the pair if available, otherwise search.
-        if candidate_file:
-            top_entity_file = candidate_file
-        else:
-            # Find the file that contains this entity
-            entity_files = _find_file_declaring_entity(
-                repo_root, candidate, modules, repo_name
-            )
-            top_entity_file = entity_files[0] if entity_files else ""
-        if not top_entity_file:
+        # Find the file that contains this entity
+        entity_files = _find_file_declaring_entity(
+            repo_root, candidate, modules, repo_name
+        )
+
+        if not entity_files:
             print_yellow(
                 f"[GHDL-INCREMENTAL] Could not find file for entity '{candidate}'"
             )
@@ -2013,6 +1996,7 @@ def incremental_compilation(
                     save_failed_candidate_config(str(context.config_path), partial, repo_name, top_module=candidate, attempt_index=idx)
             continue
 
+        top_entity_file = entity_files[0]
         if os.path.isabs(top_entity_file):
             top_entity_file = os.path.relpath(top_entity_file, repo_root)
         print_blue(f"[GHDL-INCREMENTAL] Top entity file (final): {top_entity_file}")

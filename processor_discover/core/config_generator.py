@@ -734,9 +734,9 @@ def try_incremental_approach(
         if context is not None:
             context.stop_reason = "candidate_limit"
             context.untried_candidates.extend(
-                {"top_module": c[0] if isinstance(c, tuple) else c,
-                 "top_file": c[1] if isinstance(c, tuple) else "",
-                 "reason": "candidate_limit"}
+                ({"top_module": c[0], "top_file": c[1], "reason": "candidate_limit"}
+                 if isinstance(c, tuple) else
+                 {"top_module": c, "reason": "candidate_limit"})
                 for c in top_candidates[max_candidates_limit:]
             )
         print_yellow(
@@ -755,9 +755,12 @@ def try_incremental_approach(
         module_to_file.setdefault(mname, []).append(mfile)
     if context is not None and context.top_file_override is not None:
         requested_file = str(context.top_file_override).replace("\\", "/")
-        for mname, mfile in modules or []:
-            if str(mfile).replace("\\", "/").endswith(requested_file):
-                module_to_file.setdefault(mname, []).append(mfile)
+        for mname, paths in list(module_to_file.items()):
+            matching = [path for path in paths
+                        if (os.path.relpath(path, repo_root) if os.path.isabs(path)
+                            else path).replace("\\", "/") == requested_file]
+            if matching:
+                module_to_file[mname] = matching
 
     # Try each top candidate with incremental compilation
     # idx is 1-based: position in the candidate list (after override prepend).
@@ -785,9 +788,8 @@ def try_incremental_approach(
         if context is not None and (context.remaining() == 0 or context.stop_reason in {"command_timeout", "output_limit", "interrupted", "resource_limit"}):
             reason = "run_timeout" if context.remaining() == 0 else context.stop_reason
             context.untried_candidates.extend(
-                {"top_module": c[0] if isinstance(c, tuple) else c,
-                 "top_file": c[1] if isinstance(c, tuple) else "",
-                 "reason": reason}
+                ({"top_module": c[0], "top_file": c[1], "reason": reason}
+                 if isinstance(c, tuple) else {"top_module": c, "reason": reason})
                 for c in top_candidates[idx - 1:]
             )
             break
@@ -964,7 +966,9 @@ def try_incremental_approach(
             heuristic_rank += 1
             role = "first_heuristic" if heuristic_rank == 1 else "fallback"
         roles = [role]
-        if context is not None and context.cache.get("heuristic_first_top") == top_module and "first_heuristic" not in roles:
+        if (context is not None and idx == 1
+                and context.cache.get("heuristic_first_top") == top_module
+                and "first_heuristic" not in roles):
             roles.append("first_heuristic")
 
         if rc == 0:
@@ -1234,10 +1238,12 @@ def interactive_simulate_and_minimize(
         module_to_file.setdefault(mname, []).append(mfile)
     if context is not None and context.top_file_override is not None:
         requested_file = str(context.top_file_override).replace("\\", "/")
-        for mname, mfile in modules or []:
-            normalized_file = str(mfile).replace("\\", "/")
-            if normalized_file.endswith(requested_file):
-                module_to_file.setdefault(mname, []).append(mfile)
+        for mname, paths in list(module_to_file.items()):
+            matching = [path for path in paths
+                        if (os.path.relpath(path, repo_root) if os.path.isabs(path)
+                            else path).replace("\\", "/") == requested_file]
+            if matching:
+                module_to_file[mname] = matching
                 print_yellow(f"[TOP] Using source-file override for {mname}: {requested_file}")
 
     # Expand name-only candidates into (name, file) pairs, preserving
@@ -1245,8 +1251,9 @@ def interactive_simulate_and_minimize(
     _pair_candidates: list[tuple[str, str]] = []
     _seen_pairs: set[tuple[str, str]] = set()
     for _name in candidates:
-        for _file in module_to_file.get(_name, []):
-            _pair = (_name, _file)
+        for _file in sorted(set(module_to_file.get(_name, []))):
+            relative_file = os.path.relpath(_file, repo_root) if os.path.isabs(_file) else _file
+            _pair = (_name, relative_file)
             if _pair not in _seen_pairs:
                 _seen_pairs.add(_pair)
                 _pair_candidates.append(_pair)
@@ -1269,13 +1276,14 @@ def interactive_simulate_and_minimize(
         # Phase 3C: expand the override name to all its (name, file) pairs
         # and remove matching pairs from the rest of the list.
         override_pairs = [
-            (top_module_override, fpath)
+            (top_module_override, os.path.relpath(fpath, repo_root)
+             if os.path.isabs(fpath) else fpath)
             for fpath in module_to_file.get(top_module_override, [])
         ]
         remaining = [
             c for c in candidates if c[0] != top_module_override
         ]
-        candidates = override_pairs + remaining
+        candidates = (override_pairs or [(top_module_override, "")]) + remaining
     if (
         primary_top
         and not top_module_override
@@ -1375,7 +1383,7 @@ def interactive_simulate_and_minimize(
                 and not any(c[0] == first_heuristic for c in non_periph_verilog):
             non_periph_verilog.insert(0, next(c for c in verilog_candidates if c[0] == first_heuristic))
         # Preserve order and keep primary_top first when present
-        if primary_top in non_periph_verilog:
+        if any(c[0] == primary_top for c in non_periph_verilog):
             non_periph_verilog = [
                 c for c in non_periph_verilog if c[0] == primary_top
             ] + [
@@ -1386,7 +1394,8 @@ def interactive_simulate_and_minimize(
             c[0] == top_module_override for c in non_periph_verilog
         ):
             verilog_candidates = [
-                (top_module_override, f)
+                (top_module_override, os.path.relpath(f, repo_root)
+                 if os.path.isabs(f) else f)
                 for f in module_to_file.get(top_module_override, [])
             ] + non_periph_verilog
         else:
@@ -1416,11 +1425,20 @@ def interactive_simulate_and_minimize(
             c[0] == top_module_override for c in non_periph_vhdl
         ):
             vhdl_candidates = [
-                (top_module_override, f)
+                (top_module_override, os.path.relpath(f, repo_root)
+                 if os.path.isabs(f) else f)
                 for f in module_to_file.get(top_module_override, [])
             ] + non_periph_vhdl
         else:
             vhdl_candidates = non_periph_vhdl
+
+    if top_module_override and not module_to_file.get(top_module_override):
+        # Preserve the requested-unknown failure record and any later
+        # heuristic fallback, even though no declaration supplied a pair.
+        if verilog_files:
+            verilog_candidates.insert(0, (top_module_override, ""))
+        elif vhdl_files:
+            vhdl_candidates.insert(0, (top_module_override, ""))
 
     # Choose simulator based on the primary top candidate's file extension
     # IMPORTANT: For mixed-language designs, the top module's language determines the simulator
@@ -1453,7 +1471,7 @@ def interactive_simulate_and_minimize(
         is_simulable, last_log, final_files, top_module, _ghdl_last_cmd = ghdl_incremental(
             repo_root=repo_root,
             repo_name=repo_name,
-            top_candidates=vhdl_candidates,
+            top_candidates=[name for name, _ in vhdl_candidates],
             modules=modules,
             ghdl_extra_flags=ghdl_extra_flags or ["-frelaxed"],
             timeout=240,
@@ -1548,7 +1566,7 @@ def interactive_simulate_and_minimize(
         is_simulable, last_log, final_files, top_module, _ghdl_last_cmd = ghdl_incremental(
             repo_root=repo_root,
             repo_name=repo_name,
-            top_candidates=vhdl_candidates,
+            top_candidates=[name for name, _ in vhdl_candidates],
             modules=modules,
             ghdl_extra_flags=ghdl_extra_flags or ["-frelaxed"],
             timeout=240,

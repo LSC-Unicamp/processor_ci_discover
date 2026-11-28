@@ -38,19 +38,6 @@ def _tool_reason(case: dict) -> str | None:
     return None
 
 
-# Known pre-existing failures that are unrelated to the current change.
-_KNOWN_FAILURES: dict[str, str] = {
-    "04_failing_include": (
-        "pre-existing ranking regression on main branch; "
-        "CpuCore ranking empty while Archer succeeds"
-    ),
-}
-
-
-def _known_failure_reason(case: dict) -> str | None:
-    return _KNOWN_FAILURES.get(case["id"])
-
-
 def _source_dir(case: dict) -> Path:
     relative = Path(case["fixture_path"])
     assert not relative.is_absolute() and ".." not in relative.parts
@@ -102,8 +89,6 @@ def test_manifest_pins_original_six_sources_and_baseline():
 @pytest.mark.parametrize("case", CASES, ids=[case["id"] for case in CASES])
 def test_pinned_candidate_order_identity_and_outcome(case: dict, tmp_path: Path):
     if reason := _tool_reason(case):
-        pytest.skip(reason)
-    if reason := _known_failure_reason(case):
         pytest.skip(reason)
     report = _actual_report(case, tmp_path)
     assert _ranking(report) == case["expected_ranking"]
