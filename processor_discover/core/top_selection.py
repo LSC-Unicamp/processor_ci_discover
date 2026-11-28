@@ -33,7 +33,9 @@ def _structural_kind(name, path, known_modules, graph, inverse):
         header = declaration.split(";", 1)[0]
         body = declaration.split(";", 1)[1] if ";" in declaration else ""
         has_ports = bool(re.search(r"\b(input|output|inout)\b", header))
-        cpu_interface = bool(re.search(r"\b(?:instr|mem|irq|csr|address|pc_)\w*\b", header, re.I))
+        cpu_interface = len(set(re.findall(
+            r"\b(?:instr\w*|mem\w*|irq\w*|csr\w*|address\w*|pc(?:_\w*)?)\b",
+            header, re.I))) >= 2
         simulation = bool(re.search(r"\b(initial|final)\b|\$finish\b|\$display\b|#[ \t]*[0-9]+\b", body))
     else:
         entity = re.search(r"\bentity\s+" + re.escape(name) + r"\s+is\b(.*?)\bend\b", content, re.I | re.S)
@@ -44,7 +46,9 @@ def _structural_kind(name, path, known_modules, graph, inverse):
             r"\s+is\b.*?\bbegin\b(.*?)\bend\b", content, re.I | re.S)
         body = architecture_match.group(1) if architecture_match else ""
         has_ports = bool(re.search(r"\bport\s*\(", entity.group(1), re.I))
-        cpu_interface = bool(re.search(r"\b(?:instr|mem|irq|csr|address|pc_)\w*\b", entity.group(1), re.I))
+        cpu_interface = len(set(re.findall(
+            r"\b(?:instr\w*|mem\w*|irq\w*|csr\w*|address\w*|pc(?:_\w*)?)\b",
+            entity.group(1), re.I))) >= 2
         simulation = bool(re.search(r"\bwait\s+for\b|\bassert\b", body, re.I))
     # Match actual instance syntax within this declaration. Graph edges alone can
     # be attributed to the first module in a multi-declaration source file.
@@ -88,7 +92,7 @@ def _structural_kind(name, path, known_modules, graph, inverse):
         if parents:
             evidence.append("instantiated_by:" + ",".join(sorted(parents)))
         kind = "peripheral"
-    elif has_ports and (len(arch) >= 2 or (cpu_interface and (parents or children))):
+    elif has_ports and (len(arch) >= 2 or cpu_interface):
         evidence.append("declared_ports")
         if arch:
             evidence.append("processor_instances:" + ",".join(arch))

@@ -1,0 +1,266 @@
+{
+  "schema": "d3h_benchmark_manifest_v1",
+  "schema_version": "1.0",
+  "repo_url": "https://github.com/LSC-Unicamp/processor_ci_discover.git",
+  "baseline_revision": "67441a256c16a75816093c2356bb4d18a9c013cf",
+  "description": "Six SHA-256-pinned fixture trees; baseline candidate outcomes came from archived 67441a2 code on these same bytes and the pinned local tool versions.",
+  "fixtures": [
+    {
+      "id": "01_simple_rtl_cpu",
+      "description": "Simple RTL CPU core — known-good top-selection case.",
+      "fixture_path": "tests/fixtures/d3h_benchmark/01_simple_rtl_cpu",
+      "expected_cpu_top": [
+        "CpuCore"
+      ],
+      "target": null,
+      "expected_first_candidate": "CpuCore",
+      "source_sha256": {
+        "CpuCore.sv": "6559cf47272265b46ac6341489d8fca0a29432dcdb073e382bf77d32be8ef9a0"
+      },
+      "baseline_candidates": [
+        {
+          "top_module": "CpuCore",
+          "status": "compilation_success"
+        }
+      ],
+      "expected_ranking": [
+        {
+          "top_module": "CpuCore",
+          "top_file": "CpuCore.sv",
+          "candidate_id": "ef71999ad1600da9b5d1cae1fe47c8798d9ef3c610cecb515f22cee6ef58b0f1",
+          "kind": "cpu_core"
+        }
+      ],
+      "expected_candidates": [
+        {
+          "top_module": "CpuCore",
+          "candidate_id": "ef71999ad1600da9b5d1cae1fe47c8798d9ef3c610cecb515f22cee6ef58b0f1",
+          "status": "compilation_success"
+        }
+      ],
+      "expected_validation_outcome": "compilation_success",
+      "required_tool": "verilator"
+    },
+    {
+      "id": "02_soc_testbench_decoy",
+      "description": "CPU and testbench decoy; structural evidence moves the CPU from baseline top-2 to top-1.",
+      "fixture_path": "tests/fixtures/d3h_benchmark/02_soc_testbench_decoy",
+      "expected_cpu_top": [
+        "CpuCore"
+      ],
+      "target": null,
+      "expected_first_candidate": "CpuCore",
+      "source_sha256": {
+        "CpuCore.sv": "45735570107b22675c53926e32d51592164b6e780a0c9bf7189b7064814e1ee4",
+        "TestBench.sv": "9263f8441a312efd06d30446f3ada7a0d4c5188f7786ad2b319c529de50ca429"
+      },
+      "baseline_candidates": [
+        {
+          "top_module": "TestBench",
+          "status": "compilation_success"
+        },
+        {
+          "top_module": "CpuCore",
+          "status": "compilation_success"
+        }
+      ],
+      "expected_ranking": [
+        {
+          "top_module": "CpuCore",
+          "top_file": "CpuCore.sv",
+          "candidate_id": "ef71999ad1600da9b5d1cae1fe47c8798d9ef3c610cecb515f22cee6ef58b0f1",
+          "kind": "cpu_core"
+        },
+        {
+          "top_module": "TestBench",
+          "top_file": "TestBench.sv",
+          "candidate_id": "2eefcf367f6e3eb3d157672817617cd2aa41f05f5fc1b62fc77c836673059226",
+          "kind": "testbench"
+        }
+      ],
+      "expected_candidates": [
+        {
+          "top_module": "CpuCore",
+          "candidate_id": "ef71999ad1600da9b5d1cae1fe47c8798d9ef3c610cecb515f22cee6ef58b0f1",
+          "status": "compilation_success"
+        },
+        {
+          "top_module": "TestBench",
+          "candidate_id": "2eefcf367f6e3eb3d157672817617cd2aa41f05f5fc1b62fc77c836673059226",
+          "status": "compilation_success"
+        }
+      ],
+      "expected_validation_outcome": "compilation_success",
+      "required_tool": "verilator"
+    },
+    {
+      "id": "03_duplicate_top",
+      "description": "Duplicate top — same module name in two files; both appear as distinct ranking records.",
+      "fixture_path": "tests/fixtures/d3h_benchmark/03_duplicate_top",
+      "expected_cpu_top": [
+        "CpuCore"
+      ],
+      "target": null,
+      "expected_first_candidate": "CpuCore",
+      "source_sha256": {
+        "core_a.sv": "34946d4cecee03d1cd3428da72173b3f6dbf5ebf85f596acdf016d16e09faa47",
+        "core_b.sv": "a879f4a463bd3c36f9e39f7d2e44fcd7da6db5fb758d8c347f1f01cf674a852a"
+      },
+      "baseline_candidates": [
+        {
+          "top_module": "CpuCore",
+          "status": "compilation_success"
+        }
+      ],
+      "expected_ranking": [
+        {
+          "top_module": "CpuCore",
+          "top_file": "core_a.sv",
+          "candidate_id": "2dfa1249d30c7869d8f1541ce807f72e4eac927654e3f05583d24303237a83ae",
+          "kind": "unknown"
+        },
+        {
+          "top_module": "CpuCore",
+          "top_file": "core_b.sv",
+          "candidate_id": "72794cb1c2e1b2d226c15fe596575eae6009b0008484ac93b196aa17e845e63b",
+          "kind": "unknown"
+        }
+      ],
+      "expected_candidates": [
+        {
+          "top_module": "CpuCore",
+          "candidate_id": "2dfa1249d30c7869d8f1541ce807f72e4eac927654e3f05583d24303237a83ae",
+          "status": "compilation_success"
+        }
+      ],
+      "expected_validation_outcome": "compilation_success",
+      "required_tool": "verilator",
+      "pending": "3C must keep duplicate declarations distinct at validation."
+    },
+    {
+      "id": "04_failing_include",
+      "description": "First CPU fails on a missing include and remains inspectable; later Archer validates.",
+      "fixture_path": "tests/fixtures/d3h_benchmark/04_failing_include",
+      "expected_cpu_top": [
+        "Archer"
+      ],
+      "target": null,
+      "expected_first_candidate": "CpuCore",
+      "source_sha256": {
+        "Archer.sv": "93f591fb4af3e07a0b0c5e7bd4b78176efd8cb10075da3fe4c55f1e9951d6fd7",
+        "CpuCore.sv": "04f4a70617bb03f63666560c246934b503c24a7384a6978cb32e39bebd4ffe7c"
+      },
+      "baseline_candidates": [
+        {
+          "top_module": "CpuCore",
+          "status": "failure"
+        }
+      ],
+      "expected_ranking": [
+        {
+          "top_module": "CpuCore",
+          "top_file": "CpuCore.sv",
+          "candidate_id": "ef71999ad1600da9b5d1cae1fe47c8798d9ef3c610cecb515f22cee6ef58b0f1",
+          "kind": "cpu_core"
+        },
+        {
+          "top_module": "Archer",
+          "top_file": "Archer.sv",
+          "candidate_id": "6f5ba2b9835cd593c49983eadbbc4b2c7f75c2f1a714cfa23a914a2a06df05a5",
+          "kind": "cpu_core"
+        }
+      ],
+      "expected_candidates": [
+        {
+          "top_module": "CpuCore",
+          "candidate_id": "ef71999ad1600da9b5d1cae1fe47c8798d9ef3c610cecb515f22cee6ef58b0f1",
+          "status": "failure"
+        },
+        {
+          "top_module": "Archer",
+          "candidate_id": "6f5ba2b9835cd593c49983eadbbc4b2c7f75c2f1a714cfa23a914a2a06df05a5",
+          "status": "compilation_success"
+        }
+      ],
+      "expected_validation_outcome": "failure",
+      "required_tool": "verilator"
+    },
+    {
+      "id": "05_sv_package",
+      "description": "SV package prerequisite — package included via `include`; Verilator handles it.",
+      "fixture_path": "tests/fixtures/d3h_benchmark/05_sv_package",
+      "expected_cpu_top": [
+        "CpuCore"
+      ],
+      "target": null,
+      "expected_first_candidate": "CpuCore",
+      "source_sha256": {
+        "CpuCore.sv": "c3b04b1d620516e7b912e878628bdf4fe900438c5dcf9658974ede3afd5d2b75",
+        "cpu_pkg.sv": "956bee35de46321191bd07273fe0586ebd320bf5ffba251d5c2116b21b08b2f8"
+      },
+      "baseline_candidates": [
+        {
+          "top_module": "CpuCore",
+          "status": "compilation_success"
+        }
+      ],
+      "expected_ranking": [
+        {
+          "top_module": "CpuCore",
+          "top_file": "CpuCore.sv",
+          "candidate_id": "ef71999ad1600da9b5d1cae1fe47c8798d9ef3c610cecb515f22cee6ef58b0f1",
+          "kind": "unknown"
+        }
+      ],
+      "expected_candidates": [
+        {
+          "top_module": "CpuCore",
+          "candidate_id": "ef71999ad1600da9b5d1cae1fe47c8798d9ef3c610cecb515f22cee6ef58b0f1",
+          "status": "compilation_success"
+        }
+      ],
+      "expected_validation_outcome": "compilation_success",
+      "required_tool": "verilator"
+    },
+    {
+      "id": "06_vhdl_entity",
+      "description": "VHDL CPU entity with a valid numeric_std counter elaborates under pinned GHDL.",
+      "fixture_path": "tests/fixtures/d3h_benchmark/06_vhdl_entity",
+      "expected_cpu_top": [
+        "Archer"
+      ],
+      "target": null,
+      "expected_first_candidate": "Archer",
+      "source_sha256": {
+        "Archer.vhd": "89774d7f4ac3e832d34a4a7415d6d6e564b240618d05b4426dbba705d39294ec"
+      },
+      "baseline_candidates": [
+        {
+          "top_module": "Archer",
+          "status": "compilation_success"
+        }
+      ],
+      "expected_ranking": [
+        {
+          "top_module": "Archer",
+          "top_file": "Archer.vhd",
+          "candidate_id": "1b88b39eb9382a70ad4f30dc6140b7a8370f096418fdc89015e9e0abeb08453b",
+          "kind": "unknown"
+        }
+      ],
+      "expected_candidates": [
+        {
+          "top_module": "Archer",
+          "candidate_id": "1b88b39eb9382a70ad4f30dc6140b7a8370f096418fdc89015e9e0abeb08453b",
+          "status": "compilation_success"
+        }
+      ],
+      "expected_validation_outcome": "compilation_success",
+      "required_tool": "ghdl"
+    }
+  ],
+  "tool_versions": {
+    "verilator": "Verilator 5.054 2026-11-01 rev v5.054",
+    "ghdl": "GHDL 6.0.0 (tarball) [Dunoon edition]"
+  }
+}

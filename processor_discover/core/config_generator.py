@@ -637,6 +637,9 @@ def try_incremental_approach(
             for candidate in top_candidates
             if candidate == top_module_override
             or (context is not None and candidate == context.cache.get("heuristic_first_top"))
+            or (context is not None and any(
+                record.get("top_module") == candidate and record.get("kind") == "cpu_core"
+                for record in context.cache.get("ranking", [])))
             or _is_plausible_cpu_top(candidate)
         ]
         dropped = [c for c in top_candidates if c not in filtered_candidates]
