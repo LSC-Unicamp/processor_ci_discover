@@ -15,7 +15,7 @@ This avoids the cascading exclusion problem by never adding files we don't need.
 """
 
 from __future__ import annotations
-from typing import List, Tuple, Set, Dict, Optional
+from typing import List, Tuple, Set, Dict, Optional, Iterable
 import os
 import re
 import signal
@@ -975,10 +975,19 @@ def _is_pkg_file(path: str) -> bool:
     )
 
 
-def _order_sv_files(files: List[str], repo_root: str | None = None) -> List[str]:
+def _order_sv_files(
+    files: List[str],
+    repo_root: str | None = None,
+    *,
+    preserve_order: bool = False,
+) -> List[str]:
     """Order SV files generically so that package providers compile before importers.
 
-    Generic algorithm:
+    When *preserve_order* is *True* the input order is returned verbatim
+    (after deduplication), which is used when a manifest has already
+    authored the correct compilation order.
+
+    Generic algorithm (when *preserve_order* is *False*):
     - Detect which of the given files declare a SystemVerilog package.
     - Parse "import <pkg>::*;" and similar forms in all files to build a dependency graph
       between files via package usage.
@@ -986,6 +995,16 @@ def _order_sv_files(files: List[str], repo_root: str | None = None) -> List[str]
     - Topologically sort files so that package definitions appear before files that import them.
     - Fall back to a heuristic (package-like files first) when content can't be read.
     """
+
+    if preserve_order:
+        # Deduplicate while preserving first-occurrence order.
+        seen: set[str] = set()
+        ordered: List[str] = []
+        for f in files:
+            if f not in seen:
+                seen.add(f)
+                ordered.append(f)
+        return ordered
 
     if not repo_root:
         # Fallback: simple, generic package-first ordering without hard-coded names
@@ -1441,13 +1460,21 @@ def _detect_language_for_files(
 def _build_verilator_cmd(
     repo_root: str,
     files: List[str],
-    include_dirs: Set[str],
+    include_dirs: Iterable[str],
     top_module: str,
     language_version: str = "1800-2023",
     extra_flags: List[str] = None,
     module_graph: Dict[str, Dict] = None,
+    *,
+    preserve_order: bool = False,
 ) -> List[str]:
-    """Build the Verilator command line."""
+    """Build the Verilator command line.
+
+    When *preserve_order* is *True* the file order from the caller is
+    retained (after filtering and deduplication) instead of being
+    topologically re-ordered.  Include directories are also emitted
+    in the caller's order rather than sorted.
+    """
     cmd = [
         "verilator",
         "--lint-only",
@@ -1477,8 +1504,12 @@ def _build_verilator_cmd(
         cmd.extend(["--top-module", top_module])
 
     # Include directories
-    for inc_dir in sorted(include_dirs):
-        cmd.append(f"-I{inc_dir}")
+    if preserve_order:
+        for inc_dir in include_dirs:
+            cmd.append(f"-I{inc_dir}")
+    else:
+        for inc_dir in sorted(include_dirs):
+            cmd.append(f"-I{inc_dir}")
 
     # Extra flags
     if extra_flags:
@@ -1488,8 +1519,9 @@ def _build_verilator_cmd(
     # .h files in Verilog/SystemVerilog are typically config headers that need preprocessing
     compilable_files = [f for f in files if not f.endswith(".h")]
 
-    # Use topological sorting to ensure packages come before importers
-    ordered_files = _order_sv_files(compilable_files, repo_root)
+    # Use topological sorting to ensure packages come before importers,
+    # unless the manifest has already authored the correct order.
+    ordered_files = _order_sv_files(compilable_files, repo_root, preserve_order=preserve_order)
     cmd.extend(ordered_files)
 
     return cmd
@@ -2389,35 +2421,74 @@ def compile_incremental(
     print_green(f"[INCREMENTAL] Top module file: {top_module_file}")
     print_yellow(f"[INCREMENTAL] Repo root (absolute): {repo_root}")
 
-    # Start with just the top module file
-    current_files = [top_module_file]
-    current_includes: Set[str] = set()
+    # -----------------------------------------------------------------------
+    # When a trustworthy manifest has been selected, start from the
+    # authored source list instead of only the top module file.
+    # -----------------------------------------------------------------------
+    manifest_selection = context.cache.get("manifest_selection") if context else None
+    source_plan = context.cache.get("source_plan") if context else None
+    use_manifest_order = (
+        manifest_selection is not None
+        and manifest_selection.get("status") == "supported"
+        and source_plan is not None
+    )
 
-    if context is not None:
-        for include_dir in context.include_dirs:
-            include_path = str(include_dir)
-            if not os.path.isabs(include_path):
-                include_path = os.path.join(repo_root, include_path)
-            include_path = os.path.abspath(include_path)
-            try:
-                relative_include = os.path.relpath(include_path, repo_root)
-            except ValueError:
-                continue
-            if not relative_include.startswith(".."):
-                current_includes.add(relative_include)
+    # current_includes tracks include directories.  When manifest order is
+    # active we use an ordered list (preserving manifest order); otherwise
+    # we use a plain set (existing heuristic behaviour).
+    current_includes: List[str] = []
+    _include_seen: Set[str] = set()
+
+    def _add_include(d: str) -> None:
+        if d and d not in _include_seen:
+            _include_seen.add(d)
+            current_includes.append(d)
+
+    if use_manifest_order:
+        effective_files = list(source_plan.get("effective_files", []))
+        manifest_include_dirs = list(source_plan.get("ordered_include_dirs", []))
+        # Start with the manifest-authored source list (deduplicated, first-occurrence)
+        seen_files: set[str] = set()
+        current_files: List[str] = []
+        for f in effective_files:
+            if f not in seen_files:
+                seen_files.add(f)
+                current_files.append(f)
+        # Include dirs from manifest as ordered prefix
+        for d in manifest_include_dirs:
+            _add_include(d)
+        print_green(
+            f"[MANIFEST] Using manifest-ordered source list: {len(current_files)} files, "
+            f"{len(manifest_include_dirs)} include dirs"
+        )
+    else:
+        # Start with just the top module file
+        current_files = [top_module_file]
+
+        if context is not None:
+            for include_dir in context.include_dirs:
+                include_path = str(include_dir)
+                if not os.path.isabs(include_path):
+                    include_path = os.path.join(repo_root, include_path)
+                include_path = os.path.abspath(include_path)
+                try:
+                    relative_include = os.path.relpath(include_path, repo_root)
+                except ValueError:
+                    continue
+                if not relative_include.startswith(".."):
+                    _add_include(relative_include)
 
     # Add the directory containing the top module as an include directory
     top_dir = os.path.dirname(top_module_file)
-    if top_dir:
-        current_includes.add(top_dir)
+    _add_include(top_dir)
 
     # Scan for .h files in the module graph and add their directories as includes
     # .h files are typically config headers that should be accessible via `include directives
     for file_path, info in module_graph.items():
         if file_path.endswith(".h"):
             h_dir = os.path.dirname(file_path)
+            _add_include(h_dir)
             if h_dir:
-                current_includes.add(h_dir)
                 print_yellow(
                     f"[INCREMENTAL] Auto-adding .h file directory to includes: {h_dir}"
                 )
@@ -2438,8 +2509,9 @@ def compile_incremental(
             f"[INCREMENTAL] Iteration {iteration + 1}/{max_iterations} | files={len(current_files)} includes={len(current_includes)}"
         )
 
-        # Order files before compilation to ensure packages come before importers
-        current_files = _order_sv_files(current_files, repo_root)
+        # Order files before compilation to ensure packages come before importers,
+        # unless a manifest has already authored the correct order.
+        current_files = _order_sv_files(current_files, repo_root, preserve_order=use_manifest_order)
 
         # Build and run Verilator command
         cmd = _build_verilator_cmd(
@@ -2450,6 +2522,7 @@ def compile_incremental(
             language_version,
             extra_flags,
             module_graph,
+            preserve_order=use_manifest_order,
         )
         last_cmd = cmd
 
@@ -2457,11 +2530,11 @@ def compile_incremental(
 
         effective_timeout = context.command_timeout(timeout) if context else timeout
         if effective_timeout <= 0:
-            return 1, "[TIMEOUT] Run deadline exhausted", current_files, current_includes, invocations[-1].argv if invocations else []
+            return 1, "[TIMEOUT] Run deadline exhausted", current_files, set(current_includes), invocations[-1].argv if invocations else []
         rc, output = _run(cmd, repo_root, effective_timeout, invocations=invocations, source_files=current_files)
         last_log = output
         if context and invocations and context.note_invocation(invocations[-1], run_budget_limited=context.deadline is not None and effective_timeout < timeout):
-            return rc, output, current_files, current_includes, last_cmd
+            return rc, output, current_files, set(current_includes), last_cmd
 
         # Check for SystemVerilog keyword conflicts on first iteration
         # If detected and we're using SystemVerilog mode, retry with plain Verilog
@@ -2483,15 +2556,16 @@ def compile_incremental(
                         language_version,
                         extra_flags,
                         module_graph,
+                        preserve_order=use_manifest_order,
                     )
                     print_blue(f"[INCREMENTAL] Retrying with Verilog mode")
                     effective_timeout = context.command_timeout(timeout) if context else timeout
                     if effective_timeout <= 0:
-                        return 1, "[TIMEOUT] Run deadline exhausted", current_files, current_includes, invocations[-1].argv if invocations else []
+                        return 1, "[TIMEOUT] Run deadline exhausted", current_files, set(current_includes), invocations[-1].argv if invocations else []
                     rc, output = _run(cmd, repo_root, effective_timeout, invocations=invocations, source_files=current_files)
                     last_log = output
                     if context and invocations and context.note_invocation(invocations[-1], run_budget_limited=context.deadline is not None and effective_timeout < timeout):
-                        return rc, output, current_files, current_includes, last_cmd
+                        return rc, output, current_files, set(current_includes), last_cmd
 
         # Check if compilation is actually successful (rc==0 AND no errors in output)
         # Note: -Wno-fatal can make Verilator return 0 even with errors
@@ -2506,9 +2580,10 @@ def compile_incremental(
             )
             print_green(f"[INCREMENTAL] Final file count: {len(current_files)}")
             print_green(f"[INCREMENTAL] Final include dirs: {len(current_includes)}")
-            # Order files topologically before returning (packages before importers)
-            ordered_files = _order_sv_files(current_files, repo_root)
-            return 0, output, ordered_files, current_includes, last_cmd
+            # Order files topologically before returning (packages before importers),
+            # unless a manifest has already authored the correct order.
+            ordered_files = _order_sv_files(current_files, repo_root, preserve_order=use_manifest_order)
+            return 0, output, ordered_files, set(current_includes), last_cmd
 
         # Parse errors to find missing dependencies
         missing_modules = _parse_missing_modules(output)
@@ -2558,8 +2633,8 @@ def compile_incremental(
                         current_files.append(pkg_file)
                         added_something = True
                         pkg_dir = os.path.dirname(pkg_file)
-                        if pkg_dir and pkg_dir not in current_includes:
-                            current_includes.add(pkg_dir)
+                        if pkg_dir:
+                            _add_include(pkg_dir)
                 if not pkg_files:
                     print_yellow(
                         f"[INCREMENTAL] ! Could not find package including {fwd_file}"
@@ -2573,8 +2648,8 @@ def compile_incremental(
                 added_something = True
                 # Add its directory as include
                 fwd_dir = os.path.dirname(fwd_file)
-                if fwd_dir and fwd_dir not in current_includes:
-                    current_includes.add(fwd_dir)
+                if fwd_dir:
+                    _add_include(fwd_dir)
 
         # Add files that have typedef/package errors when included (typically interfaces)
         # These need to be compiled as standalone files before the files that include them
@@ -2587,8 +2662,8 @@ def compile_incremental(
                 added_something = True
                 # Add its directory as include
                 inc_dir = os.path.dirname(inc_file)
-                if inc_dir and inc_dir not in current_includes:
-                    current_includes.add(inc_dir)
+                if inc_dir:
+                    _add_include(inc_dir)
 
         # Add files for missing import packages (explicit import statements)
         for pkg_name in missing_import_packages:
@@ -2609,7 +2684,7 @@ def compile_incremental(
                         pkg_name,
                         pkg_files,
                         current_files,
-                        current_includes,
+                        set(current_includes),
                         repo_root,
                         top_module,
                         language_version,
@@ -2619,7 +2694,7 @@ def compile_incremental(
                         invocations,
                     )
                     if context and context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted", "resource_limit"}:
-                        return 1, "[TIMEOUT] Run deadline exhausted" if context.stop_reason == "run_timeout" else invocations[-1].raw_log, current_files, current_includes, invocations[-1].argv
+                        return 1, "[TIMEOUT] Run deadline exhausted" if context.stop_reason == "run_timeout" else invocations[-1].raw_log, current_files, set(current_includes), invocations[-1].argv
                     if best_candidate and best_candidate not in current_files:
                         print_green(
                             f"[INCREMENTAL] + Adding import package file: {best_candidate} (provides '{pkg_name}')"
@@ -2627,8 +2702,8 @@ def compile_incremental(
                         current_files.append(best_candidate)
                         added_something = True
                         pkg_dir = os.path.dirname(best_candidate)
-                        if pkg_dir and pkg_dir not in current_includes:
-                            current_includes.add(pkg_dir)
+                        if pkg_dir:
+                            _add_include(pkg_dir)
                 else:
                     # Single candidate, add directly
                     pkg_file = pkg_files[0]
@@ -2639,8 +2714,8 @@ def compile_incremental(
                         current_files.append(pkg_file)
                         added_something = True
                         pkg_dir = os.path.dirname(pkg_file)
-                        if pkg_dir and pkg_dir not in current_includes:
-                            current_includes.add(pkg_dir)
+                        if pkg_dir:
+                            _add_include(pkg_dir)
             else:
                 print_red(
                     f"[INCREMENTAL] ✗ Cannot find file for import package: {pkg_name}"
@@ -2679,8 +2754,8 @@ def compile_incremental(
                                     header_dir = os.sep.join(parts[: i + 1])
                                     break
 
-                        if header_dir and header_dir not in current_includes:
-                            current_includes.add(header_dir)
+                        if header_dir:
+                            _add_include(header_dir)
                             print_green(
                                 f"[INCREMENTAL] + Adding include dir: {header_dir} (for define '`{define_name}')"
                             )
@@ -2729,8 +2804,8 @@ def compile_incremental(
                 )
                 current_files.append(pkg_file)
                 pkg_dir = os.path.dirname(pkg_file)
-                if pkg_dir and pkg_dir not in current_includes:
-                    current_includes.add(pkg_dir)
+                if pkg_dir:
+                    _add_include(pkg_dir)
                 added_something = True
 
         # Second pass: Test duplicate packages with all unique packages already in place
@@ -2740,7 +2815,7 @@ def compile_incremental(
                 pkg_name,
                 pkg_files,
                 current_files,
-                current_includes,
+                set(current_includes),
                 repo_root,
                 top_module,
                 language_version,
@@ -2750,14 +2825,14 @@ def compile_incremental(
                 invocations,
             )
             if context and context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted", "resource_limit"}:
-                return 1, "[TIMEOUT] Run deadline exhausted" if context.stop_reason == "run_timeout" else invocations[-1].raw_log, current_files, current_includes, invocations[-1].argv
+                return 1, "[TIMEOUT] Run deadline exhausted" if context.stop_reason == "run_timeout" else invocations[-1].raw_log, current_files, set(current_includes), invocations[-1].argv
 
             # Use the best candidate
             if best_candidate and best_candidate not in current_files:
                 current_files.append(best_candidate)
                 pkg_dir = os.path.dirname(best_candidate)
-                if pkg_dir and pkg_dir not in current_includes:
-                    current_includes.add(pkg_dir)
+                if pkg_dir:
+                    _add_include(pkg_dir)
                 print_green(
                     f"[INCREMENTAL] + Adding package file: {best_candidate} (provides '{pkg_name}')"
                 )
@@ -2771,8 +2846,8 @@ def compile_incremental(
                     )
                     current_files.append(fallback)
                     pkg_dir = os.path.dirname(fallback)
-                    if pkg_dir and pkg_dir not in current_includes:
-                        current_includes.add(pkg_dir)
+                    if pkg_dir:
+                        _add_include(pkg_dir)
                     added_something = True
 
         # Add files for missing interfaces
@@ -2808,8 +2883,8 @@ def compile_incremental(
 
                         # Also add its directory as an include dir
                         if_dir = os.path.dirname(if_file)
-                        if if_dir and if_dir not in current_includes:
-                            current_includes.add(if_dir)
+                        if if_dir:
+                            _add_include(if_dir)
             else:
                 print_red(f"[INCREMENTAL] ✗ Cannot find file for interface: {if_name}")
 
@@ -2819,13 +2894,13 @@ def compile_incremental(
                 continue
 
             attempted_includes.add(inc_name)
-            inc_dir = _find_include_file(repo_root, inc_name, current_includes)
+            inc_dir = _find_include_file(repo_root, inc_name, set(current_includes))
 
-            if inc_dir and inc_dir not in current_includes:
+            if inc_dir and inc_dir not in _include_seen:
                 print_green(
                     f"[INCREMENTAL] + Adding include dir: {inc_dir} (provides '{inc_name}')"
                 )
-                current_includes.add(inc_dir)
+                _add_include(inc_dir)
                 added_something = True
             else:
                 if not inc_dir:
@@ -2864,7 +2939,7 @@ def compile_incremental(
                 mod_name,
                 mod_files,
                 current_files,
-                current_includes,
+                set(current_includes),
                 repo_root,
                 top_module,
                 language_version,
@@ -2875,14 +2950,14 @@ def compile_incremental(
                 invocations,
             )
             if context and context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted", "resource_limit"}:
-                return 1, "[TIMEOUT] Run deadline exhausted" if context.stop_reason == "run_timeout" else invocations[-1].raw_log, current_files, current_includes, invocations[-1].argv
+                return 1, "[TIMEOUT] Run deadline exhausted" if context.stop_reason == "run_timeout" else invocations[-1].raw_log, current_files, set(current_includes), invocations[-1].argv
 
             # Use the best candidate and its dependencies
             if best_candidate and best_candidate not in current_files:
                 current_files.append(best_candidate)
                 mod_dir = os.path.dirname(best_candidate)
-                if mod_dir and mod_dir not in current_includes:
-                    current_includes.add(mod_dir)
+                if mod_dir:
+                    _add_include(mod_dir)
                 print_green(
                     f"[INCREMENTAL] + Adding module file: {best_candidate} (provides '{mod_name}')"
                 )
@@ -2900,8 +2975,8 @@ def compile_incremental(
                 if fallback not in current_files:
                     current_files.append(fallback)
                     mod_dir = os.path.dirname(fallback)
-                    if mod_dir and mod_dir not in current_includes:
-                        current_includes.add(mod_dir)
+                    if mod_dir:
+                        _add_include(mod_dir)
                     print_yellow(
                         f"[INCREMENTAL] + Adding module file (fallback): {fallback} (provides '{mod_name}')"
                     )
@@ -2951,6 +3026,7 @@ def compile_incremental(
     print_red(
         f"[INCREMENTAL] ✗ Failed to achieve clean compilation after {max_iterations} iterations"
     )
-    # Order files topologically before returning (packages before importers)
-    ordered_files = _order_sv_files(current_files, repo_root)
-    return rc, last_log, ordered_files, current_includes, last_cmd
+    # Order files topologically before returning (packages before importers),
+    # unless a manifest has already authored the correct order.
+    ordered_files = _order_sv_files(current_files, repo_root, preserve_order=use_manifest_order)
+    return rc, last_log, ordered_files, set(current_includes), last_cmd
