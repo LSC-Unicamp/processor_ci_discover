@@ -279,7 +279,7 @@ class HdlOrchestrationTests(unittest.TestCase):
                 )
 
         call_kwargs = ghdl_incremental.call_args.kwargs
-        self.assertEqual(call_kwargs["top_candidates"][0][0], "ForcedTop")
+        self.assertEqual(call_kwargs["top_candidates"][0], ("ForcedTop", "forced_top.vhd"))
         self.assertEqual(call_kwargs["top_module_override"], "ForcedTop")
         self.assertEqual(config["top_module"], "ForcedTop")
         self.assertEqual(config["sim_files"], ["forced_top.vhd"])

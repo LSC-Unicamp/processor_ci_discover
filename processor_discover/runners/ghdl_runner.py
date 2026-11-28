@@ -1191,7 +1191,6 @@ def compile_incremental(
     timeout: int = 300,
     context: RunContext | None = None,
     invocations: Optional[List["CandidateInvocationRecord"]] = None,
-    _candidate_index: int = 0,
 ) -> Tuple[int, str, List[str], List[str], str]:
     """
     Incrementally compile VHDL starting from the top entity.
@@ -1217,12 +1216,8 @@ def compile_incremental(
     print_blue(f"[GHDL-INCREMENTAL] Top entity file: {top_entity_file}")
     print_blue(f"[GHDL-INCREMENTAL] Repo root (absolute): {repo_root}")
 
-    # Create temporary work directory for GHDL.  Include the candidate index
-    # so that duplicate-name entities compiled in separate iterations each
-    # get their own work directory (Phase 3C: distinct duplicate-entity IDs).
-    workdir = tempfile.mkdtemp(
-        prefix=f"ghdl_work_{_candidate_index}_", dir=repo_root
-    )
+    # Each call gets an independent temporary GHDL library directory.
+    workdir = tempfile.mkdtemp(prefix="ghdl_work_", dir=repo_root)
 
     try:
         # --- source-plan integration (D3-D) --------------------------------
@@ -1891,7 +1886,7 @@ def _diagnostics_for_invocations(candidate: CandidateResult, repo_root: str) -> 
 def incremental_compilation(
     repo_root: str,
     repo_name: str,
-    top_candidates: List[Tuple[str, str]],
+    top_candidates: List[str | Tuple[str, str]],
     modules: List[Tuple[str, str]],
     ghdl_extra_flags: List[str] = None,
     timeout: int = 300,
@@ -1905,9 +1900,8 @@ def incremental_compilation(
     Args:
         repo_root: Repository root directory
         repo_name: Repository name
-        top_candidates: List of (top_entity_name, top_entity_file) pairs.
-            Phase 3C: each pair is attempted independently so that duplicate
-            entity names in separate files get distinct IDs.
+        top_candidates: Names for legacy callers, or (name, file) pairs for
+            declaration-specific attempts.
         modules: List of (module_name, file_path) tuples
         ghdl_extra_flags: Additional GHDL flags
         timeout: Timeout for each operation
@@ -1920,8 +1914,18 @@ def incremental_compilation(
     print_green(
         f"[GHDL-INCREMENTAL] Trying incremental bottom-up approach for {repo_name}"
     )
+    def _name_file(entry: str | Tuple[str, str]) -> tuple[str, str]:
+        return entry if isinstance(entry, tuple) else (entry, "")
+
+    def _untried(entry: str | Tuple[str, str], reason: str) -> dict:
+        name, source = _name_file(entry)
+        record = {"top_module": name, "reason": reason}
+        if isinstance(entry, tuple):
+            record["top_file"] = source
+        return record
+
     print_blue(
-        f"[GHDL-INCREMENTAL] Candidates to try: {', '.join(name for name, _ in top_candidates[:10])}"
+        f"[GHDL-INCREMENTAL] Candidates to try: {', '.join(_name_file(c)[0] for c in top_candidates[:10])}"
     )
 
     # Deduplicate by pair while preserving order.
@@ -1932,8 +1936,8 @@ def incremental_compilation(
         if context is not None:
             context.stop_reason = "candidate_limit"
             context.untried_candidates.extend(
-                {"top_module": name, "top_file": fpath, "reason": "candidate_limit"}
-                for name, fpath in top_candidates[MAX_CANDIDATES:]
+                _untried(entry, "candidate_limit")
+                for entry in top_candidates[MAX_CANDIDATES:]
             )
         print_yellow(
             f"[GHDL-INCREMENTAL] Limiting to top {MAX_CANDIDATES} candidates (out of {len(top_candidates)})"
@@ -1941,12 +1945,18 @@ def incremental_compilation(
         top_candidates = top_candidates[:MAX_CANDIDATES]
 
     first_success = None
-    for idx, (candidate, top_entity_file) in enumerate(top_candidates, 1):
+    def _first_heuristic(name: str) -> bool:
+        return bool(
+            context and name == context.cache.get("heuristic_first_top")
+            and not any("first_heuristic" in prior.roles for prior in context.candidates)
+        )
+
+    for idx, entry in enumerate(top_candidates, 1):
+        candidate, top_entity_file = _name_file(entry)
         if context is not None and (context.remaining() == 0 or context.stop_reason in {"command_timeout", "output_limit", "interrupted", "resource_limit"}):
             reason = "run_timeout" if context.remaining() == 0 else context.stop_reason
             context.untried_candidates.extend(
-                {"top_module": name, "top_file": fpath, "reason": reason}
-                for name, fpath in top_candidates[idx - 1:]
+                _untried(item, reason) for item in top_candidates[idx - 1:]
             )
             break
         # Each candidate gets its own invocations list so that records
@@ -1992,7 +2002,7 @@ def incremental_compilation(
                     )
                 )
                 if context is not None:
-                    roles = ["requested"] if candidate == context.top_module_override else ["first_heuristic" if idx == 1 else "fallback"]
+                    roles = ["requested"] if candidate == context.top_module_override else ["first_heuristic" if _first_heuristic(candidate) else "fallback"]
                     message = f"Entity '{candidate}' was not found in the source list"
                     log_path = None
                     if context.config_path:
@@ -2045,7 +2055,7 @@ def incremental_compilation(
                 )
             )
             if context is not None:
-                roles = ["requested"] if candidate == context.top_module_override else ["first_heuristic" if candidate == context.cache.get("heuristic_first_top") else "fallback"]
+                roles = ["requested"] if candidate == context.top_module_override else ["first_heuristic" if _first_heuristic(candidate) else "fallback"]
                 message = f"Missing source file: {top_entity_file}"
                 log_path = None
                 if context.config_path:
@@ -2075,7 +2085,6 @@ def incremental_compilation(
             timeout=timeout,
             context=context,
             invocations=candidate_invocations,
-            _candidate_index=idx,
         )
         normalized_files = [
             os.path.relpath(path, repo_root) if os.path.isabs(path) else path
@@ -2097,7 +2106,7 @@ def incremental_compilation(
 
         # Keep heuristic identity independent of an explicit request.
         requested = bool(context and candidate == context.top_module_override)
-        first_heuristic = bool(context and candidate == context.cache.get("heuristic_first_top"))
+        first_heuristic = _first_heuristic(candidate)
         roles = (["requested"] if requested else []) + (["first_heuristic"] if first_heuristic else [])
         if not roles:
             roles = ["fallback"]
