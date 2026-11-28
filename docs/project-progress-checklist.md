@@ -89,7 +89,7 @@ Report model/schema support for optional preparation `isolation_mode` and the `b
 
 The [Phase 3 plan](phase3-implementation-plan.md) groups the unchanged eight D3-A–H requirements into five independently closable functional milestones. Each subphase has bounded implementation assignments, dependencies and concise acceptance; the D3 mapping preserves the original requirement denominator.
 
-- [ ] **3A — Ranked top evidence and classification** (`D3-A/B`): publish repeatable score/reason records and structurally grounded kind evidence without changing requested-top or compiler validation outcomes. Ready first.
+- [ ] **3A — Ranked top evidence and classification** (`D3-A/B`): D3-A ranking evidence is accepted in `5b0307b`/`98a4465`; score components, reasons and report IDs are portable across checkout roots, with attempted IDs and outcomes preserved. D3-B structural kind/evidence/confidence and the original top-selection comparison remain before 3A closure.
 - [ ] **3B — Manifest proposals and ordered source closure** (`D3-E/D`): parse Bender/FuseSoC proposals without execution, then preserve trustworthy order or resolve dependency edges with original missing/cycle/target diagnostics. Manifest adapter can begin alongside 3A in separate files.
 - [ ] **3C — Candidate build-context identity and define policy** (`D3-C/F`): disambiguate duplicate tops, targets and selected bindings; keep strict defines evidence-based and legacy effective inputs labeled. Depends on 3A/3B and the specified DIS-02/CFG-01/02 contracts.
 - [ ] **3D — Inspection-only candidate listing** (`D3-G`): list ranked and duplicate declarations in JSON/text without HDL or generator execution or canonical output mutation. Depends on 3A and the relevant 3C identity interface.
