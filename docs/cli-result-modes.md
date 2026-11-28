@@ -7,7 +7,7 @@ The `processor_discover.cli` entrypoint supports three output modes via the
 
 | Mode     | Stdout content                             | Stderr content                     |
 |----------|--------------------------------------------|------------------------------------|
-| `legacy` | `Result:` prefix + pretty JSON config      | Errors only                        |
+| `legacy` | Existing progress, `Result:` prefix and pretty JSON config | Existing diagnostics |
 | `json`   | Exactly one UTF-8 JSON object (machine)    | Progress, diagnostics, errors      |
 | `text`   | One stable summary line + key/value paths  | Progress, diagnostics, errors      |
 
@@ -31,14 +31,17 @@ these required fields:
 | Field                  | Type         | Description                                          |
 |------------------------|--------------|------------------------------------------------------|
 | `status`               | string       | One of `validated`, `no_success`, `blocked`, `tool_failure` |
-| `validation_level`     | string       | From `config.discovery.validation.level`, or `"none"` |
+| `validation_level`     | string       | From `config.discovery.validation_gate.level`, or `"none"` |
 | `selected_candidate_id`| string/null  | Candidate ID of the successful candidate, or `null`  |
 | `canonical_config_path`| string/null  | Path to the canonical config file (validated only)   |
 | `report_path`          | string/null  | Path to the saved discovery report, or `null`        |
 | `stop_reason`          | string       | Why the search stopped (e.g. `"none"`, `"run_timeout"`) |
 | `diagnostic_count`     | integer      | Total diagnostics across all candidates              |
 
-A JSON schema is available at `schemas/cli-result-schema-v1.json`.
+A JSON schema is available at `schemas/cli-result-schema-v1.json`. A tool failure
+also emits this single JSON result on stdout; its bounded diagnostic goes to
+stderr. The report path comes from the report saved during this invocation,
+so an older report in the output directory is never used as its evidence.
 
 ## Text mode
 

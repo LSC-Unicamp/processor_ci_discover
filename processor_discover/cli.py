@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import sys
+from contextlib import redirect_stdout
 from pathlib import Path
 
 from processor_discover.utils.log import print_red
@@ -50,6 +51,7 @@ def _build_cli_result(
     config: dict,
     report_path: str | None,
     report_data: dict | None,
+    canonical_config_path: str | None = None,
 ) -> dict:
     """Build the machine-readable CLI result object.
 
@@ -82,7 +84,8 @@ def _build_cli_result(
     if config:
         discovery = config.get("discovery", {})
         if isinstance(discovery, dict):
-            validation_level = discovery.get("validation", {}).get("level", "none") or "none"
+            gate = discovery.get("validation_gate") or discovery.get("validation") or {}
+            validation_level = gate.get("level", "none") or "none"
 
     # Selected candidate
     selected_candidate_id = None
@@ -91,17 +94,9 @@ def _build_cli_result(
         if isinstance(sc, dict):
             selected_candidate_id = sc.get("candidate_id")
 
-    # Canonical config path (only for validated runs when file exists)
-    canonical_config_path = None
-    if status == STATUS_VALIDATED and config:
-        repo_name = config.get("repository", "") or config.get("repo_name", "")
-        if repo_name:
-            candidate_path = os.path.join(
-                str(Path(config.get("config_path", "config"))),
-                f"{repo_name}.json",
-            )
-            if os.path.isfile(candidate_path):
-                canonical_config_path = candidate_path
+    # Only expose the canonical file actually published for this run.
+    if status != STATUS_VALIDATED or not canonical_config_path or not os.path.isfile(canonical_config_path):
+        canonical_config_path = None
 
     # Stop reason
     stop_reason = "none"
@@ -155,31 +150,6 @@ def _exit_code_for_status(status: str) -> int:
     elif status == STATUS_TOOL_FAILURE:
         return EXIT_TOOL_FAILURE
     return EXIT_LEGACY_FAIL
-
-
-def _detect_report_path(config_path: str, repo_name: str) -> str | None:
-    """Heuristically locate the saved discovery report on disk."""
-    candidate = os.path.join(config_path, "discovery", repo_name, "report.json")
-    if os.path.isfile(candidate):
-        return candidate
-    # Fallback: look in config_path/discovery/ for any report.json
-    discovery_dir = os.path.join(config_path, "discovery")
-    if os.path.isdir(discovery_dir):
-        for entry in sorted(os.listdir(discovery_dir)):
-            rp = os.path.join(discovery_dir, entry, "report.json")
-            if os.path.isfile(rp):
-                return rp
-    return None
-
-
-def _load_report(report_path: str | None) -> dict | None:
-    if report_path and os.path.isfile(report_path):
-        try:
-            with open(report_path, encoding="utf-8") as fh:
-                return json.load(fh)
-        except (OSError, json.JSONDecodeError):
-            return None
-    return None
 
 
 # ---------------------------------------------------------------------------
@@ -297,10 +267,8 @@ def main(argv: list[str] | None = None) -> int | None:
             )
 
         if args.output_mode != "legacy":
-            # Redirect generator progress (print calls) to stderr.
-            old_stdout = sys.stdout
-            sys.stdout = sys.stderr
-            try:
+            # Keep human progress away from the machine result on stdout.
+            with redirect_stdout(sys.stderr):
                 config = generate_processor_config(
                     args.processor_url,
                     args.config_path,
@@ -315,8 +283,6 @@ def main(argv: list[str] | None = None) -> int | None:
                     max_candidates=args.max_candidates,
                     run_timeout=args.run_timeout,
                 )
-            finally:
-                sys.stdout = old_stdout
         else:
             config = generate_processor_config(
                 args.processor_url,
@@ -325,7 +291,6 @@ def main(argv: list[str] | None = None) -> int | None:
                 args.add_to_config,
                 args.local_repo,
                 args.top_module,
-                context=run_context,
                 core_name=args.core_name,
                 top_file_override=args.top_file,
                 dependency_target=args.dependency_target,
@@ -342,21 +307,21 @@ def main(argv: list[str] | None = None) -> int | None:
         # ---- Non-legacy modes: build result object ----
         config = config or {}
 
-        # Locate the saved report.
-        report_path = None
-        if run_context is not None:
-            report_path = getattr(run_context, "report_path", None)
-        if not report_path:
-            repo_name = (run_context and run_context.repo_name) or ""
-            report_path = _detect_report_path(args.config_path, repo_name)
+        # Use only the report saved by this invocation. A pre-existing report
+        # in the output directory cannot establish this run's status.
+        report_path = run_context.report_path
+        report_data = run_context.report_data
+        if not report_path or report_data is None:
+            raise RuntimeError("discovery report was not saved")
+        canonical_path = None
+        if config.get("is_simulable"):
+            name = config.get("name") or run_context.repo_name
+            if name:
+                canonical_path = str(Path(args.config_path) / f"{name}.json")
 
-        report_data = None
-        if run_context is not None:
-            report_data = getattr(run_context, "report_data", None)
-        if report_data is None and report_path:
-            report_data = _load_report(report_path)
-
-        result = _build_cli_result(config, report_path, report_data)
+        result = _build_cli_result(config, report_path, report_data, canonical_path)
+        if result["status"] == STATUS_VALIDATED and result["canonical_config_path"] is None:
+            raise RuntimeError("validated configuration was not published")
 
         if args.output_mode == "json":
             print(json.dumps(result, indent=2, ensure_ascii=False))
@@ -366,13 +331,15 @@ def main(argv: list[str] | None = None) -> int | None:
         return _exit_code_for_status(result["status"])
 
     except Exception as e:
-        # Bounded diagnostic on stderr, no traceback on stdout.
-        print(f"\033[31m[ERROR] {e}\033[0m", file=sys.stderr)
+        if args.output_mode == "legacy":
+            print_red(f"[ERROR] {e}")
+        else:
+            diagnostic = " ".join(str(e).split())[:500]
+            print(f"[ERROR] {diagnostic or type(e).__name__}", file=sys.stderr)
         if os.path.exists("temp"):
             shutil.rmtree("temp")
 
-        # For non-legacy modes, emit a tool_failure result on stderr
-        # so stdout stays clean (argparse already uses exit 2).
+        # Even on failure, JSON mode emits exactly one result object.
         if args.output_mode != "legacy":
             failure_result = {
                 "status": STATUS_TOOL_FAILURE,
@@ -384,7 +351,7 @@ def main(argv: list[str] | None = None) -> int | None:
                 "diagnostic_count": 0,
             }
             if args.output_mode == "json":
-                print(json.dumps(failure_result, indent=2, ensure_ascii=False), file=sys.stderr)
+                print(json.dumps(failure_result, ensure_ascii=False))
             else:
                 _print_text_mode(failure_result)
             return EXIT_TOOL_FAILURE
