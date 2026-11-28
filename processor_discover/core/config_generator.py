@@ -2546,7 +2546,16 @@ def generate_processor_config(
         fatal_codes = {"path_escape", "missing_source_file", "missing_include",
                        "missing_include_dir", "unreadable_source", "cycle_detected",
                        "ambiguous_package"}
-        if any(item.code in fatal_codes for item in source_plan.diagnostics):
+        fatal = [item for item in source_plan.diagnostics if item.code in fatal_codes]
+        # A heuristic candidate with a missing include must fail, but an
+        # independent later top can still validate from its own closure.
+        # Explicit targets, single-file runs and all other fatal planning
+        # errors retain the pre-execution stop.
+        candidate_local_include = (
+            manifest_plan is None and len(source_plan.effective_files) > 1
+            and fatal and all(item.code == "missing_include" for item in fatal)
+        )
+        if fatal and not candidate_local_include:
             _remove_stale_core_output(config_path, repo_name)
             report = build_discovery_report(
                 repo_name=repo_name, repository_url=url, candidates=[], output_json=None,
