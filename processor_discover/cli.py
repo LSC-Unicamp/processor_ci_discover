@@ -182,12 +182,6 @@ def _build_candidates_parser() -> argparse.ArgumentParser:
         help="Force a specific top module (added as a ``requested`` candidate).",
     )
     parser.add_argument(
-        "--top-file",
-        type=str,
-        default=None,
-        help="Select the source file when multiple files declare the requested top module.",
-    )
-    parser.add_argument(
         "--output-mode",
         type=str,
         choices=["json", "text"],
@@ -209,15 +203,6 @@ def _handle_candidates(args: argparse.Namespace) -> int:
         print(f"error: repository path is not a directory: {repo_path}", file=sys.stderr)
         return EXIT_CANDIDATES_INPUT_ERROR
 
-    # Resolve top-file override.
-    top_file_override: Path | None = None
-    if args.top_file is not None:
-        tf = Path(args.top_file)
-        if tf.is_absolute():
-            top_file_override = tf
-        else:
-            top_file_override = repo_path / tf
-
     # Run inspection.
     try:
         from processor_discover.core.inspection import inspect_repo_to_dicts
@@ -225,7 +210,6 @@ def _handle_candidates(args: argparse.Namespace) -> int:
         records = inspect_repo_to_dicts(
             repo_root=repo_path,
             top_module_override=args.top_module,
-            top_file_override=top_file_override,
         )
     except Exception as exc:
         print(f"error: inspection failed: {exc}", file=sys.stderr)

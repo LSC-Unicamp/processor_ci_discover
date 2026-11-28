@@ -47,6 +47,11 @@
         "files",
         "include_dirs",
         "score",
+        "score_components",
+        "reasons",
+        "original_rank",
+        "declaration_order",
+        "eligible",
         "kind",
         "evidence",
         "confidence"
@@ -94,12 +99,24 @@
           "description": "Effective include directories (empty for unattempted records)."
         },
         "score": {
-          "type": "number",
+          "type": "integer",
           "description": "Raw ranking score (0 when not ranked)."
         },
+        "score_components": {
+          "type": "object",
+          "additionalProperties": { "type": "integer" }
+        },
+        "reasons": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "original_rank": { "type": "integer", "minimum": 0 },
+        "declaration_order": { "type": "integer", "minimum": 0 },
+        "eligible": { "type": "boolean" },
         "kind": {
           "type": "string",
-          "description": "Structural classification (e.g. ``cpu_core``, ``unknown``, ``functional_unit``)."
+          "enum": ["cpu_core", "soc", "testbench", "fpga_shell", "peripheral", "unknown"],
+          "description": "Structural classification from accepted Phase 3A ranking."
         },
         "evidence": {
           "type": "array",
@@ -108,7 +125,7 @@
         },
         "confidence": {
           "type": "string",
-          "enum": ["high", "medium", "low", "unknown"],
+          "enum": ["high", "medium", "low"],
           "description": "Confidence level of the structural classification."
         }
       },
