@@ -1,11 +1,13 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from processor_discover.core.api import RunContext
+from processor_discover.core.api import RunContext, DiscoveryReport, CandidateResult
 from processor_discover.core.config_generator import (
     interactive_simulate_and_minimize,
+    _save_report_with_context,
 )
 from processor_discover.utils.runtime import build_run_context
 
@@ -115,6 +117,53 @@ class RunContextTests(unittest.TestCase):
             self.assertEqual(attempted_tops, ["forced", "heuristic"])
             self.assertTrue(all(call.kwargs["max_iterations"] == 2 for call in verilator_incremental.call_args_list))
             self.assertTrue(all(call.kwargs["context"] is context for call in verilator_incremental.call_args_list))
+
+
+class ReportHandoffTests(unittest.TestCase):
+    def test_successful_save_sets_path_and_data_on_context(self) -> None:
+        """A successful _save_report_with_context populates report_path and report_data."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            report = DiscoveryReport(
+                repo_name="tiny",
+                repository_url="https://example.invalid/tiny.git",
+                candidates=[
+                    CandidateResult(
+                        top_module="Top",
+                        status="compilation_success",
+                    )
+                ],
+            )
+            ctx = RunContext(repo_root=Path(tmpdir))
+
+            saved = _save_report_with_context(
+                report,
+                os.path.join(tmpdir, "discovery", "tiny"),
+                "tiny",
+                ctx,
+            )
+
+            self.assertIsNotNone(saved)
+            self.assertEqual(ctx.report_path, saved)
+            self.assertIsInstance(ctx.report_data, dict)
+            self.assertEqual(ctx.report_data["repo_name"], "tiny")
+            self.assertEqual(ctx.report_data["schema_version"], "2.0")
+
+    def test_failed_save_leaves_fields_unset(self) -> None:
+        """A failed save must not set report_path or report_data."""
+        ctx = RunContext(repo_root=Path("/tmp"))
+        ctx.report_path = "stale"  # simulate prior invocation
+        ctx.report_data = {"old": True}
+
+        saved = _save_report_with_context(
+            DiscoveryReport(repo_name="x"),
+            "/no/such/dir",
+            "x",
+            ctx,
+        )
+
+        self.assertIsNone(saved)
+        self.assertIsNone(ctx.report_path)
+        self.assertIsNone(ctx.report_data)
 
 
 if __name__ == "__main__":

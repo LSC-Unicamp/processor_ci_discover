@@ -636,6 +636,10 @@ class RunContext:
     # Accumulated candidate results from discovery (populated by callers).
     candidates: List[CandidateResult] = field(default_factory=list)
 
+    # Saved discovery report handoff (runtime-only, not serialized).
+    report_path: Optional[str] = None
+    report_data: Optional[Dict[str, Any]] = None
+
     def __post_init__(self) -> None:
         if self.max_candidates <= 0:
             raise ValueError("max_candidates must be positive")

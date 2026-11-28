@@ -103,6 +103,35 @@ from .preparation_execution import run_preparation_command
 from .preparation_isolation import ArtifactRejected, digest_preparation_artifact
 
 
+def _save_report_with_context(
+    report: "DiscoveryReport",
+    output_dir: str,
+    repo_name: str,
+    run_context: "RunContext",
+) -> str | None:
+    """Save the discovery report and hand off the path/data on the context.
+
+    On success, sets ``run_context.report_path`` and
+    ``run_context.report_data`` to the saved path and the exact
+    dictionary that was written to disk.  On failure the fields
+    are left unset (``None``).
+
+    Returns the saved path on success, or ``None`` on failure.
+    """
+    import json as _json
+
+    try:
+        path = save_discovery_report(report, output_dir, repo_name)
+        with open(path, "r", encoding="utf-8") as fh:
+            run_context.report_data = _json.load(fh)
+        run_context.report_path = path
+        return path
+    except Exception:
+        run_context.report_path = None
+        run_context.report_data = None
+        return None
+
+
 def _capture_staged_artifacts(stage: Path, original: Path, evidence: Dict[str, Any],
                               suffixes: tuple[str, ...]) -> None:
     """Record bounded new or changed regular outputs before scratch cleanup."""
@@ -1538,7 +1567,7 @@ def generate_processor_config(
                     repo_root=blocked_clone_hook["repo_root"], preparation_invocations=[record],
                 )
                 report.stop_reason = run_context.stop_reason
-                save_discovery_report(report, os.path.join(config_path, "discovery", repo_name), repo_name)
+                _save_report_with_context(report, os.path.join(config_path, "discovery", repo_name), repo_name, run_context)
             return {}
 
     # Handle dependency managers (Bender, FuseSoC, etc.)
@@ -1611,7 +1640,7 @@ def generate_processor_config(
             preparation_invocations=preparation_invocations, core_input_path=core_input_path,
         )
         report.stop_reason = run_context.stop_reason
-        save_discovery_report(report, os.path.join(config_path, "discovery", repo_name), repo_name)
+        _save_report_with_context(report, os.path.join(config_path, "discovery", repo_name), repo_name, run_context)
         if not local_repo:
             remove_repo(repo_name)
         return {}
@@ -1774,8 +1803,8 @@ def generate_processor_config(
                 )
                 report.stop_reason = run_context.stop_reason
                 try:
-                    save_discovery_report(
-                        report, os.path.join(config_path, "discovery", repo_name), repo_name
+                    _save_report_with_context(
+                        report, os.path.join(config_path, "discovery", repo_name), repo_name, run_context
                     )
                 except Exception as exc:
                     print(f"[ERROR] Failed to save discovery report: {exc}", file=sys.stderr)
@@ -1869,7 +1898,7 @@ def generate_processor_config(
                 preparation_invocations=preparation_invocations, core_input_path=core_input_path,
             )
             report.stop_reason = run_context.stop_reason
-            save_discovery_report(report, os.path.join(config_path, "discovery", repo_name), repo_name)
+            _save_report_with_context(report, os.path.join(config_path, "discovery", repo_name), repo_name, run_context)
         except Exception as exc:
             print(f"[ERROR] Failed to save discovery report: {exc}", file=sys.stderr)
 
@@ -2069,7 +2098,7 @@ def generate_processor_config(
             )
             try:
                 report.stop_reason = run_context.stop_reason
-                save_discovery_report(report, os.path.join(config_path, "discovery", repo_name), repo_name)
+                _save_report_with_context(report, os.path.join(config_path, "discovery", repo_name), repo_name, run_context)
             except Exception as exc:
                 print(f"[ERROR] Failed to save discovery report: {exc}", file=sys.stderr)
 
@@ -2178,7 +2207,7 @@ def generate_processor_config(
                 preparation_invocations=preparation_invocations, core_input_path=core_input_path,
             )
             report.stop_reason = run_context.stop_reason
-            save_discovery_report(report, os.path.join(config_path, "discovery", repo_name), repo_name)
+            _save_report_with_context(report, os.path.join(config_path, "discovery", repo_name), repo_name, run_context)
         except Exception:
             pass
 
@@ -2628,8 +2657,9 @@ def generate_processor_config(
         )
         report.stop_reason = run_context.stop_reason
         report.untried_candidates = run_context.untried_candidates
-        report_path = save_discovery_report(report, os.path.join(config_path, "discovery", repo_name), repo_name)
-        print_green(f"[LOG] Discovery report saved to {report_path}")
+        saved_path = _save_report_with_context(report, os.path.join(config_path, "discovery", repo_name), repo_name, run_context)
+        if saved_path is not None:
+            print_green(f"[LOG] Discovery report saved to {saved_path}")
     except Exception as e:
         print_yellow(f"[WARN] Could not save discovery report: {e}")
 
