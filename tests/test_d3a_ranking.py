@@ -1,6 +1,8 @@
 """Focused evidence checks for Discover D3-A."""
 import json
 from pathlib import Path
+from contextlib import redirect_stdout
+from io import StringIO
 
 from processor_discover.core.api import CandidateResult, DiscoveryReport
 from processor_discover.core.top_selection import rank_top_candidates
@@ -19,10 +21,6 @@ def test_equal_score_paths_and_repeatable_ranking():
     first_names, first = run(declarations, graph)
     second_names, second = run(list(reversed(declarations)), dict(reversed(list(graph.items()))))
     assert first_names == second_names == ["cpu_alpha", "cpu_beta"]
-    for record in first:
-        record.pop("declaration_order")
-    for record in second:
-        record.pop("declaration_order")
     assert json.dumps(first, sort_keys=True) == json.dumps(second, sort_keys=True)
     assert all(sum(r["score_components"].values()) == r["score"] for r in first)
     assert all(r["reasons"] for r in first)
@@ -64,3 +62,31 @@ def test_report_wiring_merges_roles_and_keeps_attempt_identity(tmp_path):
     assert ranking[0]["roles"] == ["requested", "first_heuristic"]
     assert context.report_data["candidates"][0]["status"] == "failure"
     assert json.loads(Path(context.report_path).read_text())["ranking"] == ranking
+
+
+def test_real_report_ranking_is_portable_and_matches_attempts(tmp_path):
+    from processor_discover.core.api import RunContext
+    from processor_discover.core.config_generator import generate_processor_config
+
+    reports = []
+    for checkout in ("one", "two"):
+        repo = tmp_path / checkout / "repo"
+        repo.mkdir(parents=True)
+        (repo / "Cpu.sv").write_text(
+            "module CpuAlpha(); endmodule\nmodule CpuBeta(); endmodule\n"
+        )
+        output = tmp_path / checkout / "out"
+        with redirect_stdout(StringIO()):
+            generate_processor_config(
+                "https://example.invalid/demo.git", str(output),
+                local_repo=str(repo), core_name="demo", context=RunContext(repo_root=repo),
+            )
+        reports.append(json.loads((output / "discovery/demo/report.json").read_text()))
+
+    assert reports[0]["ranking"] == reports[1]["ranking"]
+    for report in reports:
+        attempted = {(c["top_module"], c["top_file"]): c["candidate_id"]
+                     for c in report["candidates"]}
+        assert [r["top_file"] for r in report["ranking"]] == ["Cpu.sv", "Cpu.sv"]
+        assert all(r["candidate_id"] == attempted[(r["top_module"], r["top_file"])]
+                   for r in report["ranking"])

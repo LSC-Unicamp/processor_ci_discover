@@ -121,6 +121,21 @@ def _save_report_with_context(
     try:
         from .api import compute_candidate_id
         ranking = [dict(record) for record in run_context.cache.get("ranking", [])]
+        repo_root = Path(run_context.repo_root).resolve()
+
+        def _ranking_path(path: str | None) -> str | None:
+            if path is None:
+                return None
+            source = Path(path)
+            if source.is_absolute():
+                try:
+                    source = source.relative_to(repo_root)
+                except ValueError:
+                    pass
+            return source.as_posix()
+
+        for record in ranking:
+            record["top_file"] = _ranking_path(record["top_file"])
         requested = run_context.top_module_override
         if requested and not any(record["top_module"] == requested for record in ranking):
             ranking.append({"top_module": requested, "top_file": None,
@@ -131,7 +146,7 @@ def _save_report_with_context(
         for record in ranking:
             matching = next((candidate for candidate in report.candidates
                              if candidate.top_module == record["top_module"]
-                             and candidate.top_file == record["top_file"]), None)
+                             and _ranking_path(candidate.top_file) == record["top_file"]), None)
             if matching is not None:
                 record["candidate_id"] = matching.candidate_id
                 record["build_context"] = matching.build_context
@@ -1550,6 +1565,8 @@ def generate_processor_config(
 
     run_context.report_path = None
     run_context.report_data = None
+    run_context.cache.pop("ranking", None)
+    run_context.cache.pop("ranking_language_version", None)
 
     run_context.start_deadline()
 

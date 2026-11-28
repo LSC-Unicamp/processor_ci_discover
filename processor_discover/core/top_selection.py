@@ -401,7 +401,11 @@ def rank_top_candidates(
     )  # What instantiates each module (its parents)
 
     nodes = set(instantiated_by.keys()) | set(instantiates.keys())
-    declaration_order = sorted(enumerate(modules or []), key=lambda item: (os.path.normpath(str(item[1][1])).replace("\\", "/"), item[0]))
+    sorted_declarations = sorted(
+        enumerate(modules or []),
+        key=lambda item: (os.path.normpath(str(item[1][1])).replace("\\", "/"), item[0]),
+    )
+    declaration_order = [(order, declaration) for order, (_, declaration) in enumerate(sorted_declarations)]
     module_paths = {}
     for index, (name, path) in declaration_order:
         module_paths.setdefault(name, (path, index))
@@ -602,6 +606,7 @@ def rank_top_candidates(
         )  # How many modules does this one instantiate (directly or indirectly)
         score = reach * 10  # Base score from connectivity
         components["connectivity"] = score
+        component_group = "repository_match"
         name_lower = c.lower()
         name_normalized = name_lower.replace("_", "")
 
