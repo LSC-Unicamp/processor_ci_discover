@@ -93,7 +93,7 @@ The [Phase 3 plan](phase3-implementation-plan.md) groups the unchanged eight D3-
 - [ ] **3B — Manifest proposals and ordered source closure** (`D3-E/D`): static, fail-closed Bender and CAPI 2 target proposals are accepted in `ebc0587`, with a real Bender two-target file-list comparison and seven focused checks. Generator handoff, fallback evidence, effective FuseSoC comparison and D3-D ordered dependency closure remain open.
 - [ ] **3C — Candidate build-context identity and define policy** (`D3-C/F`): disambiguate duplicate tops, targets and selected bindings; keep strict defines evidence-based and legacy effective inputs labeled. Depends on 3A/3B and the specified DIS-02/CFG-01/02 contracts.
 - [ ] **3D — Inspection-only candidate listing** (`D3-G`): list ranked and duplicate declarations in JSON/text without HDL or generator execution or canonical output mutation. Depends on 3A and the relevant 3C identity interface.
-- [ ] **3E — Pinned top-selection benchmark** (`D3-H`): compare the original fixed six-case top-selection corpus to the pre-Phase-3 baseline at the milestone checkpoint. Fixture pinning can proceed independently; final comparison follows 3A and identity integration.
+- [ ] **3E — Pinned top-selection benchmark** (`D3-H`): original six-case fixture and baseline comparator assignment `task_bf7fe4f3d842`/`ctx_bf44b62bc1b1` is active from clean `cce88d5`; final comparison follows reviewed implementation and relevant 3C identity integration.
 
 ## Phase 4 — unified language and generator behavior (open; D4-A–F)
 
