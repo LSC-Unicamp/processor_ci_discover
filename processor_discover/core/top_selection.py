@@ -384,7 +384,7 @@ def _find_cpu_core_in_soc(top_module: str, module_graph: dict, modules: list) ->
 
 
 def rank_top_candidates(
-    module_graph, module_graph_inverse, repo_name=None, modules=None
+    module_graph, module_graph_inverse, repo_name=None, modules=None, ranking_records=None
 ):
     """
     Rank module candidates to identify the best top module.
@@ -401,6 +401,10 @@ def rank_top_candidates(
     )  # What instantiates each module (its parents)
 
     nodes = set(instantiated_by.keys()) | set(instantiates.keys())
+    declaration_order = sorted(enumerate(modules or []), key=lambda item: (os.path.normpath(str(item[1][1])).replace("\\", "/"), item[0]))
+    module_paths = {}
+    for index, (name, path) in declaration_order:
+        module_paths.setdefault(name, (path, index))
     for n in nodes:
         instantiated_by.setdefault(n, [])
         instantiates.setdefault(n, [])
@@ -421,7 +425,7 @@ def rank_top_candidates(
         "assign",
     }
 
-    for module in nodes:
+    for module in sorted(nodes):
         if (
             module not in verilog_keywords
             and len(module) > 1
@@ -447,7 +451,7 @@ def rank_top_candidates(
     # Create module name to file path mapping for instantiation analysis
     module_to_file = {}
     if modules:
-        for module_name, file_path in modules:
+        for module_name, (file_path, _) in module_paths.items():
             module_to_file[module_name] = file_path
 
     if repo_name and len(repo_name) > 2:
@@ -571,15 +575,10 @@ def rank_top_candidates(
                 if is_cpu_core and module not in repo_name_matches:
                     cpu_core_matches.append(module)
 
-    candidates = list(
-        set(
-            zero_parent_modules
-            + low_parent_modules
-            + core_cpu_modules
-            + repo_name_matches
-            + cpu_core_matches
-        )
-    )
+    candidates = list(dict.fromkeys(
+        zero_parent_modules + low_parent_modules + core_cpu_modules
+        + repo_name_matches + cpu_core_matches
+    ))
 
     if not candidates:
         candidates = valid_modules
@@ -590,11 +589,19 @@ def rank_top_candidates(
     # Normalize repo name: remove hyphens and underscores for matching
     repo_normalized = repo_lower.replace("-", "").replace("_", "")
 
+    components_by_name = {}
     for c in candidates:
+        components = {}
+        component_group = "connectivity"
+        def add(points):
+            nonlocal score
+            score += points
+            components[component_group] = components.get(component_group, 0) + points
         reach = _reachable_size(
             instantiates, c
         )  # How many modules does this one instantiate (directly or indirectly)
         score = reach * 10  # Base score from connectivity
+        components["connectivity"] = score
         name_lower = c.lower()
         name_normalized = name_lower.replace("_", "")
 
@@ -602,11 +609,11 @@ def rank_top_candidates(
         # Only apply repo matching if the module actually exists in the dependency graph
         if repo_normalized and len(repo_normalized) > 2 and c in module_graph:
             if repo_normalized == name_normalized:
-                score += 50000
+                add(50000)
             elif repo_normalized in name_normalized:
-                score += 40000
+                add(40000)
             elif name_normalized in repo_normalized:
-                score += 35000
+                add(35000)
             else:
                 # Check initialism matching (e.g., "black-parrot" → "bp")
                 # Extract initials from words separated by hyphens or underscores
@@ -626,7 +633,7 @@ def rank_top_candidates(
                                 "multicore",
                             ]
                         ):
-                            score += 45000
+                            add(45000)
                             print_green(
                                 f"[REPO-MATCH] Initialism match: {repo_lower} → {initialism} → {c}"
                             )
@@ -640,9 +647,9 @@ def rank_top_candidates(
                     clean_module = clean_module.replace(pattern, "")
 
                 if clean_repo == clean_module and len(clean_repo) > 1:
-                    score += 30000
+                    add(30000)
                 elif clean_repo in clean_module or clean_module in clean_repo:
-                    score += 20000
+                    add(20000)
 
         # SPECIAL CASE: "Top" module when repo name doesn't match any real module
         if name_lower == "top" and repo_lower:
@@ -653,15 +660,16 @@ def rank_top_candidates(
                 if mod in valid_modules
             )
             if not repo_name_exists:
-                score += 48000  # High but slightly less than exact repo match
+                add(48000)  # High but slightly less than exact repo match
 
+        component_group = "name"
         # ARCHITECTURAL INDICATORS
         if any(term in name_lower for term in ["cpu", "processor"]):
-            score += 2000
+            add(2000)
 
         # Special case for microcontroller - this is a CPU top module
         if "microcontroller" in name_lower:
-            score += 3000
+            add(3000)
 
         # CPU TOP MODULE DETECTION (Very High Priority)
         # Look for typical CPU top module patterns
@@ -697,17 +705,17 @@ def rank_top_candidates(
                         "alu",
                     ]
                 ):
-                    score += 45000
+                    add(45000)
                     break
 
         # DIRECT CORE NAME PATTERNS (high priority - we want cores, not SoCs)
         # Special case for exact "Core" module name - very common CPU top module pattern
         if name_lower == "core":
-            score += 40000
+            add(40000)
 
         # Look for modules that are exactly the repo name (likely the core)
         if repo_lower and name_lower == repo_lower:
-            score += 25000
+            add(25000)
 
         # Specific CPU core boost - give highest priority to actual core modules
         if "core" in name_lower and repo_lower:
@@ -746,21 +754,21 @@ def rank_top_candidates(
             ):
                 # Exception: don't penalize microcontroller
                 if "microcontroller" not in name_lower:
-                    score -= 15000
+                    add(-(15000))
             # Penalize subsystem cores - they're usually wrappers around the actual core
             elif "subsys" in name_lower or "subsystem" in name_lower:
-                score -= 8000
+                add(-(8000))
             # Strong boost for exact core modules like "repo_core"
             elif (
                 name_lower == f"{repo_lower}_core" or name_lower == f"core_{repo_lower}"
             ):
-                score += 25000
+                add(25000)
             # Generic pattern: any module ending with "_core" that looks like a main core module
             elif name_lower.endswith("_core"):
-                score += 20000
+                add(20000)
             # Medium boost for modules containing both repo name and core
             elif repo_lower in name_lower and "core" in name_lower:
-                score += 15000
+                add(15000)
 
         if "core" in name_lower:
             # Heavy penalty for functional unit cores
@@ -777,7 +785,7 @@ def rank_top_candidates(
                     "alu",
                 ]
             ):
-                score -= 10000
+                add(-(10000))
             # Additional penalty for other peripheral cores (but exclude microcontroller)
             elif not ("microcontroller" in name_lower) and any(
                 unit in name_lower
@@ -803,31 +811,31 @@ def rank_top_candidates(
                     "decoder",
                 ]
             ):
-                score -= 5000
+                add(-(5000))
             else:
-                score += 1500
+                add(1500)
 
         if any(arch in name_lower for arch in ["riscv", "risc", "mips", "arm"]):
-            score += 1000
+            add(1000)
 
         if name_lower.endswith("_top") or name_lower.startswith("top_"):
-            score += 800
+            add(800)
 
         # Penalize single functional units (ALU, multiplier, divider, etc.)
         if _is_functional_unit_name(name_lower):
-            score -= 12000
+            add(-(12000))
         # Penalize micro-stage modules that are unlikely to be CPU tops
         if _is_micro_stage_name(name_lower):
-            score -= 40000
+            add(-(40000))
 
         # Penalize interface-only modules
         if _is_interface_module_name(name_lower):
-            score -= 12000
+            add(-(12000))
 
         # Path-aware penalty: if the module's file lives in a micro-stage subfolder, penalize
         mod_file = None
         if modules:
-            for mname, mfile in modules:
+            for mname, (mfile, _) in module_paths.items():
                 if mname == c:
                     mod_file = mfile
                     break
@@ -851,11 +859,11 @@ def rank_top_candidates(
                 "/floatingpointunit/",
             ]
             if any(sd in path_l for sd in stage_dirs):
-                score -= 15000
+                add(-(15000))
 
         # SOC penalty - we want CPU cores, not full system-on-chip
         if "soc" in name_lower:
-            score -= 5000
+            add(-(5000))
 
         # Penalize utility library modules when project-specific modules exist
         # e.g., penalize bsg_* modules when bp_* modules exist (basejump_stl vs black-parrot)
@@ -884,8 +892,9 @@ def rank_top_candidates(
                         if any(
                             name_lower.startswith(prefix) for prefix in utility_prefixes
                         ):
-                            score -= 35000
+                            add(-(35000))
 
+        component_group = "structure"
         # STRUCTURAL HEURISTICS
         num_children = len(instantiates.get(c, []))  # What this module instantiates
         num_parents = len(instantiated_by.get(c, []))  # Who instantiates this module
@@ -904,18 +913,18 @@ def rank_top_candidates(
         )
 
         if is_likely_core and num_children > 2:
-            score += 25000  # Very strong preference for CPU cores
+            add(25000)  # Very strong preference for CPU cores
         elif num_children > 10 and num_parents == 0:
-            score += 1000
+            add(1000)
         elif num_children > 5 and num_parents <= 1:
-            score += 500
+            add(500)
         elif num_children > 2:
-            score += 200
+            add(200)
 
         # Boost if the module instantiates components from multiple CPU subsystems (suggests a core)
         if modules:
             mod_file = None
-            for mname, mfile in modules:
+            for mname, (mfile, _) in module_paths.items():
                 if mname == c:
                     mod_file = mfile
                     break
@@ -941,8 +950,9 @@ def rank_top_candidates(
                     if re.search(rf"\b{kw}\b", text, re.I):
                         subsys_hits += 1
                 if subsys_hits >= 3:
-                    score += 4000
+                    add(4000)
 
+        component_group = "penalties"
         # NEGATIVE INDICATORS
         if any(
             pattern in name_lower
@@ -960,7 +970,7 @@ def rank_top_candidates(
                 "assert",
             ]
         ):
-            score -= 10000
+            add(-(10000))
 
         peripheral_terms = [
             "uart",
@@ -984,31 +994,32 @@ def rank_top_candidates(
             "regs",
         ]
         if any(term in name_lower for term in peripheral_terms):
-            score -= 5000
+            add(-(5000))
 
         # Very strong penalty for modules that look like memory/fabric/peripheral wrappers
         if _is_peripheral_like_name(name_lower):
-            score -= 15000
+            add(-(15000))
 
         # Generic penalty for likely peripheral module prefixes
         peripheral_prefixes = ["sirv_", "apb_", "axi_", "ahb_", "wb_", "avalon_"]
         if any(name_lower.startswith(prefix) for prefix in peripheral_prefixes):
-            score -= 7000
+            add(-(7000))
 
         if any(pattern in name_lower for pattern in ["debug", "jtag", "bram"]):
-            score -= 2000
+            add(-(2000))
 
         if any(name_lower.startswith(pat) for pat in UTILITY_PATTERNS):
-            score -= 2000
+            add(-(2000))
 
         if reach < 2:
-            score -= 1000
+            add(-(1000))
 
         if len(name_lower) > 25:
-            score -= len(name_lower) * 5
+            add(-(len(name_lower) * 5))
         elif len(name_lower) < 6:
-            score += 100
+            add(100)
 
+        components_by_name[c] = components
         scored.append((score, reach, c))
 
     # CONDITIONAL TOP MODULE PENALTY
@@ -1084,12 +1095,14 @@ def rank_top_candidates(
             if is_top_wrapper:
                 # Apply a strong penalty to prefer cores over wrappers
                 score -= 15000  # Strong penalty to overcome structural advantage
+                components_by_name[c]["conditional"] = components_by_name[c].get("conditional", 0) - 15000
                 print_yellow(
                     f"[RANKING] Applying top-wrapper penalty to {c} (core/cpu candidates available)"
                 )
             elif is_cpu_core and is_bus_wrapper:
                 # Bus wrappers get a smaller boost (prefer the unwrapped core)
                 score += 5000  # Moderate boost for bus-wrapped cores
+                components_by_name[c]["conditional"] = components_by_name[c].get("conditional", 0) + 5000
                 print_yellow(f"[RANKING] Applying bus-wrapper boost to {c}")
             elif is_cpu_core and not any(
                 bad in name_lower
@@ -1097,13 +1110,14 @@ def rank_top_candidates(
             ):
                 # Pure cores get the full boost
                 score += 10000  # Significant boost for CPU/core modules
+                components_by_name[c]["conditional"] = components_by_name[c].get("conditional", 0) + 10000
                 print_yellow(f"[RANKING] Applying CPU/core boost to {c}")
 
             adjusted_scored.append((score, reach, c))
         scored = adjusted_scored
 
     # Sort by score (descending), then by reach (descending), then by name
-    scored.sort(reverse=True, key=lambda t: (t[0], t[1], t[2]))
+    scored.sort(key=lambda t: (-t[0], os.path.normpath(str(module_paths.get(t[2], ("", 0))[0])).replace("\\", "/"), module_paths.get(t[2], ("", 0))[1], t[2]))
 
     ranked = [c for score, _, c in scored if score > -5000]
     # If the top few are micro-stage or interface modules, try to skip them in favor of a core-like one
@@ -1115,4 +1129,31 @@ def rank_top_candidates(
     ]
     if filtered_ranked:
         ranked = filtered_ranked
+    if ranking_records is not None:
+        ranking_records.clear()
+        rank = 0
+        for score, reach, name in scored:
+            declarations = [(path, index) for index, (decl_name, path) in declaration_order if decl_name == name]
+            if not declarations:
+                declarations = [(None, 0)]
+            for path, index in declarations:
+                rank += 1
+                ranking_records.append({
+                    "top_module": name, "top_file": path,
+                    "score": score, "score_components": dict(components_by_name[name]),
+                    "reasons": [key for key, value in components_by_name[name].items() if value],
+                    "original_rank": rank, "declaration_order": index,
+                    "eligible": name in ranked,
+                })
+        scored_names = set(components_by_name)
+        for index, (name, path) in declaration_order:
+            if name in scored_names or name not in valid_modules:
+                continue
+            rank += 1
+            ranking_records.append({
+                "top_module": name, "top_file": path, "score": 0,
+                "score_components": {}, "reasons": ["not_top_candidate"],
+                "original_rank": rank, "declaration_order": index,
+                "eligible": False,
+            })
     return ranked, cpu_core_matches

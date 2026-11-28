@@ -499,6 +499,7 @@ class DiscoveryReport:
     report_schema_version: str = "1.0"
     schema_version: str = "2.0"
     candidates: List[CandidateResult] = field(default_factory=list)
+    ranking: List[Dict[str, Any]] = field(default_factory=list)
     successful_candidate: Optional[CandidateResult] = None
     output_json: Optional[Dict[str, Any]] = None
     provenance: Dict[str, Any] = field(default_factory=dict)
@@ -553,6 +554,7 @@ class DiscoveryReport:
             "repository_url": self.repository_url,
             "schema_version": self.schema_version,
             "candidates": candidates,
+            "ranking": self.ranking,
             "successful_candidate": (
                 self.successful_candidate.to_dict()
                 if self.successful_candidate

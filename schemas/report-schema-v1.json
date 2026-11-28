@@ -48,6 +48,27 @@
         }
       }
     },
+    "ranking": {
+      "type": "array",
+      "description": "Ordered heuristic evidence for scanned declarations; scores are not validation outcomes.",
+      "items": {
+        "type": "object",
+        "required": ["candidate_id", "top_module", "top_file", "build_context", "score", "score_components", "reasons", "original_rank"],
+        "properties": {
+          "candidate_id": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "top_module": {"type": "string"},
+          "top_file": {"type": ["string", "null"]},
+          "build_context": {"type": "object"},
+          "score": {"type": "integer"},
+          "score_components": {"type": "object", "additionalProperties": {"type": "integer"}},
+          "reasons": {"type": "array", "items": {"type": "string"}},
+          "original_rank": {"type": "integer", "minimum": 0},
+          "declaration_order": {"type": "integer", "minimum": 0},
+          "eligible": {"type": "boolean"},
+          "roles": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
     "candidates": {
       "type": "array",
       "items": {

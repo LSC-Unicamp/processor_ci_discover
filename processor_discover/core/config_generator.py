@@ -119,6 +119,39 @@ def _save_report_with_context(
     import json as _json
 
     try:
+        from .api import compute_candidate_id
+        ranking = [dict(record) for record in run_context.cache.get("ranking", [])]
+        requested = run_context.top_module_override
+        if requested and not any(record["top_module"] == requested for record in ranking):
+            ranking.append({"top_module": requested, "top_file": None,
+                            "score": 0, "score_components": {},
+                            "reasons": ["requested_top_not_found"],
+                            "original_rank": 0, "declaration_order": 0,
+                            "eligible": False})
+        for record in ranking:
+            matching = next((candidate for candidate in report.candidates
+                             if candidate.top_module == record["top_module"]
+                             and candidate.top_file == record["top_file"]), None)
+            if matching is not None:
+                record["candidate_id"] = matching.candidate_id
+                record["build_context"] = matching.build_context
+            else:
+                record["build_context"] = {
+                    "dependency_target": run_context.dependency_target,
+                    "language_version": run_context.cache.get("ranking_language_version"),
+                }
+                record["candidate_id"] = compute_candidate_id(
+                    record["top_module"], record["top_file"], [], [], [], {},
+                    record["build_context"], repo_root=str(run_context.repo_root))
+        first_heuristic = run_context.cache.get("heuristic_first_top")
+        for record in ranking:
+            roles = []
+            if record["top_module"] == requested:
+                roles.append("requested")
+            if record["top_module"] == first_heuristic:
+                roles.append("first_heuristic")
+            record["roles"] = roles
+        report.ranking = ranking
         path = save_discovery_report(report, output_dir, repo_name)
         with open(path, "r", encoding="utf-8") as fh:
             run_context.report_data = _json.load(fh)
@@ -1074,9 +1107,14 @@ def interactive_simulate_and_minimize(
             f"[FILTER] Excluded Verification/UnitTest files -> non-tb:{dropped_cf} tb:{dropped_tb}"
         )
     # Rank candidates using existing heuristics
+    ranking_records = []
     candidates, cpu_core_matches = rank_top_candidates(
-        module_graph, module_graph_inverse, repo_name=repo_name, modules=modules
+        module_graph, module_graph_inverse, repo_name=repo_name, modules=modules,
+        ranking_records=ranking_records,
     )
+    if context is not None:
+        context.cache["ranking"] = ranking_records
+        context.cache["ranking_language_version"] = language_version
     if not candidates:
         candidates = [m for m, _ in modules] if modules else []
     if context is not None:
