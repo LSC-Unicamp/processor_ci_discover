@@ -101,6 +101,65 @@ from ..runners.ghdl_runner import (
 )
 from .preparation_execution import run_preparation_command
 from .preparation_isolation import ArtifactRejected, digest_preparation_artifact
+from .manifest_proposals import propose_manifest
+from .source_order import SourcePlan, order_sources
+
+
+def _static_manifest_selection(
+    repo_root: str, target: str | None,
+) -> tuple[Dict[str, Any] | None, SourcePlan | None, bool]:
+    """Inspect root manager metadata without running a repository command.
+
+    The last value says whether the legacy preparation path must be skipped.
+    A supported default proposal is evidence only: its established bounded
+    Bender/FuseSoC preparation path remains in use for compatibility.
+    """
+    root = Path(repo_root)
+    bender = root / "Bender.yml"
+    manifests = (["Bender.yml"] if bender.is_file() or bender.is_symlink() else [])
+    manifests.extend(path.name for path in sorted(root.glob("*.core")))
+    if not manifests:
+        if target is None:
+            return None, None, False
+        return {"status": "no_manifest", "manifest_path": None, "target": target,
+                "reason": "explicit target has no root Bender or CAPI 2 manifest"}, None, True
+    if len(manifests) != 1:
+        return {"status": "ambiguous_manifest", "manifest_path": None, "target": target,
+                "reason": "multiple root manager manifests: " + ", ".join(manifests)}, None, True
+
+    proposal = propose_manifest(repo_root, manifests[0], target=target)
+    record: Dict[str, Any] = {
+        "status": proposal.status, "manifest_path": proposal.manifest_path,
+        "target": proposal.target_id, "reason": proposal.reason,
+        "source_files": list(proposal.source_files),
+        "include_dirs": list(proposal.include_dirs),
+        "defines": list(proposal.defines),
+        "effective_files": [], "diagnostics": [],
+    }
+    if proposal.status != "supported":
+        # Unsupported metadata may use heuristic scanning only when no target
+        # was required. The parser cannot authorize a manager script here.
+        return record, None, True
+    if target is None:
+        return record, None, False
+    try:
+        plan = order_sources(repo_root, proposal.source_files, trust_manifest_order=True,
+                             include_dirs=proposal.include_dirs, defines=proposal.defines)
+    except ValueError as exc:
+        record.update(status="unsafe_input", reason=str(exc))
+        return record, None, True
+    record["effective_files"] = list(plan.effective_files)
+    record["diagnostics"] = [
+        {"code": item.code, "path": item.path, "details": item.details}
+        for item in plan.diagnostics
+    ]
+    fatal = {"path_escape", "missing_source_file", "missing_include", "missing_include_dir",
+             "unreadable_source", "cycle_detected", "ambiguous_package"}
+    problems = [item for item in plan.diagnostics if item.code in fatal]
+    if problems:
+        record.update(status="invalid_source_plan", reason=problems[0].details)
+        return record, None, True
+    return record, plan, True
 
 
 def _save_report_with_context(
@@ -168,6 +227,7 @@ def _save_report_with_context(
                 roles.append("first_heuristic")
             record["roles"] = roles
         report.ranking = ranking
+        report.manifest_selection = run_context.cache.get("manifest_selection")
         path = save_discovery_report(report, output_dir, repo_name)
         with open(path, "r", encoding="utf-8") as fh:
             run_context.report_data = _json.load(fh)
@@ -1571,6 +1631,8 @@ def generate_processor_config(
     run_context.report_data = None
     run_context.cache.pop("ranking", None)
     run_context.cache.pop("ranking_language_version", None)
+    run_context.cache.pop("manifest_selection", None)
+    run_context.cache.pop("bender_defines", None)
 
     run_context.start_deadline()
 
@@ -1630,10 +1692,16 @@ def generate_processor_config(
                 _save_report_with_context(report, os.path.join(config_path, "discovery", repo_name), repo_name, run_context)
             return {}
 
+    run_context.repo_root = Path(destination_path)
+    manifest_record, manifest_plan, skip_manager = _static_manifest_selection(
+        destination_path, run_context.dependency_target)
+    if manifest_record is not None:
+        run_context.cache["manifest_selection"] = manifest_record
+
     # Handle dependency managers (Bender, FuseSoC, etc.)
     # This must be done BEFORE scanning for files since it fetches external dependencies
     preparation_evidence: List[Dict[str, Any]] = []
-    deps_fetched = _handle_dependency_manager(
+    deps_fetched = False if skip_manager else _handle_dependency_manager(
         destination_path, repo_name, top_module_override, run_context.dependency_target,
         invocation_evidence=preparation_evidence,
         config_root=config_path, context=run_context,
@@ -1690,6 +1758,27 @@ def generate_processor_config(
 
     core_input_path = next((e["input_files"][0] for e in preparation_evidence
                             if e.get("command") in {"bender", "fusesoc"} and e.get("input_files")), None)
+    if core_input_path is None and manifest_record is not None:
+        core_input_path = manifest_record.get("manifest_path")
+
+    # An explicit target is a requirement, never permission to switch to a
+    # heuristic or run a manager after static selection failed.
+    selection_failed = manifest_record is not None and (
+        (run_context.dependency_target is not None and manifest_plan is None)
+        or manifest_record["status"] == "unsafe_input"
+    )
+    if selection_failed:
+        _remove_stale_core_output(config_path, repo_name)
+        report = build_discovery_report(
+            repo_name=repo_name, repository_url=url, candidates=[], output_json=None,
+            repo_root=destination_path, preparation_invocations=preparation_invocations,
+            core_input_path=core_input_path,
+        )
+        report.stop_reason = run_context.stop_reason
+        _save_report_with_context(report, os.path.join(config_path, "discovery", repo_name), repo_name, run_context)
+        if not local_repo:
+            remove_repo(repo_name)
+        return {}
 
     # A detected Bender manifest requires a successful isolated preparation.
     # Report the recorded failure without continuing to a usable config.
@@ -1710,7 +1799,13 @@ def generate_processor_config(
         for evid in preparation_evidence
         if evid.get("command") == "fusesoc" and evid.get("outcome") == "success"
     ), None)
-    files, extension = _find_and_log_files(destination_path, fusesoc_digest)
+    if manifest_plan is not None:
+        files = [str(Path(destination_path) / name) for name in manifest_plan.effective_files]
+        extension = next((Path(name).suffix.lower() for name in manifest_plan.effective_files
+                          if Path(name).suffix.lower() in {".sv", ".v", ".vhd", ".vhdl"}), "")
+        run_context.cache["bender_defines"] = ["+define+" + name for name in manifest_plan.ordered_defines]
+    else:
+        files, extension = _find_and_log_files(destination_path, fusesoc_digest)
     run_context.repo_root = Path(destination_path)
 
     # Check if this is a Bluespec project
@@ -2337,6 +2432,8 @@ def generate_processor_config(
     except Exception:
         pass
     include_dirs = _find_and_log_include_dirs(destination_path)
+    if manifest_plan is not None:
+        include_dirs = set(manifest_plan.ordered_include_dirs)
     fusesoc_files = _read_fusesoc_flist(destination_path, fusesoc_digest)
     if fusesoc_files:
         manifest_include_dirs = {os.path.dirname(path) for path in fusesoc_files}

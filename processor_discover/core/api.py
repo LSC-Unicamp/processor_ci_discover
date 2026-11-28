@@ -510,6 +510,7 @@ class DiscoveryReport:
     producer: str = "processor_discover"
     core_input_digest: Optional[str] = None  # None absent, "unavailable" when requested but unreadable
     repo_root: Optional[str] = field(default=None, repr=False)
+    manifest_selection: Optional[Dict[str, Any]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         import json
@@ -565,6 +566,7 @@ class DiscoveryReport:
             "preparation_invocations": preparation,
             "stop_reason": self.stop_reason,
             "untried_candidates": self.untried_candidates,
+            "manifest_selection": self.manifest_selection,
         }
         temporary_root = re.escape(tempfile.gettempdir().rstrip("/"))
         staged_path = re.compile(

@@ -190,6 +190,21 @@
       "type": "array",
       "items": { "$ref": "#/definitions/candidate_invocation_record" },
       "description": "Report-level preparation invocation records (e.g., Bender checkout before any candidate exists)."
+    },
+    "manifest_selection": {
+      "type": ["object", "null"],
+      "required": ["status", "manifest_path", "target", "reason"],
+      "properties": {
+        "status": {"enum": ["supported", "unsupported_manifest", "unsafe_input", "invalid_explicit_target", "invalid_source_plan", "ambiguous_manifest", "no_manifest"]},
+        "manifest_path": {"type": ["string", "null"]},
+        "target": {"type": ["string", "null"]},
+        "reason": {"type": "string"},
+        "source_files": {"type": "array", "items": {"type": "string"}},
+        "effective_files": {"type": "array", "items": {"type": "string"}},
+        "include_dirs": {"type": "array", "items": {"type": "string"}},
+        "defines": {"type": "array", "items": {"type": "string"}},
+        "diagnostics": {"type": "array", "items": {"type": "object", "required": ["code", "path", "details"], "properties": {"code": {"type": "string"}, "path": {"type": "string"}, "details": {"type": "string"}}}}
+      }
     }
   },
   "definitions": {
