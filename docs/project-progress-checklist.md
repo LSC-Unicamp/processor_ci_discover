@@ -80,6 +80,7 @@ Report model/schema support for optional preparation `isolation_mode` and the `b
 
 ## Phase 2E — stable CLI and migration (open)
 
+- [x] Hand the exact saved report path and JSON data to the CLI through runtime-only `RunContext` fields at all seven report-save sites; clear stale handoff on failure while preserving existing save-error handling. `c2785ae`, `0486ac9`; 64 focused context, producer/report and blocked-hook checks passed after correction.
 - [ ] Add documented legacy, JSON and text output modes with stable result fields, selected candidate/report paths and distinct exit codes; preserve existing CLI behavior by default.
 - [ ] Keep machine JSON stdout clean and send diagnostics/progress to stderr; distinguish validated, no success, blocked and internal/tool failure.
 - [ ] Compare legacy consumers and add migration checks before changing any production CLI/API contract.
