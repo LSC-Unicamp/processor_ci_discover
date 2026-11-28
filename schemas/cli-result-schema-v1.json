@@ -1,0 +1,62 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ProcessorCI Discover CLI Result v1.0",
+  "description": "Machine-readable schema for the CLI result object produced by processor_discover.cli in json output mode.",
+  "type": "object",
+  "required": [
+    "status",
+    "validation_level",
+    "selected_candidate_id",
+    "canonical_config_path",
+    "report_path",
+    "stop_reason",
+    "diagnostic_count"
+  ],
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": [
+        "validated",
+        "no_success",
+        "blocked",
+        "tool_failure"
+      ],
+      "description": "Overall status of the discovery run."
+    },
+    "validation_level": {
+      "type": "string",
+      "description": "Discovery validation level from config.discovery.validation.level, or \"none\"."
+    },
+    "selected_candidate_id": {
+      "oneOf": [
+        { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        { "type": "null" }
+      ],
+      "description": "Candidate ID of the successful candidate, or null."
+    },
+    "canonical_config_path": {
+      "oneOf": [
+        { "type": "string" },
+        { "type": "null" }
+      ],
+      "description": "Path to the canonical config file, only present for validated runs when the file exists."
+    },
+    "report_path": {
+      "oneOf": [
+        { "type": "string" },
+        { "type": "null" }
+      ],
+      "description": "Path to the saved discovery report, or null."
+    },
+    "stop_reason": {
+      "type": "string",
+      "description": "Reason the search stopped (e.g. \"none\", \"candidate_limit\", \"run_timeout\")."
+    },
+    "diagnostic_count": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Total number of diagnostics across all candidates."
+    }
+  },
+  "additionalProperties": false
+}
