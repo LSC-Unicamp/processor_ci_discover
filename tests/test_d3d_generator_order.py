@@ -128,6 +128,9 @@ def test_vhdl_package_use_orders_package_before_entity_in_generator(tmp_path: Pa
     invocations = [inv for candidate in report["candidates"] for inv in candidate["invocations"]]
     assert any(inv["source_files"] == ["rtl/util_pkg.vhd", "rtl/adder.vhd"]
                for inv in invocations)
+    first_analyze = next(inv for inv in invocations if "-a" in inv["argv"])
+    assert first_analyze["source_files"] == ["rtl/util_pkg.vhd", "rtl/adder.vhd"]
+    assert first_analyze["argv"].index("rtl/util_pkg.vhd") < first_analyze["argv"].index("rtl/adder.vhd")
 
 
 # ---------------------------------------------------------------------------

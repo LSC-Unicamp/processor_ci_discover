@@ -411,14 +411,7 @@ def _resolve_top_entity_file(
     effective = source_plan.get("effective_files")
     if not effective or not isinstance(effective, list):
         return None
-    if top_entity_file in effective:
-        return top_entity_file
-    # Try matching by basename (some callers pass absolute paths)
-    top_base = os.path.basename(top_entity_file)
-    for f in effective:
-        if os.path.basename(f) == top_base:
-            return f
-    return None
+    return top_entity_file if top_entity_file in effective else None
 
 
 def _collect_transitive_prerequisites(
@@ -464,6 +457,9 @@ def _build_plan_file_list(
     """
     effective = source_plan.get("effective_files")
     if not effective or not isinstance(effective, list):
+        return [], False
+    effective = [path for path in effective if path.lower().endswith((".vhd", ".vhdl"))]
+    if top_entity_file not in effective:
         return [], False
 
     edges_raw: list[dict[str, str]] = source_plan.get("edges") or []
@@ -1230,10 +1226,20 @@ def compile_incremental(
             source_plan = context.cache.get("source_plan")
         has_dependency_target = bool(
             context is not None and context.dependency_target
+            and (context.cache.get("manifest_selection") or {}).get("status") == "supported"
         )
         plan_files, strict_mode = _build_plan_file_list(
             top_entity_file, source_plan or {}, has_dependency_target
         )
+        if has_dependency_target and not plan_files:
+            reason = "selected manifest has no matching VHDL top source"
+            if invocations is not None:
+                from ..core.api import CandidateInvocationRecord
+                invocations.append(CandidateInvocationRecord(
+                    command="ghdl", argv=[], input_files=[], source_files=[],
+                    outcome="skipped", reason=reason,
+                ))
+            return 1, reason, [], [], []
 
         if plan_files:
             # Use the plan-derived file list.
@@ -1290,7 +1296,7 @@ def compile_incremental(
 
         # Track if files have been reordered by dependency analysis
         # If True, don't re-order them with the simple package-first sort
-        files_are_dependency_ordered = False
+        files_are_dependency_ordered = bool(plan_files)
 
         for iteration in range(1, max_iterations + 1):
             print_blue(
@@ -1453,102 +1459,98 @@ def compile_incremental(
 
             added_something = False
 
-            # Add missing packages/entities only when not in strict (manifest) mode.
-            # In strict mode the authored source list is authoritative; failures
-            # are reported without adding unrelated files.
-            if not strict_mode:
-                # Add missing packages first (they must come before entities)
-                for pkg_name in missing_packages:
-                    pkg_files = _find_file_declaring_package(
-                        repo_root, pkg_name, modules, repo_name
-                    )
+            # Add missing packages first (they must come before entities)
+            for pkg_name in missing_packages:
+                pkg_files = _find_file_declaring_package(
+                    repo_root, pkg_name, modules, repo_name
+                )
 
-                    if pkg_files:
-                        for pkg_file in pkg_files:
-                            if pkg_file not in added_files_history:
-                                # Check for vendor-specific libraries before adding
-                                vendor_files = _detect_vendor_libraries(
-                                    [pkg_file], repo_root
+                if pkg_files:
+                    for pkg_file in pkg_files:
+                        if pkg_file not in added_files_history:
+                            # Check for vendor-specific libraries before adding
+                            vendor_files = _detect_vendor_libraries(
+                                [pkg_file], repo_root
+                            )
+                            if vendor_files:
+                                print_yellow(
+                                    f"[GHDL-INCREMENTAL] Skipping {pkg_file} due to vendor-specific libraries"
                                 )
-                                if vendor_files:
-                                    print_yellow(
-                                        f"[GHDL-INCREMENTAL] Skipping {pkg_file} due to vendor-specific libraries"
-                                    )
-                                    continue
+                                continue
 
-                                # Just append - let the reordering functions handle proper positioning
-                                current_files.append(pkg_file)
-                                added_files_history.add(pkg_file)
-                                print_green(
-                                    f"[GHDL-INCREMENTAL] + Adding package file: {pkg_file} (provides '{pkg_name}')"
+                            # Just append - let the reordering functions handle proper positioning
+                            current_files.append(pkg_file)
+                            added_files_history.add(pkg_file)
+                            print_green(
+                                f"[GHDL-INCREMENTAL] + Adding package file: {pkg_file} (provides '{pkg_name}')"
+                            )
+                            added_something = True
+                            break  # Use first candidate
+
+            # Add missing entities
+            for entity_name in missing_entities:
+                entity_files = _find_file_declaring_entity(
+                    repo_root, entity_name, modules, repo_name
+                )
+
+                if entity_files:
+                    for entity_file in entity_files:
+                        if entity_file not in added_files_history:
+                            # Check for vendor-specific libraries before adding
+                            vendor_files = _detect_vendor_libraries(
+                                [entity_file], repo_root
+                            )
+                            if vendor_files:
+                                print_yellow(
+                                    f"[GHDL-INCREMENTAL] Skipping {entity_file} due to vendor-specific libraries"
                                 )
-                                added_something = True
-                                break  # Use first candidate
+                                continue
 
-                # Add missing entities
-                for entity_name in missing_entities:
-                    entity_files = _find_file_declaring_entity(
-                        repo_root, entity_name, modules, repo_name
-                    )
+                            # Just append - let the reordering functions handle proper positioning
+                            current_files.append(entity_file)
+                            added_files_history.add(entity_file)
+                            print_green(
+                                f"[GHDL-INCREMENTAL] + Adding entity file: {entity_file} (provides '{entity_name}')"
+                            )
+                            added_something = True
+                            break  # Use first candidate
 
-                    if entity_files:
-                        for entity_file in entity_files:
-                            if entity_file not in added_files_history:
-                                # Check for vendor-specific libraries before adding
-                                vendor_files = _detect_vendor_libraries(
-                                    [entity_file], repo_root
-                                )
-                                if vendor_files:
-                                    print_yellow(
-                                        f"[GHDL-INCREMENTAL] Skipping {entity_file} due to vendor-specific libraries"
-                                    )
-                                    continue
+            # If we added new files, reset dependency ordering flag
+            # so the new files get properly ordered in the next iteration
+            if added_something:
+                files_are_dependency_ordered = False
+                print_yellow(
+                    f"[GHDL-INCREMENTAL] Added new files, will reorder in next iteration"
+                )
+                print_blue(
+                    f"[GHDL-INCREMENTAL] Current file order: {', '.join(current_files)}"
+                )
 
-                                # Just append - let the reordering functions handle proper positioning
-                                current_files.append(entity_file)
-                                added_files_history.add(entity_file)
-                                print_green(
-                                    f"[GHDL-INCREMENTAL] + Adding entity file: {entity_file} (provides '{entity_name}')"
-                                )
-                                added_something = True
-                                break  # Use first candidate
-
-                # If we added new files, reset dependency ordering flag
-                # so the new files get properly ordered in the next iteration
-                if added_something:
-                    files_are_dependency_ordered = False
+                # Immediately try reordering to fix dependency issues
+                reordered_files = _reorder_by_dependencies(
+                    current_files, output, repo_root
+                )
+                if reordered_files != current_files:
                     print_yellow(
-                        f"[GHDL-INCREMENTAL] Added new files, will reorder in next iteration"
+                        f"[GHDL-INCREMENTAL] Reordering files after adding dependencies..."
                     )
                     print_blue(
-                        f"[GHDL-INCREMENTAL] Current file order: {', '.join(current_files)}"
+                        f"[GHDL-INCREMENTAL] New file order: {', '.join(reordered_files)}"
                     )
-
-                    # Immediately try reordering to fix dependency issues
-                    reordered_files = _reorder_by_dependencies(
-                        current_files, output, repo_root
-                    )
-                    if reordered_files != current_files:
+                    current_files = reordered_files
+                    files_are_dependency_ordered = True
+                else:
+                    print_yellow(f"[GHDL-INCREMENTAL] No reordering needed or possible")
+                    # Try basic VHDL ordering (packages first, then entities)
+                    basic_ordered = _order_vhdl_files(current_files, repo_root)
+                    if basic_ordered != current_files:
                         print_yellow(
-                            f"[GHDL-INCREMENTAL] Reordering files after adding dependencies..."
+                            f"[GHDL-INCREMENTAL] Applying basic VHDL ordering..."
                         )
                         print_blue(
-                            f"[GHDL-INCREMENTAL] New file order: {', '.join(reordered_files)}"
+                            f"[GHDL-INCREMENTAL] Basic ordered: {', '.join(basic_ordered)}"
                         )
-                        current_files = reordered_files
-                        files_are_dependency_ordered = True
-                    else:
-                        print_yellow(f"[GHDL-INCREMENTAL] No reordering needed or possible")
-                        # Try basic VHDL ordering (packages first, then entities)
-                        basic_ordered = _order_vhdl_files(current_files, repo_root)
-                        if basic_ordered != current_files:
-                            print_yellow(
-                                f"[GHDL-INCREMENTAL] Applying basic VHDL ordering..."
-                            )
-                            print_blue(
-                                f"[GHDL-INCREMENTAL] Basic ordered: {', '.join(basic_ordered)}"
-                            )
-                            current_files = basic_ordered
+                        current_files = basic_ordered
 
             # Check if we're stuck
             if not added_something:
