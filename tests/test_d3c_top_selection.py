@@ -82,6 +82,7 @@ def test_exact_file_selects_one_declaration(tmp_path):
     report = _report(out)
     assert report["candidates"]
     assert report["candidates"][0]["top_file"] == "rv64/CpuCore.sv"
+    assert "rv32/CpuCore.sv" not in report["source_plan"]["effective_files"]
     assert all("rv32/CpuCore.sv" not in invocation["argv"]
                for candidate in report["candidates"]
                for invocation in candidate["invocations"])

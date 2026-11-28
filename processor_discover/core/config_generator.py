@@ -2505,6 +2505,11 @@ def generate_processor_config(
         selection_error = None
         if selected is not None and selected not in declarations:
             selection_error = f"--top-file does not declare requested top {requested!r}"
+        elif selected is not None and len(declarations) > 1 and manifest_plan is not None:
+            selection_error = (
+                f"ambiguous top {requested!r}: authored target closure declares "
+                "the top in multiple files"
+            )
         elif selected is None and len(declarations) > 1:
             selection_error = f"ambiguous top {requested!r}: declared in {', '.join(declarations)}"
         if selection_error:
