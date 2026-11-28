@@ -1241,8 +1241,10 @@ def _try_compile_with_iterations(
     # Store all available BSV directories for later dependency resolution
     # We'll add these incrementally as needed, not all at once
 
-    # Prepare bsc command
-    cmd = ["bsc", "-verilog", "-g", top_module, "-u", "-aggressive-conditions"]
+    # An explicitly selected toolchain is an executable input. Preserve its
+    # path in every recorded argv so a saved invocation can replay it.
+    bsc_executable = os.environ.get("DISCOVER_BSC_EXECUTABLE") or "bsc"
+    cmd = [bsc_executable, "-no-show-timestamps", "-verilog", "-g", top_module, "-u", "-aggressive-conditions"]
 
     # Join all paths with colon
     full_search_path = ":".join(search_path_components)
@@ -1718,7 +1720,7 @@ def _try_compile_with_iterations(
 
             # Rebuild command with new search paths and defines
             full_search_path = ":".join(sorted(added_paths))
-            cmd = ["bsc", "-verilog", "-g", top_module, "-u", "-aggressive-conditions"]
+            cmd = [bsc_executable, "-no-show-timestamps", "-verilog", "-g", top_module, "-u", "-aggressive-conditions"]
 
             # Add compiler defines
             for define in defines:

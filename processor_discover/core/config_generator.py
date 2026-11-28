@@ -1643,7 +1643,7 @@ def generate_processor_config(
                     old_output = stage / (argv[argv.index("-g") + 1] + ".v")
                     if old_output.is_file() or old_output.is_symlink():
                         old_output.unlink()
-                    if not shutil.which("bsc"):
+                    if not shutil.which(argv[0]):
                         return SimpleNamespace(returncode=None, stdout="", stderr="bsc unavailable",
                                                outcome="unavailable", evidence={"reason": "bsc unavailable"})
                     try:

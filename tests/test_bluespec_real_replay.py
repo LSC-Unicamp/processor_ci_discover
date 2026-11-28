@@ -1,6 +1,7 @@
 """Real BSC replay fixture; requires the pinned compiler and matching GHC runtime."""
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -15,16 +16,24 @@ from processor_discover.core.preparation_execution import run_preparation_comman
 
 
 FIXTURE = Path(__file__).parent / "fixtures/phase2a_bsc/Top.bsv"
-VERSION_PIN = "2026.07"
+VERSION_PIN = "2026.01"
+BSC_SHA256 = "ee9097b89ba6d0a3d4d5b53a1ae5d539d674dc93903435cd5fe83ac06dbe8a5f"
 FIXTURE_SHA256 = "36dda6599dffcefcb38321fb474869ab29b45c6ca85da24c16138aa35fc5d30d"
 
 
-def test_bsc_saved_command_replays_across_roots(tmp_path):
+def test_bsc_saved_command_replays_across_roots(tmp_path, monkeypatch):
     assert sha256(FIXTURE.read_bytes()).hexdigest() == FIXTURE_SHA256
-    bsc = shutil.which("bsc")
-    if bsc is None:
-        pytest.skip("BSC executable unavailable")
-    version = subprocess.run([bsc, "-version"], capture_output=True, text=True, timeout=5)
+    controlled_root = os.environ.get("DISCOVER_PHASE2A_BSC_ROOT")
+    if not controlled_root:
+        pytest.skip("pinned controlled BSC toolchain path was not supplied")
+    bsc = Path(controlled_root) / "bin/bsc"
+    bsc_core = Path(controlled_root) / "bin/core/bsc"
+    if not bsc.is_file() or not bsc_core.is_file():
+        pytest.skip("pinned controlled BSC toolchain is unavailable")
+    if sha256(bsc_core.read_bytes()).hexdigest() != BSC_SHA256:
+        pytest.skip("controlled BSC executable digest differs from pin")
+    monkeypatch.setenv("DISCOVER_BSC_EXECUTABLE", str(bsc))
+    version = subprocess.run([str(bsc), "-v"], capture_output=True, text=True, timeout=5)
     version_text = version.stdout + version.stderr
     if version.returncode != 0:
         pytest.skip(f"BSC runtime unavailable: {version_text.strip()[:300]}")
