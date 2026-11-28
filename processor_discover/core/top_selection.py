@@ -16,6 +16,94 @@ from .heuristics import (
 from ..utils.log import print_green, print_yellow
 
 
+def _structural_kind(name, path, known_modules, graph, inverse):
+    """Return heuristic declaration evidence, never a validation result."""
+    evidence = []
+    if not path or not os.path.isfile(path):
+        return "unknown", evidence, "low"
+    try:
+        with open(path, encoding="utf-8", errors="ignore") as source:
+            content = source.read()
+    except OSError:
+        return "unknown", evidence, "low"
+    content = re.sub(r"/\*.*?\*/|//[^\n]*", "", content, flags=re.S)
+    match = re.search(r"\bmodule\s+" + re.escape(name) + r"\b(.*?)\bendmodule\b", content, re.S)
+    if match:
+        declaration = match.group(1)
+        header = declaration.split(";", 1)[0]
+        body = declaration.split(";", 1)[1] if ";" in declaration else ""
+        has_ports = bool(re.search(r"\b(input|output|inout)\b", header))
+        cpu_interface = bool(re.search(r"\b(?:instr|mem|irq|csr|address|pc_)\w*\b", header, re.I))
+        simulation = bool(re.search(r"\b(initial|final)\b|\$finish\b|\$display\b|#[ \t]*[0-9]+\b", body))
+    else:
+        entity = re.search(r"\bentity\s+" + re.escape(name) + r"\s+is\b(.*?)\bend\b", content, re.I | re.S)
+        if not entity:
+            return "unknown", evidence, "low"
+        architecture_match = re.search(
+            r"\barchitecture\s+\w+\s+of\s+" + re.escape(name) +
+            r"\s+is\b.*?\bbegin\b(.*?)\bend\b", content, re.I | re.S)
+        body = architecture_match.group(1) if architecture_match else ""
+        has_ports = bool(re.search(r"\bport\s*\(", entity.group(1), re.I))
+        cpu_interface = bool(re.search(r"\b(?:instr|mem|irq|csr|address|pc_)\w*\b", entity.group(1), re.I))
+        simulation = bool(re.search(r"\bwait\s+for\b|\bassert\b", body, re.I))
+    # Match actual instance syntax within this declaration. Graph edges alone can
+    # be attributed to the first module in a multi-declaration source file.
+    children = set()
+    for child in known_modules:
+        if child == name:
+            continue
+        pattern = r"\b" + re.escape(child) + r"\s*(?:#\s*\(.*?\)\s*)?\w+\s*\("
+        if re.search(pattern, body, re.S):
+            children.add(child)
+    if not children and not match:
+        children = set(graph.get(name, []))
+    parents = set(inverse.get(name, []))
+    architecture = {"fetch", "decode", "alu", "regfile", "execute", "csr", "lsu", "pipeline"}
+    system = {"rom", "uart", "gpio", "spi", "i2c", "timer", "ram", "peripheral"}
+    board = {"pll", "bram", "dcm", "mmcm", "ibuf", "obuf"}
+    def hits(terms):
+        return sorted(child for child in children if any(
+            re.search(r"(?:^|_)" + term + r"(?:$|_|[0-9])", child.lower())
+            for term in terms))
+    arch, peripherals, fpga = hits(architecture), hits(system), hits(board)
+    cpu_children = [child for child in children if child.lower() in {"cpu", "core", "processor"} or "cpu" in child.lower() or "processor" in child.lower()]
+    if simulation and (children or not has_ports):
+        evidence.append("simulation_constructs")
+        if children:
+            evidence.append("instantiates:" + ",".join(sorted(children)))
+        kind = "testbench"
+    elif fpga and (children or has_ports):
+        evidence.append("board_instances:" + ",".join(fpga))
+        kind = "fpga_shell"
+    elif len(peripherals) >= 2 and (cpu_children or len(children) >= 3):
+        evidence.append("system_instances:" + ",".join(peripherals))
+        kind = "soc"
+    elif has_ports and ((peripherals and not arch) or
+                        (parents and re.search(
+                            r"(?:^|_)(?:uart|gpio|spi|i2c|timer|rom|ram|periph)(?:$|_|[0-9])",
+                            name, re.I))):
+        evidence.append("declared_ports")
+        if peripherals:
+            evidence.append("peripheral_instances:" + ",".join(peripherals))
+        if parents:
+            evidence.append("instantiated_by:" + ",".join(sorted(parents)))
+        kind = "peripheral"
+    elif has_ports and (len(arch) >= 2 or (cpu_interface and (parents or children))):
+        evidence.append("declared_ports")
+        if arch:
+            evidence.append("processor_instances:" + ",".join(arch))
+        if parents:
+            evidence.append("instantiated_by:" + ",".join(sorted(parents)))
+        kind = "cpu_core"
+    else:
+        kind = "unknown"
+    if kind != "unknown" and ((kind == "testbench" and not re.search(r"tb|test|bench", name, re.I)) or
+                              (kind != "cpu_core" and re.search(r"cpu|processor", name, re.I)) or
+                              (kind == "cpu_core" and re.search(r"tb|test|bench", name, re.I))):
+        evidence.append("warning:name_kind_mismatch")
+    return kind, evidence, ("medium" if kind != "unknown" else "low")
+
+
 def _is_fpga_path(path: str) -> bool:
     """Return True if the file lives under an 'fpga' or 'boards' folder (case-insensitive).
     Treat these as FPGA board wrapper trees to exclude from core detection.
@@ -1121,10 +1209,26 @@ def rank_top_candidates(
             adjusted_scored.append((score, reach, c))
         scored = adjusted_scored
 
-    # Sort by score (descending), then by reach (descending), then by name
+    # Classification changes ordering, not validation or candidate eligibility.
+    eligible_before = {name for score, _, name in scored if score > -5000}
+    classification = {}
+    structural_points = {"cpu_core": 12000, "soc": -8000, "testbench": -18000,
+                         "fpga_shell": -12000, "peripheral": -5000, "unknown": 0}
+    adjusted = []
+    for score, reach, name in scored:
+        path = module_paths.get(name, (None, 0))[0]
+        kind, evidence, confidence = _structural_kind(
+            name, path, valid_modules, instantiates, instantiated_by)
+        classification[name] = (kind, evidence, confidence)
+        points = structural_points[kind]
+        components_by_name[name]["structural"] = points
+        adjusted.append((score + points, reach, name))
+    scored = adjusted
+
+    # Sort by score (descending), then by normalized path and declaration order.
     scored.sort(key=lambda t: (-t[0], os.path.normpath(str(module_paths.get(t[2], ("", 0))[0])).replace("\\", "/"), module_paths.get(t[2], ("", 0))[1], t[2]))
 
-    ranked = [c for score, _, c in scored if score > -5000]
+    ranked = [c for _, _, c in scored if c in eligible_before]
     # If the top few are micro-stage or interface modules, try to skip them in favor of a core-like one
     filtered_ranked = [
         c
@@ -1149,16 +1253,22 @@ def rank_top_candidates(
                     "reasons": [key for key, value in components_by_name[name].items() if value],
                     "original_rank": rank, "declaration_order": index,
                     "eligible": name in ranked,
+                    "kind": classification[name][0],
+                    "evidence": classification[name][1],
+                    "confidence": classification[name][2],
                 })
         scored_names = set(components_by_name)
         for index, (name, path) in declaration_order:
             if name in scored_names or name not in valid_modules:
                 continue
             rank += 1
+            kind, evidence, confidence = _structural_kind(
+                name, path, valid_modules, instantiates, instantiated_by)
             ranking_records.append({
                 "top_module": name, "top_file": path, "score": 0,
                 "score_components": {}, "reasons": ["not_top_candidate"],
                 "original_rank": rank, "declaration_order": index,
                 "eligible": False,
+                "kind": kind, "evidence": evidence, "confidence": confidence,
             })
     return ranked, cpu_core_matches

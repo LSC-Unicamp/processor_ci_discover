@@ -142,7 +142,8 @@ def _save_report_with_context(
                             "score": 0, "score_components": {},
                             "reasons": ["requested_top_not_found"],
                             "original_rank": 0, "declaration_order": 0,
-                            "eligible": False})
+                            "eligible": False, "kind": "unknown",
+                            "evidence": [], "confidence": "low"})
         for record in ranking:
             matching = next((candidate for candidate in report.candidates
                              if candidate.top_module == record["top_module"]
