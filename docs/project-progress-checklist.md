@@ -1,6 +1,6 @@
 # Discover project progress checklist
 
-Snapshot: 2026-11-27, accepted implementation through `e93086c`. Source of scope: [Roadmap](../Roadmap.md), [Phase 2 plan](phase2-implementation-plan.md), [later-phase plan](remaining-implementation-plan.md), and [coordination evidence](coordination-state.md). The latest broad Phase 2C checkpoint is 372 passing tests and 1 skipped; later focused checks are listed in coordination.
+Snapshot: 2026-11-27, accepted implementation through `a869a8c`. Source of scope: [Roadmap](../Roadmap.md), [Phase 2 plan](phase2-implementation-plan.md), [later-phase plan](remaining-implementation-plan.md), and [coordination evidence](coordination-state.md). The latest broad Phase 2C checkpoint is 372 passing tests and 1 skipped; later focused checks are listed in coordination.
 
 **How to read and maintain this:** `[x]` means the stated, narrow result was accepted at the cited commit. `[ ]` means its acceptance gate remains open, even if some code or tests exist. A checked sub-item never checks its parent phase automatically. After each accepted implementation/feature commit, the Discover supervisor updates the affected item, commit evidence, remaining gate and snapshot HEAD. Use focused feature validation under [testing policy v3](/home/gabcro/Code/Processor_CI/coordination/testing-policy-v3.md); update milestone status only after its full acceptance criteria pass. Do not check an item from worker self-report alone. Keep Inspector outside this work.
 
@@ -78,12 +78,12 @@ Report model/schema support for optional preparation `isolation_mode` and the `b
 - [x] Record Bender/FuseSoC/Bluespec/Chisel isolation modes and artifact digests where emitted; save a schema-valid `blocked` clone-hook report without running the hook or changing the published config. `855d83d`; producer tool versions are explicit `unavailable` when no safely captured version exists in `2ab1a29`.
 - [x] Complete assembled safe RTL and malicious outside-write checks: a staged Chisel callback produced RTL that passed real Verilator lint while an outside write was denied; source and central-config bytes remained unchanged, including with a not-yet-created output directory. `855d83d`, `2ab1a29`; 70 focused Chisel/preparation/Bender/FuseSoC/Bluespec/provenance checks passed on the integrated tree. The controlled Chisel fixture used a shell producer through the real adapter, not a full SBT/Mill project.
 
-## Phase 2E — stable CLI and migration (open)
+## Phase 2E — stable CLI and migration (complete)
 
 - [x] Hand the exact saved report path and JSON data to the CLI through runtime-only `RunContext` fields at all seven report-save sites; clear stale handoff on failure while preserving existing save-error handling. `c2785ae`, `0486ac9`; 64 focused context, producer/report and blocked-hook checks passed after correction.
-- [ ] Add documented legacy, JSON and text output modes with stable result fields, selected candidate/report paths and distinct exit codes; preserve existing CLI behavior by default.
-- [ ] Keep machine JSON stdout clean and send diagnostics/progress to stderr; distinguish validated, no success, blocked and internal/tool failure.
-- [ ] Compare legacy consumers and add migration checks before changing any production CLI/API contract.
+- [x] Add documented `legacy|json|text` modes, exact result fields, selected candidate/report/config paths and exits 0/10/11/12 while keeping argparse 2 and legacy 0/1. `873e118`, `a869a8c`.
+- [x] Emit exactly one schema-valid JSON object on stdout for every machine status, including tool failure; route progress and bounded diagnostics to stderr. The assembled subprocess checkpoint covered real validated fallback, no success, unavailable-tool blocked, and injected tool failure. `a869a8c`.
+- [x] Preserve legacy `Result:` output and 0/1 exits, check a schema-2.0 canonical config consumer, and verify failed reruns remove stale canonical/index entries. The focused CLI/context checkpoint passed 12 tests in 6.32 s; the unchanged report and config schemas remain separate. `a869a8c`.
 
 ## Phase 3 — deterministic discovery (open; D3-A–H)
 

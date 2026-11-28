@@ -4,7 +4,7 @@ Project-manager progress tracker: [Discover checklist](docs/project-progress-che
 
 **Project:** [ProcessorCI Discover](https://github.com/LSC-Unicamp/processor_ci_discover)  
 **Scope:** Discovery, validation, diagnostics, and generation of processor build configurations for the ProcessorCI suite and RV-Bench.  
-**Status:** Phase 1 validated; Phase 2A–2D complete, Phase 2E open
+**Status:** Phase 1 and frozen Phase 2 complete; Phase 3 open
 **Last revised:** 2026-11-27
 
 ## 1. Purpose and direction
@@ -207,7 +207,7 @@ The agent runner may later be implemented with a chosen agent harness; **no Olla
 - [x] Pin repository revisions and record HDL tools/generator versions.
 - [x] Add resource bounds and explicit outcomes for timeout or interrupted builds.
 - [x] Isolate executions of untrusted repository scripts/build systems.
-- [ ] Add stable CLI output modes and machine-readable exit codes.
+- [x] Add stable CLI output modes and machine-readable exit codes.
 
 **Exit criteria:** Failed configs are reproducible and self-describing enough for an external repair workflow.
 
