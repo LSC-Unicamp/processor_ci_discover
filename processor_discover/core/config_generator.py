@@ -2581,6 +2581,8 @@ def generate_processor_config(
     # orv64: Define FPGA to use pre-synthesized .vm module implementations instead of missing DW IP
     if "orv64" in repo_name.lower():
         verilator_flags.append("-DFPGA")
+    if manifest_plan is not None:
+        verilator_flags.extend(run_context.cache.get("bender_defines", []))
 
     final_files, final_include_dirs, last_log, top_module, is_simulable = (
         interactive_simulate_and_minimize(
@@ -2613,6 +2615,12 @@ def generate_processor_config(
                 relative_include_dirs.append(include_dir)
         else:
             relative_include_dirs.append(include_dir)
+    if manifest_plan is not None:
+        declared = [name for name in manifest_plan.ordered_include_dirs
+                    if name in relative_include_dirs]
+        relative_include_dirs = declared + sorted(
+            name for name in relative_include_dirs if name not in declared
+        )
 
     # Choose sim_files that match the selected simulator language
     verilog_exts = {".v", ".sv", ".vh", ".svh"}
@@ -2711,6 +2719,11 @@ def generate_processor_config(
             _validation_passed = True
             output_json["top_module"] = _best.top_module
             output_json["sim_files"] = list(_best.files)
+            if manifest_plan is not None:
+                actual_includes = next((inv.include_dirs for inv in reversed(_best.invocations)
+                                        if inv.include_dirs), None)
+                if actual_includes is not None:
+                    _best.include_dirs = list(actual_includes)
             output_json["include_dirs"] = list(_best.include_dirs)
             _validation_level = "compilation_success"
             _validation_evidence = (

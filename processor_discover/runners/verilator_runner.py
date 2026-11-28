@@ -264,6 +264,7 @@ def _record_invocation(
             argv=list(cmd),
             input_files=input_files,
             source_files=list(source_files) if source_files else [],
+            include_dirs=[arg[2:] for arg in cmd if arg.startswith("-I")],
             raw_log=raw_log,
             exit_code=exit_code,
             outcome=outcome,
@@ -2428,7 +2429,9 @@ def compile_incremental(
     manifest_selection = context.cache.get("manifest_selection") if context else None
     source_plan = context.cache.get("source_plan") if context else None
     use_manifest_order = (
-        manifest_selection is not None
+        context is not None
+        and context.dependency_target is not None
+        and manifest_selection is not None
         and manifest_selection.get("status") == "supported"
         and source_plan is not None
     )
@@ -2558,6 +2561,7 @@ def compile_incremental(
                         module_graph,
                         preserve_order=use_manifest_order,
                     )
+                    last_cmd = cmd
                     print_blue(f"[INCREMENTAL] Retrying with Verilog mode")
                     effective_timeout = context.command_timeout(timeout) if context else timeout
                     if effective_timeout <= 0:
@@ -2584,6 +2588,12 @@ def compile_incremental(
             # unless a manifest has already authored the correct order.
             ordered_files = _order_sv_files(current_files, repo_root, preserve_order=use_manifest_order)
             return 0, output, ordered_files, set(current_includes), last_cmd
+
+        # The explicit target's authored closure is complete. A failed lint is
+        # evidence against that target; adding unrelated repository files would
+        # silently change the requested build context.
+        if use_manifest_order:
+            return (1 if has_errors and rc == 0 else rc), output, current_files, set(current_includes), last_cmd
 
         # Parse errors to find missing dependencies
         missing_modules = _parse_missing_modules(output)
