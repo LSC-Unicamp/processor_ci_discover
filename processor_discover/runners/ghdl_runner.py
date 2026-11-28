@@ -1191,6 +1191,7 @@ def compile_incremental(
     timeout: int = 300,
     context: RunContext | None = None,
     invocations: Optional[List["CandidateInvocationRecord"]] = None,
+    _candidate_index: int = 0,
 ) -> Tuple[int, str, List[str], List[str], str]:
     """
     Incrementally compile VHDL starting from the top entity.
@@ -1216,8 +1217,12 @@ def compile_incremental(
     print_blue(f"[GHDL-INCREMENTAL] Top entity file: {top_entity_file}")
     print_blue(f"[GHDL-INCREMENTAL] Repo root (absolute): {repo_root}")
 
-    # Create temporary work directory for GHDL
-    workdir = tempfile.mkdtemp(prefix="ghdl_work_", dir=repo_root)
+    # Create temporary work directory for GHDL.  Include the candidate index
+    # so that duplicate-name entities compiled in separate iterations each
+    # get their own work directory (Phase 3C: distinct duplicate-entity IDs).
+    workdir = tempfile.mkdtemp(
+        prefix=f"ghdl_work_{_candidate_index}_", dir=repo_root
+    )
 
     try:
         # --- source-plan integration (D3-D) --------------------------------
@@ -1886,7 +1891,7 @@ def _diagnostics_for_invocations(candidate: CandidateResult, repo_root: str) -> 
 def incremental_compilation(
     repo_root: str,
     repo_name: str,
-    top_candidates: List[str],
+    top_candidates: List[Tuple[str, str]],
     modules: List[Tuple[str, str]],
     ghdl_extra_flags: List[str] = None,
     timeout: int = 300,
@@ -1900,7 +1905,9 @@ def incremental_compilation(
     Args:
         repo_root: Repository root directory
         repo_name: Repository name
-        top_candidates: List of top entity candidates to try
+        top_candidates: List of (top_entity_name, top_entity_file) pairs.
+            Phase 3C: each pair is attempted independently so that duplicate
+            entity names in separate files get distinct IDs.
         modules: List of (module_name, file_path) tuples
         ghdl_extra_flags: Additional GHDL flags
         timeout: Timeout for each operation
@@ -1914,9 +1921,10 @@ def incremental_compilation(
         f"[GHDL-INCREMENTAL] Trying incremental bottom-up approach for {repo_name}"
     )
     print_blue(
-        f"[GHDL-INCREMENTAL] Candidates to try: {', '.join(top_candidates[:10])}"
+        f"[GHDL-INCREMENTAL] Candidates to try: {', '.join(name for name, _ in top_candidates[:10])}"
     )
 
+    # Deduplicate by pair while preserving order.
     top_candidates = list(dict.fromkeys(top_candidates))
     # Limit attempted distinct candidates, including a requested top.
     MAX_CANDIDATES = context.max_candidates if context else 10
@@ -1924,8 +1932,8 @@ def incremental_compilation(
         if context is not None:
             context.stop_reason = "candidate_limit"
             context.untried_candidates.extend(
-                {"top_module": name, "reason": "candidate_limit"}
-                for name in top_candidates[MAX_CANDIDATES:]
+                {"top_module": name, "top_file": fpath, "reason": "candidate_limit"}
+                for name, fpath in top_candidates[MAX_CANDIDATES:]
             )
         print_yellow(
             f"[GHDL-INCREMENTAL] Limiting to top {MAX_CANDIDATES} candidates (out of {len(top_candidates)})"
@@ -1933,12 +1941,12 @@ def incremental_compilation(
         top_candidates = top_candidates[:MAX_CANDIDATES]
 
     first_success = None
-    for idx, candidate in enumerate(top_candidates, 1):
+    for idx, (candidate, top_entity_file) in enumerate(top_candidates, 1):
         if context is not None and (context.remaining() == 0 or context.stop_reason in {"command_timeout", "output_limit", "interrupted", "resource_limit"}):
             reason = "run_timeout" if context.remaining() == 0 else context.stop_reason
             context.untried_candidates.extend(
-                {"top_module": name, "reason": reason}
-                for name in top_candidates[idx - 1:]
+                {"top_module": name, "top_file": fpath, "reason": reason}
+                for name, fpath in top_candidates[idx - 1:]
             )
             break
         # Each candidate gets its own invocations list so that records
@@ -1949,68 +1957,71 @@ def incremental_compilation(
         )
         print_green(f"[GHDL-INCREMENTAL] Testing top entity: {candidate}")
 
-        # Find the file that contains this entity
-        entity_files = _find_file_declaring_entity(
-            repo_root, candidate, modules, repo_name
-        )
-
-        if not entity_files:
-            print_yellow(
-                f"[GHDL-INCREMENTAL] Could not find file for entity '{candidate}'"
-            )
-            from ..core.api import CandidateInvocationRecord
-
-            candidate_invocations.append(
-                CandidateInvocationRecord(
-                    command="ghdl",
-                    argv=[],
-                    input_files=[],
-                    raw_log="",
-                    exit_code=-1,
-                    outcome="skipped",
-                    reason=f"Entity '{candidate}' was not found in the source list",
+        # Phase 3C: Use the exact file from the pair.  When the pair carries
+        # an empty file (legacy / fallback path), fall back to searching.
+        if top_entity_file:
+            # Normalise to repo-relative path
+            if os.path.isabs(top_entity_file):
+                top_entity_file = os.path.relpath(top_entity_file, repo_root)
+            # Strip temp/reponame/ prefix if present
+            if top_entity_file.startswith(f"temp/{repo_name}/"):
+                top_entity_file = top_entity_file.replace(f"temp/{repo_name}/", "")
+                print_blue(
+                    f"[GHDL-INCREMENTAL] Adjusted top entity file: {top_entity_file}"
                 )
+        else:
+            # Legacy fallback: search for the entity file
+            entity_files = _find_file_declaring_entity(
+                repo_root, candidate, modules, repo_name
             )
-            if context is not None:
-                roles = ["requested"] if candidate == context.top_module_override else ["first_heuristic" if idx == 1 else "fallback"]
-                message = f"Entity '{candidate}' was not found in the source list"
-                log_path = None
-                if context.config_path:
-                    log_dir = os.path.join(context.config_path, "discovery", repo_name, "logs")
-                    os.makedirs(log_dir, exist_ok=True)
-                    log_path = os.path.join(log_dir, f"ghdl-attempt-{idx}.log")
-                    with open(log_path, "w", encoding="utf-8") as log_file:
-                        log_file.write(message + "\n")
-                context.candidates.append(CandidateResult(
-                    top_module=candidate, roles=roles, status="failure",
-                    errors=[message], log_path=log_path,
-                    repo_root=repo_root,
-                    invocations=list(candidate_invocations),
-                ))
-                if context.config_path:
-                    from ..core.config import save_failed_candidate_config
-                    from ..core.output import create_output_json
+            if not entity_files:
+                print_yellow(
+                    f"[GHDL-INCREMENTAL] Could not find file for entity '{candidate}'"
+                )
+                from ..core.api import CandidateInvocationRecord
 
-                    partial = create_output_json(repo_name, context.repository_url or "", [], [], candidate, "08", False)
-                    partial["discovery"] = {"has_successful_candidate": False, "candidate_status": "failure", "roles": roles, "errors": [message]}
-                    save_failed_candidate_config(str(context.config_path), partial, repo_name, top_module=candidate, attempt_index=idx)
-            continue
+                candidate_invocations.append(
+                    CandidateInvocationRecord(
+                        command="ghdl",
+                        argv=[],
+                        input_files=[],
+                        raw_log="",
+                        exit_code=-1,
+                        outcome="skipped",
+                        reason=f"Entity '{candidate}' was not found in the source list",
+                    )
+                )
+                if context is not None:
+                    roles = ["requested"] if candidate == context.top_module_override else ["first_heuristic" if idx == 1 else "fallback"]
+                    message = f"Entity '{candidate}' was not found in the source list"
+                    log_path = None
+                    if context.config_path:
+                        log_dir = os.path.join(context.config_path, "discovery", repo_name, "logs")
+                        os.makedirs(log_dir, exist_ok=True)
+                        log_path = os.path.join(log_dir, f"ghdl-attempt-{idx}.log")
+                        with open(log_path, "w", encoding="utf-8") as log_file:
+                            log_file.write(message + "\n")
+                    context.candidates.append(CandidateResult(
+                        top_module=candidate, roles=roles, status="failure",
+                        errors=[message], log_path=log_path,
+                        repo_root=repo_root,
+                        invocations=list(candidate_invocations),
+                    ))
+                    if context.config_path:
+                        from ..core.config import save_failed_candidate_config
+                        from ..core.output import create_output_json
 
-        top_entity_file = entity_files[0]
+                        partial = create_output_json(repo_name, context.repository_url or "", [], [], candidate, "08", False)
+                        partial["discovery"] = {"has_successful_candidate": False, "candidate_status": "failure", "roles": roles, "errors": [message]}
+                        save_failed_candidate_config(str(context.config_path), partial, repo_name, top_module=candidate, attempt_index=idx)
+                continue
+            top_entity_file = entity_files[0]
+
         if os.path.isabs(top_entity_file):
             top_entity_file = os.path.relpath(top_entity_file, repo_root)
         print_blue(f"[GHDL-INCREMENTAL] Top entity file (final): {top_entity_file}")
         print_blue(f"[GHDL-INCREMENTAL] Repo root: {repo_root}")
         print_blue(f"[GHDL-INCREMENTAL] Repo basename: {repo_name}")
-
-        # If the path starts with the repo name (e.g., "temp/potato/..."), strip the repo root prefix
-        # since we'll be joining it with repo_root later
-        if top_entity_file.startswith(f"temp/{repo_name}/"):
-            # Remove the "temp/reponame/" prefix since repo_root already points to it
-            top_entity_file = top_entity_file.replace(f"temp/{repo_name}/", "")
-            print_blue(
-                f"[GHDL-INCREMENTAL] Adjusted top entity file: {top_entity_file}"
-            )
 
         # Check if file exists
         full_path = (
@@ -2064,6 +2075,7 @@ def incremental_compilation(
             timeout=timeout,
             context=context,
             invocations=candidate_invocations,
+            _candidate_index=idx,
         )
         normalized_files = [
             os.path.relpath(path, repo_root) if os.path.isabs(path) else path

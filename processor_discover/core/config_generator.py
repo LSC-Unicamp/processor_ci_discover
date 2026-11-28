@@ -1471,7 +1471,7 @@ def interactive_simulate_and_minimize(
         is_simulable, last_log, final_files, top_module, _ghdl_last_cmd = ghdl_incremental(
             repo_root=repo_root,
             repo_name=repo_name,
-            top_candidates=[name for name, _ in vhdl_candidates],
+            top_candidates=vhdl_candidates,
             modules=modules,
             ghdl_extra_flags=ghdl_extra_flags or ["-frelaxed"],
             timeout=240,
@@ -1566,7 +1566,7 @@ def interactive_simulate_and_minimize(
         is_simulable, last_log, final_files, top_module, _ghdl_last_cmd = ghdl_incremental(
             repo_root=repo_root,
             repo_name=repo_name,
-            top_candidates=[name for name, _ in vhdl_candidates],
+            top_candidates=vhdl_candidates,
             modules=modules,
             ghdl_extra_flags=ghdl_extra_flags or ["-frelaxed"],
             timeout=240,

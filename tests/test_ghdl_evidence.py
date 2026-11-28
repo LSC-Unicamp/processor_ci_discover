@@ -28,7 +28,8 @@ def test_ghdl_preserves_failed_requested_attempt_and_first_heuristic(tmp_path):
         side_effect=compile_attempt,
     ):
         result = incremental_compilation(
-            str(tmp_path), "demo", ["Requested", "CpuCore"],
+            str(tmp_path), "demo",
+            [("Requested", "Requested.vhd"), ("CpuCore", "CpuCore.vhd")],
             [("Requested", "Requested.vhd"), ("CpuCore", "CpuCore.vhd")],
             context=context,
         )
@@ -57,7 +58,8 @@ def test_ghdl_no_success_preserves_each_failure(tmp_path):
         ),
     ):
         result = incremental_compilation(
-            str(tmp_path), "demo", ["Requested", "CpuCore"],
+            str(tmp_path), "demo",
+            [("Requested", "Requested.vhd"), ("CpuCore", "CpuCore.vhd")],
             [("Requested", "Requested.vhd"), ("CpuCore", "CpuCore.vhd")],
             context=context,
         )
@@ -93,7 +95,8 @@ def test_ghdl_diagnostics_bind_to_each_analyze_retry_and_elaboration(tmp_path):
 
     with patch("processor_discover.runners.ghdl_runner.compile_incremental", side_effect=compile_attempt):
         incremental_compilation(
-            str(tmp_path), "demo", ["CpuCore"], [("CpuCore", "CpuCore.vhd")],
+            str(tmp_path), "demo", [("CpuCore", "CpuCore.vhd")],
+            [("CpuCore", "CpuCore.vhd")],
             context=context,
         )
 
@@ -125,7 +128,8 @@ def test_missing_requested_vhdl_entity_has_partial_result(tmp_path):
         return_value=(0, "ok", ["CpuCore.vhd"], [], "ghdl -e CpuCore"),
     ):
         result = incremental_compilation(
-            str(tmp_path), "demo", ["Missing", "CpuCore"],
+            str(tmp_path), "demo",
+            [("Missing", ""), ("CpuCore", "CpuCore.vhd")],
             [("CpuCore", "CpuCore.vhd")], context=context,
         )
 
