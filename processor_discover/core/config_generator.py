@@ -710,14 +710,14 @@ def try_incremental_approach(
         filtered_candidates = [
             candidate
             for candidate in top_candidates
-            if candidate == top_module_override
-            or (context is not None and candidate == context.cache.get("heuristic_first_top"))
+            if (candidate if isinstance(candidate, str) else candidate[0]) == top_module_override
+            or (context is not None and (candidate if isinstance(candidate, str) else candidate[0]) == context.cache.get("heuristic_first_top"))
             or (context is not None and any(
-                record.get("top_module") == candidate and record.get("kind") == "cpu_core"
+                record.get("top_module") == (candidate if isinstance(candidate, str) else candidate[0]) and record.get("kind") == "cpu_core"
                 for record in context.cache.get("ranking", [])))
-            or _is_plausible_cpu_top(candidate)
+            or _is_plausible_cpu_top(candidate if isinstance(candidate, str) else candidate[0])
         ]
-        dropped = [c for c in top_candidates if c not in filtered_candidates]
+        dropped = [c[0] if isinstance(c, tuple) else c for c in top_candidates if c not in filtered_candidates]
         if dropped:
             print_yellow(
                 "[INCREMENTAL] Skipping non-CPU fallback candidates: "
@@ -726,6 +726,7 @@ def try_incremental_approach(
         top_candidates = filtered_candidates
 
     # A repeated top with the same build context is one attempted configuration.
+    # Phase 3C: deduplicate by (name, file) pair instead of name only.
     top_candidates = list(dict.fromkeys(top_candidates))
     # Limit the number of attempted candidates, including a requested top.
     max_candidates_limit = context.max_candidates if context else 3
@@ -733,25 +734,30 @@ def try_incremental_approach(
         if context is not None:
             context.stop_reason = "candidate_limit"
             context.untried_candidates.extend(
-                {"top_module": name, "reason": "candidate_limit"}
-                for name in top_candidates[max_candidates_limit:]
+                {"top_module": c[0] if isinstance(c, tuple) else c,
+                 "top_file": c[1] if isinstance(c, tuple) else "",
+                 "reason": "candidate_limit"}
+                for c in top_candidates[max_candidates_limit:]
             )
         print_yellow(
             f"[INCREMENTAL] Limiting to top {max_candidates_limit} candidates (out of {len(top_candidates)})"
         )
         top_candidates = top_candidates[:max_candidates_limit]
 
-    print_green(f"[INCREMENTAL] Candidates to try: {', '.join(top_candidates)}")
+    candidate_names = [c[0] if isinstance(c, tuple) else c for c in top_candidates]
+    print_green(f"[INCREMENTAL] Candidates to try: {', '.join(candidate_names)}")
 
-    # Build module->file map
-    module_to_file = {}
+    # Build module->file map (name -> ordered list of files).
+    # Phase 3C: keep every declaration so duplicate-name tops are attempted
+    # as distinct (name, file) pairs rather than collapsed.
+    module_to_file: Dict[str, list] = {}
     for mname, mfile in modules or []:
-        module_to_file[mname] = mfile
+        module_to_file.setdefault(mname, []).append(mfile)
     if context is not None and context.top_file_override is not None:
         requested_file = str(context.top_file_override).replace("\\", "/")
         for mname, mfile in modules or []:
             if str(mfile).replace("\\", "/").endswith(requested_file):
-                module_to_file[mname] = mfile
+                module_to_file.setdefault(mname, []).append(mfile)
 
     # Try each top candidate with incremental compilation
     # idx is 1-based: position in the candidate list (after override prepend).
@@ -769,16 +775,24 @@ def try_incremental_approach(
         has_override and context.cache.get("heuristic_first_top") == context.top_module_override
     ))
 
-    for idx, top_module in enumerate(top_candidates, 1):
+    for idx, _entry in enumerate(top_candidates, 1):
+        # Phase 3C: top_candidates are (name, file) pairs; handle legacy strings too.
+        if isinstance(_entry, tuple):
+            top_module, top_module_file = _entry[0], _entry[1]
+        else:
+            top_module = _entry
+            top_module_file = module_to_file.get(top_module, [""])[0] if top_module in module_to_file else ""
         if context is not None and (context.remaining() == 0 or context.stop_reason in {"command_timeout", "output_limit", "interrupted", "resource_limit"}):
             reason = "run_timeout" if context.remaining() == 0 else context.stop_reason
             context.untried_candidates.extend(
-                {"top_module": name, "reason": reason}
-                for name in top_candidates[idx - 1:]
+                {"top_module": c[0] if isinstance(c, tuple) else c,
+                 "top_file": c[1] if isinstance(c, tuple) else "",
+                 "reason": reason}
+                for c in top_candidates[idx - 1:]
             )
             break
         print_green(
-            f"[INCREMENTAL] === Candidate {idx}/{len(top_candidates)}: {top_module} ==="
+            f"[INCREMENTAL] === Candidate {idx}/{len(top_candidates)}: {top_module} ({top_module_file}) ==="
         )
         if top_module not in module_to_file:
             print_yellow(f"[INCREMENTAL] Skipping {top_module} - no file mapping found")
@@ -848,8 +862,6 @@ def try_incremental_approach(
                     attempt_index=idx,
                 )
             continue
-
-        top_module_file = module_to_file[top_module]
 
         # Make sure it's a relative path
         if os.path.isabs(top_module_file):
@@ -1211,26 +1223,37 @@ def interactive_simulate_and_minimize(
         context.cache["ranking_language_version"] = language_version
     if not candidates:
         candidates = [m for m, _ in modules] if modules else []
-    if context is not None and context.cache.get("ambiguous_names"):
-        candidates = [name for name in candidates
-                      if name not in context.cache["ambiguous_names"]]
     if context is not None:
         context.cache["heuristic_first_top"] = candidates[0] if candidates else None
 
-    # Build module->file map
-    module_to_file = {}
+    # Build module->file map (name -> ordered list of files).
+    # Phase 3C: keep every declaration so that duplicate-name heuristic tops
+    # are attempted as distinct (name, file) pairs rather than collapsed.
+    module_to_file: Dict[str, list] = {}
     for mname, mfile in modules or []:
-        module_to_file[mname] = mfile
+        module_to_file.setdefault(mname, []).append(mfile)
     if context is not None and context.top_file_override is not None:
         requested_file = str(context.top_file_override).replace("\\", "/")
         for mname, mfile in modules or []:
             normalized_file = str(mfile).replace("\\", "/")
             if normalized_file.endswith(requested_file):
-                module_to_file[mname] = mfile
+                module_to_file.setdefault(mname, []).append(mfile)
                 print_yellow(f"[TOP] Using source-file override for {mname}: {requested_file}")
 
+    # Expand name-only candidates into (name, file) pairs, preserving
+    # declaration order and deduplicating by pair.
+    _pair_candidates: list[tuple[str, str]] = []
+    _seen_pairs: set[tuple[str, str]] = set()
+    for _name in candidates:
+        for _file in module_to_file.get(_name, []):
+            _pair = (_name, _file)
+            if _pair not in _seen_pairs:
+                _seen_pairs.add(_pair)
+                _pair_candidates.append(_pair)
+    candidates = _pair_candidates
+
     # Determine primary top candidate and refine if it looks peripheral-like (AXI/memory/fabric)
-    primary_top = candidates[0] if candidates else None
+    primary_top = candidates[0][0] if candidates else None
     if top_module_override:
         if top_module_override in module_to_file:
             print_yellow(
@@ -1243,11 +1266,16 @@ def interactive_simulate_and_minimize(
         primary_top = top_module_override
         # Always prepend the override so it is tried first and failures are
         # recorded (fix for coordinator discrepancy: unreachable branch).
-        # If the override is not in module_to_file the loop will skip it and
-        # save a failed config; if it exists it compiles like any other candidate.
-        candidates = [top_module_override] + [
-            c for c in candidates if c != top_module_override
+        # Phase 3C: expand the override name to all its (name, file) pairs
+        # and remove matching pairs from the rest of the list.
+        override_pairs = [
+            (top_module_override, fpath)
+            for fpath in module_to_file.get(top_module_override, [])
         ]
+        remaining = [
+            c for c in candidates if c[0] != top_module_override
+        ]
+        candidates = override_pairs + remaining
     if (
         primary_top
         and not top_module_override
@@ -1269,39 +1297,43 @@ def interactive_simulate_and_minimize(
             non_periph_cands = [
                 c
                 for c in candidates
-                if not _is_peripheral_like_name(c)
-                and not _is_functional_unit_name(c)
-                and not _is_micro_stage_name(c)
-                and not _is_interface_module_name(c)
+                if not _is_peripheral_like_name(c[0])
+                and not _is_functional_unit_name(c[0])
+                and not _is_micro_stage_name(c[0])
+                and not _is_interface_module_name(c[0])
             ]
             if non_periph_cands:
                 print_yellow(
-                    f"[TOP] Swapping peripheral-like top '{candidates[0]}' to '{non_periph_cands[0]}'"
+                    f"[TOP] Swapping peripheral-like top '{candidates[0][0]}' to '{non_periph_cands[0][0]}'"
                 )
-                primary_top = non_periph_cands[0]
+                primary_top = non_periph_cands[0][0]
             else:
                 # As a last attempt, strongly prefer modules containing 'core', 'cpu', or repo name tokens
                 prefer_terms = ["core", "cpu", "processor", (repo_name or "").lower()]
                 strong_cands = [
                     c
                     for c in candidates
-                    if any(t and t in c.lower() for t in prefer_terms)
+                    if any(t and t in c[0].lower() for t in prefer_terms)
                 ]
                 if strong_cands:
                     print_yellow(
-                        f"[TOP] Fallback to strong core-like candidate '{strong_cands[0]}'"
+                        f"[TOP] Fallback to strong core-like candidate '{strong_cands[0][0]}'"
                     )
-                    primary_top = strong_cands[0]
+                    primary_top = strong_cands[0][0]
 
     # Reorder candidates to ensure primary_top is first
     if primary_top and candidates:
-        candidates = [primary_top] + [c for c in candidates if c != primary_top]
+        candidates = [
+            c for c in candidates if c[0] == primary_top
+        ] + [
+            c for c in candidates if c[0] != primary_top
+        ]
 
-    # Determine file extension of the chosen primary top
+    # Determine file extension of the chosen primary top (first file for that name)
     primary_ext = None
     if primary_top and primary_top in module_to_file:
         try:
-            primary_ext = os.path.splitext(module_to_file[primary_top])[1].lower()
+            primary_ext = os.path.splitext(module_to_file[primary_top][0])[1].lower()
         except Exception:
             primary_ext = None
 
@@ -1318,59 +1350,75 @@ def interactive_simulate_and_minimize(
     tb_vhdl = [f for f in tb_files if os.path.splitext(f)[1].lower() in vhdl_exts]
 
     verilog_candidates = [
-        c
-        for c in candidates
-        if os.path.splitext(module_to_file.get(c, ""))[1].lower() in verilog_exts
+        (name, fpath)
+        for name, fpath in candidates
+        if os.path.splitext(fpath)[1].lower() in verilog_exts
     ]
     vhdl_candidates = [
-        c
-        for c in candidates
-        if os.path.splitext(module_to_file.get(c, ""))[1].lower() in vhdl_exts
+        (name, fpath)
+        for name, fpath in candidates
+        if os.path.splitext(fpath)[1].lower() in vhdl_exts
     ]
 
     # Filter out peripheral-like candidates if we still have others left; keep primary_top if it's the only option
     non_periph_verilog = [
         c
         for c in verilog_candidates
-        if not _is_peripheral_like_name(c)
-        and not _is_functional_unit_name(c)
-        and not _is_micro_stage_name(c)
-        and not _is_interface_module_name(c)
+        if not _is_peripheral_like_name(c[0])
+        and not _is_functional_unit_name(c[0])
+        and not _is_micro_stage_name(c[0])
+        and not _is_interface_module_name(c[0])
     ]
     if non_periph_verilog:
         first_heuristic = context.cache.get("heuristic_first_top") if context else None
-        if first_heuristic in verilog_candidates and first_heuristic not in non_periph_verilog:
-            non_periph_verilog.insert(0, first_heuristic)
+        if first_heuristic and any(c[0] == first_heuristic for c in verilog_candidates) \
+                and not any(c[0] == first_heuristic for c in non_periph_verilog):
+            non_periph_verilog.insert(0, next(c for c in verilog_candidates if c[0] == first_heuristic))
         # Preserve order and keep primary_top first when present
         if primary_top in non_periph_verilog:
-            non_periph_verilog = [primary_top] + [
-                c for c in non_periph_verilog if c != primary_top
+            non_periph_verilog = [
+                c for c in non_periph_verilog if c[0] == primary_top
+            ] + [
+                c for c in non_periph_verilog if c[0] != primary_top
             ]
         # Keep user override even if it looks peripheral-like
-        if top_module_override and top_module_override not in non_periph_verilog:
-            verilog_candidates = [top_module_override] + non_periph_verilog
+        if top_module_override and not any(
+            c[0] == top_module_override for c in non_periph_verilog
+        ):
+            verilog_candidates = [
+                (top_module_override, f)
+                for f in module_to_file.get(top_module_override, [])
+            ] + non_periph_verilog
         else:
             verilog_candidates = non_periph_verilog
 
     non_periph_vhdl = [
         c
         for c in vhdl_candidates
-        if not _is_peripheral_like_name(c)
-        and not _is_functional_unit_name(c)
-        and not _is_micro_stage_name(c)
-        and not _is_interface_module_name(c)
+        if not _is_peripheral_like_name(c[0])
+        and not _is_functional_unit_name(c[0])
+        and not _is_micro_stage_name(c[0])
+        and not _is_interface_module_name(c[0])
     ]
     if non_periph_vhdl:
         first_heuristic = context.cache.get("heuristic_first_top") if context else None
-        if first_heuristic in vhdl_candidates and first_heuristic not in non_periph_vhdl:
-            non_periph_vhdl.insert(0, first_heuristic)
-        if primary_top in non_periph_vhdl:
-            non_periph_vhdl = [primary_top] + [
-                c for c in non_periph_vhdl if c != primary_top
+        if first_heuristic and any(c[0] == first_heuristic for c in vhdl_candidates) \
+                and not any(c[0] == first_heuristic for c in non_periph_vhdl):
+            non_periph_vhdl.insert(0, next(c for c in vhdl_candidates if c[0] == first_heuristic))
+        if primary_top and any(c[0] == primary_top for c in non_periph_vhdl):
+            non_periph_vhdl = [
+                c for c in non_periph_vhdl if c[0] == primary_top
+            ] + [
+                c for c in non_periph_vhdl if c[0] != primary_top
             ]
         # Keep user override even if it looks peripheral-like
-        if top_module_override and top_module_override not in non_periph_vhdl:
-            vhdl_candidates = [top_module_override] + non_periph_vhdl
+        if top_module_override and not any(
+            c[0] == top_module_override for c in non_periph_vhdl
+        ):
+            vhdl_candidates = [
+                (top_module_override, f)
+                for f in module_to_file.get(top_module_override, [])
+            ] + non_periph_vhdl
         else:
             vhdl_candidates = non_periph_vhdl
 
@@ -2542,27 +2590,15 @@ def generate_processor_config(
                     if file not in excluded
                 ]
     else:
-        # A name-only heuristic cannot choose one of two declarations. Keep
-        # both visible as distinct unattempted candidates, then rank only
-        # names that have an unambiguous declaration in this source closure.
+        # A name-only heuristic may see the same name in multiple files.
+        # Phase 3C: keep both visible as distinct (name, file) pairs and
+        # attempt each one independently rather than recording early failure.
         by_name: dict[str, set[str]] = {}
         root = Path(destination_path).resolve()
         for name, path in modules:
             source = Path(path).resolve().relative_to(root).as_posix()
             by_name.setdefault(name, set()).add(source)
         duplicate_names = {name for name, paths in by_name.items() if len(paths) > 1}
-        for name in sorted(duplicate_names):
-            message = f"ambiguous top {name!r}: declared in {', '.join(sorted(by_name[name]))}"
-            for source in sorted(by_name[name]):
-                run_context.candidates.append(CandidateResult(
-                    top_module=name, top_file=source, status="failure",
-                    files=list(run_context.cache.get("source_plan", {}).get("effective_files", [])),
-                    build_context={"dependency_target": run_context.dependency_target},
-                    errors=[message], repo_root=destination_path,
-                ))
-                run_context.untried_candidates.append({
-                    "top_module": name, "top_file": source, "reason": "ambiguous_top",
-                })
         if duplicate_names:
             run_context.cache["ambiguous_names"] = duplicate_names
     run_context.module_files = [

@@ -95,7 +95,7 @@
     },
     {
       "id": "03_duplicate_top",
-      "description": "Duplicate top — same module name in two files; both appear as distinct ranking records.",
+      "description": "Duplicate top — same module name in two files; both attempted as distinct pairs.",
       "fixture_path": "tests/fixtures/d3h_benchmark/03_duplicate_top",
       "expected_cpu_top": [
         "CpuCore"
@@ -109,6 +109,12 @@
       "baseline_candidates": [
         {
           "top_module": "CpuCore",
+          "top_file": "core_a.sv",
+          "status": "compilation_success"
+        },
+        {
+          "top_module": "CpuCore",
+          "top_file": "core_b.sv",
           "status": "compilation_success"
         }
       ],
@@ -122,7 +128,7 @@
         {
           "top_module": "CpuCore",
           "top_file": "core_b.sv",
-          "candidate_id": "72794cb1c2e1b2d226c15fe596575eae6009b0008484ac93b196aa17e845e63b",
+          "candidate_id": "c49a58496ba166419459c21121642a9c96a8b97cb320dacf6218c9de3b16cd63",
           "kind": "unknown"
         }
       ],
@@ -131,11 +137,15 @@
           "top_module": "CpuCore",
           "candidate_id": "2dfa1249d30c7869d8f1541ce807f72e4eac927654e3f05583d24303237a83ae",
           "status": "compilation_success"
+        },
+        {
+          "top_module": "CpuCore",
+          "candidate_id": "c49a58496ba166419459c21121642a9c96a8b97cb320dacf6218c9de3b16cd63",
+          "status": "compilation_success"
         }
       ],
       "expected_validation_outcome": "compilation_success",
-      "required_tool": "verilator",
-      "pending": "3C must keep duplicate declarations distinct at validation."
+      "required_tool": "verilator"
     },
     {
       "id": "04_failing_include",
