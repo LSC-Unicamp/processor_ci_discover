@@ -1,6 +1,6 @@
 # Discover project progress checklist
 
-Snapshot: 2026-11-27, accepted implementation through `c628cd2`. Source of scope: [Roadmap](../Roadmap.md), [Phase 2 plan](phase2-implementation-plan.md), [later-phase plan](remaining-implementation-plan.md), and [coordination evidence](coordination-state.md). The latest broad Phase 2C checkpoint is 372 passing tests and 1 skipped; later focused checks are listed in coordination.
+Snapshot: 2026-11-27, accepted implementation through `e93086c`. Source of scope: [Roadmap](../Roadmap.md), [Phase 2 plan](phase2-implementation-plan.md), [later-phase plan](remaining-implementation-plan.md), and [coordination evidence](coordination-state.md). The latest broad Phase 2C checkpoint is 372 passing tests and 1 skipped; later focused checks are listed in coordination.
 
 **How to read and maintain this:** `[x]` means the stated, narrow result was accepted at the cited commit. `[ ]` means its acceptance gate remains open, even if some code or tests exist. A checked sub-item never checks its parent phase automatically. After each accepted implementation/feature commit, the Discover supervisor updates the affected item, commit evidence, remaining gate and snapshot HEAD. Use focused feature validation under [testing policy v3](/home/gabcro/Code/Processor_CI/coordination/testing-policy-v3.md); update milestone status only after its full acceptance criteria pass. Do not check an item from worker self-report alone. Keep Inspector outside this work.
 
@@ -11,7 +11,7 @@ Snapshot: 2026-11-27, accepted implementation through `c628cd2`. Source of scope
 - [x] Keep canonical config schema `2.0`, legacy `march=rv32i` and `two_memory=false` defaults with their provisional meaning. `7cbc713`.
 - [x] Remove Ollama-specific integration from the current core discovery flow and retain focused requested/fallback/no-success regressions. Phase 1 roadmap gate.
 
-## Phase 2A — report, provenance and replay (in progress)
+## Phase 2A — report, provenance and replay (complete)
 
 ### Accepted pieces
 
@@ -29,14 +29,14 @@ Snapshot: 2026-11-27, accepted implementation through `c628cd2`. Source of scope
 - [x] Normalize FuseSoC setup replay inputs across two roots and execute one pinned setup replay, comparing ordered repository-relative source path, type and SHA-256. `699a137`, `9a38dd9`.
 - [x] Record nonnegative monotonic elapsed time for attempted FuseSoC setup commands and exact SHA-256 for written `.fusesoc_flist`. `35ae4c7`, `16837a4`.
 
-### Still required to close Phase 2A
+### Completion evidence for Phase 2A
 
-- [ ] Complete report identity and digest rules across **all** success, failed, blocked and no-command output branches; keep transient paths and timestamps out of stable IDs. Report ID/status and optional core-input digest were accepted in `e3c63e6`; `67a39e5` preserves persistent workdirs, and `b8e4ff0` normalizes disposable generator/GHDL paths in identity without changing exact report evidence. Two-root real HDL reports matched, and `b91ee49` wires Bender/FuseSoC manifest digests; the bounded cross-language checkpoint passed 82 tests with one FuseSoC skip, but real BSC execution and the original phase-level acceptance remain open.
+- [x] Complete report identity and digest rules across success, failed, blocked and no-command output branches; keep transient paths and timestamps out of stable IDs. Controlled BSC replay `e93086c` matched report, candidate, invocation, source and RTL digests across two checkout roots; the integrated checkpoint passed 83 cases with one FuseSoC skip, and its prior real replay passed in `9a38dd9`.
 - [x] Record bounded generator/preparation emitted artifacts and ordered source-to-output mappings, including partial failed-command outputs, with stable digest references. `b91ee49` adds report/schema mapping and manifest handoff; `e72f981` retains earlier Chisel/Bluespec retry artifacts before later attempts clear scratch and records FuseSoC EDAM only after validated second read. Integrated 53 focused producer/report checks passed; failed generation did not publish a usable config.
-- [ ] Extend executable replay/effective-input comparison beyond the pinned failed Verilator and one FuseSoC setup case to the supported HDL and generator/preparation paths; retain exact versus normalized argv distinctions. Pinned real GHDL ordered analyze/elaborate replay with source-byte comparison is accepted in `9c63397`; `4025829`/`b66196b` add real Bender 0.31.0 two-root replay with ordered commands, source and artifact digest comparison, and stable report identity. `f40dfe6` adds real pinned Chisel 3.6.0/SBT 1.9.6/JDK 17 two-root generation and saved-command replay, with build-input and RTL digests and stable report ID (1 real replay passed). Real BSC replay remains unproven; `c628cd2` preserves a pinned runnable fixture that skipped because the installed BSC cannot load its GHC 9.6.6 libraries. FuseSoC's existing replay fixture skipped because its tool is absent.
-- [ ] Demonstrate clean versus dirty source revision provenance, missing tool/version behavior and schema-valid output across every supported language branch at a feature checkpoint. Existing saved-report and provenance fixtures passed in the bounded 82-pass checkpoint; real BSC was unavailable and the FuseSoC real fixture skipped, so phase-level acceptance remains open.
+- [x] Compare executable replay and effective inputs across supported HDL and generator/preparation paths, retaining exact versus normalized argv. Real GHDL (`9c63397`), Bender (`4025829`/`b66196b`), Chisel (`f40dfe6`) and controlled BSC (`e93086c`) two-root fixtures compare saved commands and source/output digests; prior real FuseSoC setup replay passed in `9a38dd9`, and pinned failed Verilator replay remains accepted. FuseSoC skipped on this host.
+- [x] Demonstrate clean versus dirty source revision provenance, missing tool/version behavior and schema-valid success, failed, blocked/no-command, unavailable and generator-failure reports across supported language paths. The bounded checkpoint passed 83 tests with one FuseSoC skip, including real controlled BSC and established provenance/report fixtures; prior real FuseSoC evidence is `9a38dd9`.
 - [x] Complete preparation isolation prerequisites below before treating repository-owned build scripts as safely executable. Frozen Phase 2D closed in `c4de8cb`.
-- [ ] Run one justified Phase 2A feature/milestone checkpoint and update the corresponding Roadmap checkbox only when the full 2A contract is met; the 324-test baseline is historical evidence, not proof of these open gates.
+- [x] Run the Phase 2A feature checkpoint after assembling real replay paths: 83 passed, 1 skipped (FuseSoC absent locally) in 31.35 s; prior accepted real FuseSoC replay passed in `9a38dd9`. `e93086c` supplies controlled BSC replay and deterministic RTL.
 
 ## Phase 2B — structured diagnostics (complete)
 

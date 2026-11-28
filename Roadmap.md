@@ -4,8 +4,8 @@ Project-manager progress tracker: [Discover checklist](docs/project-progress-che
 
 **Project:** [ProcessorCI Discover](https://github.com/LSC-Unicamp/processor_ci_discover)  
 **Scope:** Discovery, validation, diagnostics, and generation of processor build configurations for the ProcessorCI suite and RV-Bench.  
-**Status:** Phase 1 validated; Phase 2 HDL report/diagnostic foundations consolidated, remaining gates open
-**Last revised:** 2026-11-26
+**Status:** Phase 1 validated; Phase 2A–2D complete, Phase 2E open
+**Last revised:** 2026-11-27
 
 ## 1. Purpose and direction
 
@@ -201,12 +201,12 @@ The agent runner may later be implemented with a chosen agent harness; **no Olla
 
 ### Phase 2 — Actionable diagnostics and reproducibility (**P1**)
 
-- [ ] Normalize common errors: missing module/entity, include/package, macro, order, parameter mismatch, unsupported construct, vendor IP, tool failure.
-- [ ] Attach exact failing command, error location, source context, candidate identity and suggested recovery class.
-- [ ] Produce a versioned `report.json` with complete attempt history and provenance.
-- [ ] Pin repository revisions and record HDL tools/generator versions.
-- [ ] Add resource bounds and explicit outcomes for timeout or interrupted builds.
-- [ ] Isolate executions of untrusted repository scripts/build systems.
+- [x] Normalize common errors: missing module/entity, include/package, macro, order, parameter mismatch, unsupported construct, vendor IP, tool failure.
+- [x] Attach exact failing command, error location, source context, candidate identity and suggested recovery class.
+- [x] Produce a versioned `report.json` with complete attempt history and provenance.
+- [x] Pin repository revisions and record HDL tools/generator versions.
+- [x] Add resource bounds and explicit outcomes for timeout or interrupted builds.
+- [x] Isolate executions of untrusted repository scripts/build systems.
 - [ ] Add stable CLI output modes and machine-readable exit codes.
 
 **Exit criteria:** Failed configs are reproducible and self-describing enough for an external repair workflow.
