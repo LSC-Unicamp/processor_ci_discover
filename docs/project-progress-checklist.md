@@ -85,12 +85,18 @@ Report model/schema support for optional preparation `isolation_mode` and the `b
 - [x] Emit exactly one schema-valid JSON object on stdout for every machine status, including tool failure; route progress and bounded diagnostics to stderr. The assembled subprocess checkpoint covered real validated fallback, no success, unavailable-tool blocked, and injected tool failure. `a869a8c`.
 - [x] Preserve legacy `Result:` output and 0/1 exits, check a schema-2.0 canonical config consumer, and verify failed reruns remove stale canonical/index entries. The focused CLI/context checkpoint passed 12 tests in 6.32 s; the unchanged report and config schemas remain separate. `a869a8c`.
 
-## Phase 3 — deterministic discovery (open; D3-A–H)
+## Phase 3 — deterministic discovery (prepared and frozen; D3-A–H)
 
-- [ ] Publish ranked candidate scores and evidence, while distinguishing CPU tops from SoC, test and FPGA wrappers. `D3-A/B`.
-- [ ] Handle duplicate declarations, parameterized and multi-target repositories without conflating candidates. `D3-C`.
-- [ ] Preserve dependency order; improve include, macro and language-version resolution; prefer trustworthy Bender/FuseSoC manifests with heuristic fallback and remove unverified global defines. `D3-D/E/F`.
-- [ ] Add inspection-only candidate listing and a pinned known-good/known-failing top-selection corpus. `D3-G/H`.
+The one-time [Phase 3 plan](phase3-implementation-plan.md) fixes the original eight-item scope, dependencies and finite acceptance.
+
+- [ ] D3-A — Publish deterministic ranked candidate score components, reasons and identities without changing validation outcomes; ready first.
+- [ ] D3-B — Classify CPU versus SoC/testbench/FPGA/peripheral tops from structural evidence; follows A.
+- [ ] D3-C — Keep duplicate names, targets and typed parameter bindings distinct; follows A, with shared DIS-02/CFG-01/02 typing pending.
+- [ ] D3-D — Preserve trustworthy source order and diagnose missing/cyclic dependencies and unsupported macros; follows E.
+- [ ] D3-E — Prefer safe ordered Bender/FuseSoC manifest proposals with explicit-target rules and heuristic fallback; ready after A integration to avoid shared-file overlap.
+- [ ] D3-F — Remove unverified global defines in strict mode while comparing labeled legacy effective inputs; follows D and CFG-02.
+- [ ] D3-G — List ranked candidates without compiler/generator execution or output mutation; follows A.
+- [ ] D3-H — Run the original pinned six-case top-selection corpus and compare ranking/elaboration rates to the pre-Phase-3 baseline; follows A/B.
 
 ## Phase 4 — unified language and generator behavior (open; D4-A–F)
 
