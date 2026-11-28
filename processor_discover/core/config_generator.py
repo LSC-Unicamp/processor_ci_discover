@@ -209,7 +209,8 @@ def _save_report_with_context(
         for record in ranking:
             record["top_file"] = _ranking_path(record["top_file"])
         requested = run_context.top_module_override
-        if requested and not any(record["top_module"] == requested for record in ranking):
+        if (requested and not any(record["top_module"] == requested for record in ranking)
+                and not any(candidate.top_module == requested for candidate in report.candidates)):
             ranking.append({"top_module": requested, "top_file": None,
                             "score": 0, "score_components": {},
                             "reasons": ["requested_top_not_found"],
@@ -1562,6 +1563,59 @@ def _remove_stale_core_output(config_path: str, repo_name: str) -> None:
                 )
 
 
+def _requested_top_file(repo_root: str, requested: Path) -> tuple[str | None, str | None]:
+    """Resolve an exact repository file selector without following an escape."""
+    root = Path(repo_root).resolve()
+    raw = str(requested)
+    if not raw or any(ord(char) < 32 for char in raw):
+        return None, "invalid --top-file: empty path or control character"
+    path = Path(raw)
+    if ".." in path.parts:
+        return None, "invalid --top-file: path escapes repository"
+    resolved = (path if path.is_absolute() else root / path).resolve()
+    if not resolved.is_relative_to(root):
+        return None, "invalid --top-file: path escapes repository"
+    if not resolved.is_file():
+        return None, "invalid --top-file: file does not exist"
+    return resolved.relative_to(root).as_posix(), None
+
+
+def _reject_top_selection(
+    *, context: RunContext, config_path: str, repo_name: str, url: str,
+    repo_root: str, message: str, declarations: list[str],
+    preparation_invocations: list[CandidateInvocationRecord] | None = None,
+    core_input_path: str | None = None,
+) -> None:
+    """Preserve distinct declaration evidence without launching an arbitrary top."""
+    _remove_stale_core_output(config_path, repo_name)
+    files = list(context.cache.get("source_plan", {}).get("effective_files", []))
+    reason = ("ambiguous_top" if message.startswith("ambiguous top")
+              else "invalid_top_file")
+    for declaration in declarations or [None]:
+        context.untried_candidates.append({
+            "top_module": context.top_module_override or "",
+            "top_file": declaration, "reason": reason,
+        })
+        context.candidates.append(CandidateResult(
+            top_module=context.top_module_override,
+            top_file=declaration,
+            roles=["requested"], status="failure", files=files,
+            build_context={"dependency_target": context.dependency_target},
+            errors=[message], repo_root=repo_root,
+        ))
+    report = build_discovery_report(
+        repo_name=repo_name, repository_url=url, candidates=context.candidates,
+        output_json=None, repo_root=repo_root,
+        preparation_invocations=preparation_invocations or [],
+        core_input_path=core_input_path,
+    )
+    report.stop_reason = context.stop_reason
+    report.untried_candidates = list(context.untried_candidates)
+    _save_report_with_context(
+        report, os.path.join(config_path, "discovery", repo_name), repo_name, context,
+    )
+
+
 def generate_processor_config(
     url: str,
     config_path: str,
@@ -1708,6 +1762,20 @@ def generate_processor_config(
             return {}
 
     run_context.repo_root = Path(destination_path)
+    if run_context.top_file_override is not None:
+        selected_file, selection_error = _requested_top_file(
+            destination_path, run_context.top_file_override,
+        )
+        if selection_error:
+            _reject_top_selection(
+                context=run_context, config_path=config_path, repo_name=repo_name,
+                url=url, repo_root=destination_path, message=selection_error,
+                declarations=[],
+            )
+            if not local_repo:
+                remove_repo(repo_name)
+            return {}
+        run_context.top_file_override = Path(selected_file)
     manifest_record, manifest_plan, skip_manager = _static_manifest_selection(
         destination_path, run_context.dependency_target)
     if manifest_record is not None:
@@ -2424,6 +2492,46 @@ def generate_processor_config(
 
     # Continue with HDL processing (existing code)
     modulename_list, modules = _extract_and_log_modules(files, destination_path)
+    if run_context.top_module_override:
+        requested = run_context.top_module_override
+        root = Path(destination_path).resolve()
+        declarations = sorted({
+            Path(path).resolve().relative_to(root).as_posix()
+            for name, path in modules if name == requested
+            and Path(path).resolve().is_relative_to(root)
+        })
+        selected = (run_context.top_file_override.as_posix()
+                    if run_context.top_file_override is not None else None)
+        selection_error = None
+        if selected is not None and selected not in declarations:
+            selection_error = f"--top-file does not declare requested top {requested!r}"
+        elif selected is None and len(declarations) > 1:
+            selection_error = f"ambiguous top {requested!r}: declared in {', '.join(declarations)}"
+        if selection_error:
+            _reject_top_selection(
+                context=run_context, config_path=config_path, repo_name=repo_name,
+                url=url, repo_root=destination_path, message=selection_error,
+                declarations=declarations if selected is None else [selected],
+                preparation_invocations=preparation_invocations,
+                core_input_path=core_input_path,
+            )
+            if not local_repo:
+                remove_repo(repo_name)
+            return {}
+        if selected is not None and len(declarations) > 1:
+            # The exact file selector chooses one declaration from this
+            # closure.  Never pass another definition of the same top to HDL.
+            excluded = set(declarations) - {selected}
+            files = [file for file in files
+                     if Path(file).resolve().relative_to(root).as_posix() not in excluded]
+            modules = [(name, path) for name, path in modules
+                       if not (name == requested and
+                               Path(path).resolve().relative_to(root).as_posix() in excluded)]
+            if run_context.cache.get("source_plan"):
+                run_context.cache["source_plan"]["effective_files"] = [
+                    file for file in run_context.cache["source_plan"]["effective_files"]
+                    if file not in excluded
+                ]
     run_context.module_files = [
         Path(
             os.path.relpath(file_path, destination_path)
