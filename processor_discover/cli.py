@@ -314,6 +314,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Select a dependency-manager target (for example a Bender target)",
     )
     parser.add_argument(
+        "--selected-bindings",
+        type=str,
+        help="JSON file with family, catalog, and selected_values; requires --top-module",
+    )
+    parser.add_argument(
         "--max-candidates",
         type=_positive_integer,
         default=3,
@@ -355,13 +360,20 @@ def main(argv: list[str] | None = None) -> int | None:
     args = parser.parse_args(argv)
 
     try:
+        selection = None
+        if args.selected_bindings:
+            selection = json.loads(Path(args.selected_bindings).read_text(encoding="utf-8"))
+            if not isinstance(selection, dict) or not all(
+                key in selection for key in ("family", "catalog", "selected_values")
+            ):
+                raise ValueError("selected-bindings requires family, catalog, selected_values")
         from processor_discover.core.config_generator import (
             generate_processor_config,
         )
         from processor_discover.core.api import RunContext
 
         run_context: RunContext | None = None
-        if args.output_mode != "legacy":
+        if args.output_mode != "legacy" or selection is not None:
             run_context = RunContext(
                 repo_root=Path("."),
                 max_candidates=args.max_candidates,
@@ -384,6 +396,9 @@ def main(argv: list[str] | None = None) -> int | None:
                     dependency_target=args.dependency_target,
                     max_candidates=args.max_candidates,
                     run_timeout=args.run_timeout,
+                    **({"selected_values": selection["selected_values"],
+                        "selection_family": selection["family"],
+                        "selection_catalog": selection["catalog"]} if selection else {}),
                 )
         else:
             config = generate_processor_config(
@@ -398,6 +413,9 @@ def main(argv: list[str] | None = None) -> int | None:
                 dependency_target=args.dependency_target,
                 max_candidates=args.max_candidates,
                 run_timeout=args.run_timeout,
+                **({"selected_values": selection["selected_values"],
+                    "selection_family": selection["family"],
+                    "selection_catalog": selection["catalog"]} if selection else {}),
             )
 
         # ---- Legacy mode: keep existing behaviour exactly ----
@@ -452,6 +470,12 @@ def main(argv: list[str] | None = None) -> int | None:
                 "stop_reason": "none",
                 "diagnostic_count": 0,
             }
+            if args.selected_bindings:
+                failure_result["input_error"] = {
+                    "code": getattr(e, "code", "invalid_selected_bindings"),
+                    "path": getattr(e, "path", "$.selected_bindings"),
+                    "message": str(e),
+                }
             if args.output_mode == "json":
                 print(json.dumps(failure_result, ensure_ascii=False))
             else:

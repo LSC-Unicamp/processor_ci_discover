@@ -629,6 +629,7 @@ class RunContext:
     top_module_override: Optional[str] = None
     top_file_override: Optional[Path] = None
     dependency_target: Optional[str] = None
+    selected_projection: Optional[Dict[str, Any]] = None
     maximize_attempts: int = 6
     dry_run: bool = False
     seed: Optional[str] = None

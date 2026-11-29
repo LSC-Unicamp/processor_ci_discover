@@ -1355,6 +1355,12 @@ def compile_incremental(
                     ordered_files,
                     repo_root,
                 )
+                if context and context.selected_projection is not None:
+                    if context.selected_projection["vhdl_generics"]:
+                        elab_cmd[1] = "-r"
+                        elab_cmd.extend(f"-g{name}={value}" for name, value in
+                                        context.selected_projection["vhdl_generics"].items())
+                        elab_cmd.append("--stop-time=0ns")
                 last_cmd = elab_cmd
                 effective_timeout = context.command_timeout(timeout) if context else timeout
                 if effective_timeout <= 0:
@@ -1413,6 +1419,12 @@ def compile_incremental(
                     elab_cmd = _build_elab_cmd(
                         top_entity, workdir, ghdl_extra_flags, work_library
                     )
+                    if context and context.selected_projection is not None:
+                        if context.selected_projection["vhdl_generics"]:
+                            elab_cmd[1] = "-r"
+                            elab_cmd.extend(f"-g{name}={value}" for name, value in
+                                            context.selected_projection["vhdl_generics"].items())
+                            elab_cmd.append("--stop-time=0ns")
                     last_cmd = elab_cmd
                     effective_timeout = context.command_timeout(timeout) if context else timeout
                     if effective_timeout <= 0:
@@ -2094,6 +2106,8 @@ def incremental_compilation(
             "dependency_target": context.dependency_target if context else None,
             "language_version": context.language_version if context else "08",
         }
+        if context and context.selected_projection is not None:
+            build_context["selected_binding"] = context.selected_projection
         identity_files = normalized_files
         attempt_key = candidate_identity(CandidateResult(
             top_module=candidate, top_file=top_entity_file, files=identity_files,

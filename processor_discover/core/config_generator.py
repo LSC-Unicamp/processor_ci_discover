@@ -946,6 +946,8 @@ def try_incremental_approach(
             "dependency_target": context.dependency_target if context else None,
             "language_version": language_version,
         }
+        if context and context.selected_projection is not None:
+            build_context["selected_binding"] = context.selected_projection
         attempt_key = candidate_identity(CandidateResult(
             top_module=top_module, top_file=top_module_file,
             files=list(final_files), include_dirs=list(final_includes),
@@ -1698,6 +1700,9 @@ def generate_processor_config(
     dependency_target: str | None = None,
     max_candidates: int = 3,
     run_timeout: float | None = None,
+    selected_values: dict | None = None,
+    selection_family: str | None = None,
+    selection_catalog: dict | None = None,
 ) -> dict:
     """
     Main function to generate a processor configuration.
@@ -1710,6 +1715,28 @@ def generate_processor_config(
         local_repo: Path to local repository (skips cloning if provided)
         max_candidates: Maximum number of distinct candidates to explore
     """
+    # Resolve caller choices before any clone, preparation, or HDL command.
+    if selected_values is not None:
+        import hashlib
+        try:
+            from processor_ci_configuration_contracts import project_selected_values
+        except ImportError as exc:
+            raise RuntimeError("selected bindings require processor_ci_configuration_contracts on PYTHONPATH") from exc
+        if not top_module_override:
+            raise ValueError("selected bindings require an explicit top_module_override")
+        projection = project_selected_values(
+            family=selection_family, selected_values=selected_values,
+            catalog=selection_catalog, original_top=top_module_override,
+        )
+        if projection["generator_inputs"]:
+            raise ValueError("private recipe selections require a supported generator adapter")
+        projection["catalog_sha256"] = hashlib.sha256(
+            json.dumps(selection_catalog, sort_keys=True, separators=(",", ":"),
+                       ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+        top_module_override = projection["top_module"]
+    else:
+        projection = None
     repo_name = core_name or _extract_repo_name(url)
     if core_name is None:
         existing_config = Path(config_path) / f"{repo_name}.json"
@@ -1763,6 +1790,7 @@ def generate_processor_config(
         )
         run_context.top_file_override = Path(top_file_override) if top_file_override else run_context.top_file_override
         run_context.dependency_target = dependency_target or run_context.dependency_target
+    run_context.selected_projection = projection
 
     run_context.report_path = None
     run_context.report_data = None
@@ -2787,6 +2815,10 @@ def generate_processor_config(
         verilator_flags.append("-DFPGA")
     if manifest_plan is not None:
         verilator_flags.extend(run_context.cache.get("bender_defines", []))
+    if projection is not None:
+        verilator_flags.extend(
+            f"-G{name}={value}" for name, value in projection["verilog_params"].items()
+        )
 
     final_files, final_include_dirs, last_log, top_module, is_simulable = (
         interactive_simulate_and_minimize(

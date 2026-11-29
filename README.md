@@ -8,6 +8,28 @@ suite.
 This repository is the standalone home for the config-discovery tool that was
 originally part of `processor_ci/config_generator.py`.
 
+## Selected build bindings
+
+Discovery accepts an opt-in `--selected-bindings path.json` alongside an explicit
+`--top-module`. The JSON object has `family`, `catalog`, and `selected_values`:
+
+```json
+{
+  "family": "my_family",
+  "catalog": {"parameters": [{"name": "WIDTH", "type": "int", "application": {"kind": "verilog_top_param", "target": "WIDTH"}}]},
+  "selected_values": {"WIDTH": 32}
+}
+```
+
+The caller supplies the existing family catalog unchanged. Only chosen values
+are projected; declaration defaults are never inferred. Verilog top parameters
+are passed as ordered `-G` arguments and VHDL generics to GHDL's zero-time
+elaboration run. Selected values and catalog digest enter candidate identity.
+Invalid selections fail before repository preparation. This opt-in path requires
+`processor_ci_configuration_contracts` to be importable (for a sibling source
+checkout, add its `src` directory to `PYTHONPATH`). Private recipe selections
+fail until a generator adapter is available.
+
 ## Repository Layout
 
 ```text
