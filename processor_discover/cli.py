@@ -337,6 +337,14 @@ def build_parser() -> argparse.ArgumentParser:
         default="legacy",
         help="Output mode: legacy (default), json (machine-readable stdout), text (human summary)",
     )
+    parser.add_argument(
+        "--define-mode", choices=["legacy", "strict"], default="legacy",
+        help="Preprocessor define policy (legacy default; strict is opt-in)",
+    )
+    parser.add_argument(
+        "--define", action="append", default=[], metavar="NAME[=VALUE]",
+        help="Explicit preprocessor define for strict mode; repeat to preserve order",
+    )
 
     return parser
 
@@ -358,6 +366,8 @@ def main(argv: list[str] | None = None) -> int | None:
 
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.define and args.define_mode != "strict":
+        parser.error("--define requires --define-mode strict")
 
     try:
         selection = None
@@ -396,6 +406,8 @@ def main(argv: list[str] | None = None) -> int | None:
                     dependency_target=args.dependency_target,
                     max_candidates=args.max_candidates,
                     run_timeout=args.run_timeout,
+                    define_mode=args.define_mode,
+                    explicit_defines=args.define,
                     **({"selected_values": selection["selected_values"],
                         "selection_family": selection["family"],
                         "selection_catalog": selection["catalog"]} if selection else {}),
@@ -413,6 +425,8 @@ def main(argv: list[str] | None = None) -> int | None:
                 dependency_target=args.dependency_target,
                 max_candidates=args.max_candidates,
                 run_timeout=args.run_timeout,
+                define_mode=args.define_mode,
+                explicit_defines=args.define,
                 **({"selected_values": selection["selected_values"],
                     "selection_family": selection["family"],
                     "selection_catalog": selection["catalog"]} if selection else {}),

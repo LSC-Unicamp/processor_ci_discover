@@ -114,6 +114,18 @@
           },
           "parameters": { "type": "object" },
           "build_context": { "type": "object" },
+          "define_evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["flag", "origin"],
+              "properties": {
+                "flag": {"type": "string"},
+                "origin": {"enum": ["frontend_default", "provisional_core_name", "verified_manifest", "legacy_flist", "explicit"]}
+              },
+              "additionalProperties": false
+            }
+          },
           "compile_command": {
             "oneOf": [
               { "type": "array", "items": { "type": "string" } },

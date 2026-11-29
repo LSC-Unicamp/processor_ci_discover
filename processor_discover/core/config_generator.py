@@ -103,6 +103,7 @@ from .preparation_execution import run_preparation_command
 from .preparation_isolation import ArtifactRejected, digest_preparation_artifact
 from .manifest_proposals import propose_manifest
 from .source_order import SourcePlan, order_sources
+from .define_policy import FRONTEND_DEFAULTS, define_record, parse_define
 
 
 def _static_manifest_selection(
@@ -962,6 +963,9 @@ def try_incremental_approach(
         }
         if context and context.selected_projection is not None:
             build_context["selected_binding"] = context.selected_projection
+        if context and context.cache.get("define_evidence"):
+            build_context["define_mode"] = context.cache["define_mode"]
+            build_context["define_evidence"] = context.cache["define_evidence"]
         attempt_key = candidate_identity(CandidateResult(
             top_module=top_module, top_file=top_module_file,
             files=list(final_files), include_dirs=list(final_includes),
@@ -1741,6 +1745,8 @@ def generate_processor_config(
     selected_values: dict | None = None,
     selection_family: str | None = None,
     selection_catalog: dict | None = None,
+    define_mode: str = "legacy",
+    explicit_defines: List[str] | None = None,
 ) -> dict:
     """
     Main function to generate a processor configuration.
@@ -1754,6 +1760,11 @@ def generate_processor_config(
         max_candidates: Maximum number of distinct candidates to explore
     """
     # Resolve caller choices before any clone, preparation, or HDL command.
+    if define_mode not in {"legacy", "strict"}:
+        raise ValueError("define_mode must be legacy or strict")
+    if explicit_defines and define_mode != "strict":
+        raise ValueError("explicit defines require strict define mode")
+    explicit_define_flags = [parse_define(raw) for raw in (explicit_defines or [])]
     if selected_values is not None:
         import hashlib
         try:
@@ -2848,11 +2859,35 @@ def generate_processor_config(
         "-Wno-SELRANGE",
     ]
 
-    # orv64: Define FPGA to use pre-synthesized .vm module implementations instead of missing DW IP
-    if "orv64" in repo_name.lower():
-        verilator_flags.append("-DFPGA")
-    if manifest_plan is not None:
-        verilator_flags.extend(run_context.cache.get("bender_defines", []))
+    define_evidence = [define_record(flag, "frontend_default")
+                       for flag in FRONTEND_DEFAULTS]
+    if define_mode == "legacy":
+        # Preserve the exact historical argv, including flist order and the
+        # core-name injection; its source is recorded as provisional.
+        if "orv64" in repo_name.lower():
+            verilator_flags.append("-DFPGA")
+            define_evidence.append(define_record("-DFPGA", "provisional_core_name"))
+        if manifest_plan is not None:
+            manifest_flags = list(run_context.cache.get("bender_defines", []))
+            verilator_flags.extend(manifest_flags)
+            verified = {"+define+" + name for name in manifest_plan.ordered_defines}
+            define_evidence.extend(define_record(flag, "verified_manifest" if flag in verified
+                                                 else "legacy_flist") for flag in manifest_flags)
+    else:
+        verilator_flags.extend(explicit_define_flags)
+        define_evidence.extend(define_record(flag, "explicit") for flag in explicit_define_flags)
+        if manifest_plan is not None:
+            manifest_flags = ["+define+" + parse_define(name)[2:]
+                              for name in manifest_plan.ordered_defines]
+            verilator_flags.extend(manifest_flags)
+            define_evidence.extend(define_record(flag, "verified_manifest")
+                                   for flag in manifest_flags)
+    run_context.cache["define_mode"] = define_mode
+    # The default legacy context remains byte-for-byte identity compatible.
+    run_context.cache["define_evidence"] = (
+        define_evidence if define_mode == "strict" or len(define_evidence) > len(FRONTEND_DEFAULTS)
+        else []
+    )
 
     final_files, final_include_dirs, last_log, top_module, is_simulable = (
         interactive_simulate_and_minimize(
@@ -3042,8 +3077,13 @@ def generate_processor_config(
             include_dirs=list(relative_include_dirs),
             extra_flags=list(output_json.get("extra_flags", [])),
             parameters={},
-            build_context=({"selected_binding": run_context.selected_projection}
-                           if run_context.selected_projection is not None else {}),
+            build_context={
+                **({"selected_binding": run_context.selected_projection}
+                   if run_context.selected_projection is not None else {}),
+                **({"define_mode": run_context.cache["define_mode"],
+                    "define_evidence": run_context.cache["define_evidence"]}
+                   if run_context.cache.get("define_evidence") else {}),
+            },
             compile_command="verilator --top-module " + top_module if top_module else "",
             exit_code=0 if fallback_succeeded else 1,
             errors=missing_inputs,
@@ -3131,6 +3171,9 @@ def generate_processor_config(
 
     # Save full discovery report
     try:
+        for candidate in run_context.candidates:
+            if any(inv.command == "verilator" and inv.argv for inv in candidate.invocations):
+                candidate.define_evidence = list(define_evidence)
         export_candidates(config_path, repo_name, url, language_version_out, run_context.candidates)
         report = build_discovery_report(
             repo_name=repo_name,

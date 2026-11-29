@@ -426,6 +426,7 @@ class CandidateResult:
     candidate_id: str = ""
     repo_root: Optional[str] = None
     diagnostics: List[DiagnosticRecord] = field(default_factory=list)
+    define_evidence: List[Dict[str, str]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not self.candidate_id:
@@ -446,7 +447,7 @@ class CandidateResult:
             ).hexdigest()
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        result = {
             "top_module": self.top_module,
             "top_file": self.top_file,
             "roles": self.roles,
@@ -466,6 +467,9 @@ class CandidateResult:
             "repo_root": self.repo_root,
             "diagnostics": [d.to_dict() for d in self.diagnostics],
         }
+        if self.define_evidence:
+            result["define_evidence"] = self.define_evidence
+        return result
 
 
 @dataclass
