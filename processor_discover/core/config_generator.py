@@ -229,6 +229,8 @@ def _save_report_with_context(
                     "dependency_target": run_context.dependency_target,
                     "language_version": run_context.cache.get("ranking_language_version"),
                 }
+                if run_context.selected_projection is not None:
+                    record["build_context"]["selected_binding"] = run_context.selected_projection
                 record["candidate_id"] = compute_candidate_id(
                     record["top_module"], record["top_file"], [], [], [], {},
                     record["build_context"], repo_root=str(run_context.repo_root))
@@ -624,7 +626,8 @@ def try_incremental_approach(
         top_module_override = context.top_module_override
 
     bender_files = context.cache.get("bender_files", []) if context else []
-    if bender_files and context and context.dependency_target and top_module_override:
+    if (bender_files and context and context.dependency_target and top_module_override
+            and context.selected_projection is None):
         manifest_files = []
         for file_path in bender_files:
             if os.path.isabs(file_path):
@@ -676,6 +679,11 @@ def try_incremental_approach(
         and top_module_override
     ):
         top_candidates = [top_module_override]
+    elif context is not None and context.selected_projection is not None:
+        # A selected value belongs to the requested top. A successful fallback
+        # without that binding cannot publish the requested build context.
+        top_candidates = [entry for entry in top_candidates
+                          if (entry[0] if isinstance(entry, tuple) else entry) == top_module_override]
 
     # A clean compile is not sufficient evidence that a module is a processor.
     # In particular, pipeline registers and functional units are intentionally
@@ -820,6 +828,8 @@ def try_incremental_approach(
                         include_dirs=[],
                         extra_flags=list(verilator_extra_flags or []),
                         parameters={},
+                        build_context=({"selected_binding": context.selected_projection}
+                                       if context.selected_projection is not None else {}),
                         compile_command="",
                         exit_code=None,
                         errors=[message],
@@ -903,6 +913,8 @@ def try_incremental_approach(
             context.candidates.append(CandidateResult(
                     top_module=top_module, top_file=top_module_file, roles=roles,
                     status="failure", files=[top_module_file], errors=[message], log_path=log_path,
+                    build_context=({"selected_binding": context.selected_projection}
+                                   if context.selected_projection is not None else {}),
                     repo_root=repo_root,
                     invocations=[
                         CandidateInvocationRecord(
@@ -922,20 +934,22 @@ def try_incremental_approach(
 
         invocations: list = []
 
+        candidate_flags = list(verilator_extra_flags or [
+            "-Wno-lint", "-Wno-fatal", "-Wno-style",
+            "-Wno-BLKANDNBLK", "-Wno-SYMRSVDWORD",
+        ])
+        if context and context.selected_projection is not None and top_module == top_module_override:
+            candidate_flags.extend(
+                f"-G{name}={value}"
+                for name, value in context.selected_projection["verilog_params"].items()
+            )
         rc, log, final_files, final_includes, _verilator_last_cmd = verilator_incremental(
             repo_root=repo_root,
             top_module=top_module,
             top_module_file=top_module_file,
             module_graph=module_graph,
             language_version=language_version,
-            extra_flags=verilator_extra_flags
-            or [
-                "-Wno-lint",
-                "-Wno-fatal",
-                "-Wno-style",
-                "-Wno-BLKANDNBLK",
-                "-Wno-SYMRSVDWORD",
-            ],
+            extra_flags=candidate_flags,
             max_iterations=context.maximize_attempts if context is not None else 20,
             timeout=timeout,
             context=context,
@@ -951,7 +965,7 @@ def try_incremental_approach(
         attempt_key = candidate_identity(CandidateResult(
             top_module=top_module, top_file=top_module_file,
             files=list(final_files), include_dirs=list(final_includes),
-            extra_flags=list(verilator_extra_flags or []), build_context=build_context,
+            extra_flags=candidate_flags, build_context=build_context,
         ))
         _existing_idx = next(
             (i for i, prior in enumerate(context.candidates) if candidate_identity(prior) == attempt_key),
@@ -997,7 +1011,7 @@ def try_incremental_approach(
                             status="compilation_success",
                             files=list(final_files),
                             include_dirs=list(final_includes),
-                            extra_flags=list(verilator_extra_flags or []),
+                            extra_flags=candidate_flags,
                             parameters={},
                             build_context=build_context,
                             compile_command=_verilator_last_cmd,
@@ -1064,7 +1078,7 @@ def try_incremental_approach(
                             status="inconclusive" if (context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted", "resource_limit"} or any(i.outcome in {"timeout", "unavailable", "interrupted", "output_limit", "resource_limit"} for i in invocations) or "[TIMEOUT]" in (log or "")) else "failure",
                             files=list(final_files),
                             include_dirs=list(final_includes),
-                            extra_flags=list(verilator_extra_flags or []),
+                            extra_flags=candidate_flags,
                             parameters={},
                             build_context=build_context,
                             compile_command=_verilator_last_cmd,
@@ -1286,6 +1300,8 @@ def interactive_simulate_and_minimize(
             c for c in candidates if c[0] != top_module_override
         ]
         candidates = (override_pairs or [(top_module_override, "")]) + remaining
+    if context is not None and context.selected_projection is not None:
+        candidates = [pair for pair in candidates if pair[0] == top_module_override]
     if (
         primary_top
         and not top_module_override
@@ -1460,6 +1476,24 @@ def interactive_simulate_and_minimize(
     else:
         # Fallback: if majority of candidates are VHDL, prefer GHDL
         prefer_ghdl = len(vhdl_candidates) >= len(verilog_candidates)
+
+    if context is not None and context.selected_projection is not None:
+        projection = context.selected_projection
+        mismatched = (projection["verilog_params"] if prefer_ghdl
+                      else projection["vhdl_generics"])
+        if mismatched:
+            frontend = "GHDL" if prefer_ghdl else "Verilator"
+            message = f"selected bindings do not apply to {frontend}: {', '.join(mismatched)}"
+            context.candidates.append(CandidateResult(
+                top_module=top_module_override, roles=["requested"],
+                status="failure", errors=[message], repo_root=repo_root,
+                build_context={"selected_binding": projection},
+                invocations=[CandidateInvocationRecord(
+                    command=frontend.lower(), argv=[], input_files=[], raw_log="",
+                    exit_code=None, outcome="skipped", reason=message,
+                )],
+            ))
+            return [], set(), message, top_module_override, False
 
     excluded_share = set()
 
@@ -1671,7 +1705,11 @@ def _reject_top_selection(
             top_module=context.top_module_override,
             top_file=declaration,
             roles=["requested"], status="failure", files=files,
-            build_context={"dependency_target": context.dependency_target},
+            build_context={
+                "dependency_target": context.dependency_target,
+                **({"selected_binding": context.selected_projection}
+                   if context.selected_projection is not None else {}),
+            },
             errors=[message], repo_root=repo_root,
         ))
     report = build_discovery_report(
@@ -2815,10 +2853,6 @@ def generate_processor_config(
         verilator_flags.append("-DFPGA")
     if manifest_plan is not None:
         verilator_flags.extend(run_context.cache.get("bender_defines", []))
-    if projection is not None:
-        verilator_flags.extend(
-            f"-G{name}={value}" for name, value in projection["verilog_params"].items()
-        )
 
     final_files, final_include_dirs, last_log, top_module, is_simulable = (
         interactive_simulate_and_minimize(
@@ -3008,6 +3042,8 @@ def generate_processor_config(
             include_dirs=list(relative_include_dirs),
             extra_flags=list(output_json.get("extra_flags", [])),
             parameters={},
+            build_context=({"selected_binding": run_context.selected_projection}
+                           if run_context.selected_projection is not None else {}),
             compile_command="verilator --top-module " + top_module if top_module else "",
             exit_code=0 if fallback_succeeded else 1,
             errors=missing_inputs,

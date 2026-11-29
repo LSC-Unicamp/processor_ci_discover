@@ -470,12 +470,6 @@ def main(argv: list[str] | None = None) -> int | None:
                 "stop_reason": "none",
                 "diagnostic_count": 0,
             }
-            if args.selected_bindings:
-                failure_result["input_error"] = {
-                    "code": getattr(e, "code", "invalid_selected_bindings"),
-                    "path": getattr(e, "path", "$.selected_bindings"),
-                    "message": str(e),
-                }
             if args.output_mode == "json":
                 print(json.dumps(failure_result, ensure_ascii=False))
             else:

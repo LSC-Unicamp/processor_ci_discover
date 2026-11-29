@@ -1,31 +1,96 @@
+"""Assembled opt-in selected-binding evidence using local HDL tools."""
+
+import json
+import shutil
+from pathlib import Path
+
+import jsonschema
 import pytest
 
-from processor_discover.core.api import compute_candidate_id
 from processor_discover.core.config_generator import generate_processor_config
-from processor_discover.runners.verilator_runner import _build_verilator_cmd
+
+pytest.importorskip("processor_ci_configuration_contracts")
+
+SCHEMA = Path(__file__).parents[1] / "schemas" / "report-schema-v1.json"
 
 
-def test_selected_binding_changes_id_and_preserves_command_order(tmp_path):
-    pytest.importorskip("processor_ci_configuration_contracts")
-    catalog = {"parameters": [
-        {"name": "WIDTH", "type": "int", "application": {"kind": "verilog_top_param", "target": "WIDTH"}},
-        {"name": "PIPE", "type": "bool", "application": {"kind": "verilog_top_param", "target": "PIPE"}},
-    ]}
-    from processor_ci_configuration_contracts import project_selected_values
-    first = project_selected_values(family="test", selected_values={"PIPE": True, "WIDTH": 8}, catalog=catalog, original_top="top")
-    second = project_selected_values(family="test", selected_values={"PIPE": False, "WIDTH": 8}, catalog=catalog, original_top="top")
-    ids = [compute_candidate_id("top", None, [], [], [], {}, {"selected_binding": p}) for p in (first, second)]
+def _run(repo, out, selected, catalog, top="CpuCore"):
+    config = generate_processor_config(
+        "https://example.invalid/demo", str(out), local_repo=str(repo),
+        top_module_override=top, selected_values=selected,
+        selection_family="cpu", selection_catalog=catalog,
+    )
+    report = json.loads((out / "discovery" / "demo" / "report.json").read_text())
+    jsonschema.validate(report, json.loads(SCHEMA.read_text()))
+    return config, report
+
+
+@pytest.mark.skipif(shutil.which("verilator") is None, reason="Verilator unavailable")
+def test_verilog_selected_value_changes_real_argv_and_candidate_id(tmp_path):
+    repo = tmp_path / "rtl"
+    repo.mkdir()
+    (repo / "CpuCore.sv").write_text(
+        "module CpuCore #(parameter int WIDTH = 8)();\n"
+        "  logic [WIDTH-1:0] data;\n"
+        "endmodule\n"
+    )
+    catalog = {"parameters": [{"name": "WIDTH", "type": "int",
+               "application": {"kind": "verilog_top_param", "target": "WIDTH"}}]}
+    results = [_run(repo, tmp_path / f"out{value}", {"WIDTH": value}, catalog)
+               for value in (8, 16)]
+    ids = []
+    for value, (config, report) in zip((8, 16), results):
+        assert config["is_simulable"] is True
+        assert len(report["candidates"]) == 1
+        candidate = report["candidates"][0]
+        assert candidate["status"] == "compilation_success"
+        assert candidate["build_context"]["selected_binding"]["selected_values"] == {"WIDTH": value}
+        assert candidate["extra_flags"][-1] == f"-GWIDTH={value}"
+        assert any(f"-GWIDTH={value}" in invocation["argv"]
+                   for invocation in candidate["invocations"] if invocation["argv"])
+        ids.append(candidate["candidate_id"])
     assert ids[0] != ids[1]
-    flags = [f"-G{k}={v}" for k, v in first["verilog_params"].items()]
-    cmd = _build_verilator_cmd(str(tmp_path), [], [], "top", extra_flags=flags)
-    assert cmd.index("-GPIPE=1") < cmd.index("-GWIDTH=8")
 
 
-def test_invalid_selection_fails_before_repo_access(tmp_path):
-    pytest.importorskip("processor_ci_configuration_contracts")
-    catalog = {"parameters": [{"name": "WIDTH", "type": "int", "application": {"kind": "verilog_top_param", "target": "WIDTH"}}]}
+@pytest.mark.skipif(shutil.which("ghdl") is None, reason="GHDL unavailable")
+def test_vhdl_selected_generic_is_executed_and_failure_is_not_published(tmp_path):
+    repo = tmp_path / "rtl"
+    repo.mkdir()
+    (repo / "CpuCore.vhd").write_text(
+        "entity CpuCore is generic (WIDTH : integer := 8); end CpuCore;\n"
+        "architecture rtl of CpuCore is begin\n"
+        "  process begin assert WIDTH = 8 report \"wrong WIDTH\" severity failure; wait; end process;\n"
+        "end rtl;\n"
+    )
+    catalog = {"parameters": [{"name": "WIDTH", "type": "int",
+               "application": {"kind": "vhdl_generic", "target": "WIDTH"}}]}
+    good, good_report = _run(repo, tmp_path / "good", {"WIDTH": 8}, catalog)
+    bad, bad_report = _run(repo, tmp_path / "bad", {"WIDTH": 16}, catalog)
+    assert good["is_simulable"] is True
+    assert any("-gWIDTH=8" in item["argv"] for item in good_report["candidates"][0]["invocations"])
+    assert bad["is_simulable"] is False
+    assert bad_report["candidates"][0]["status"] == "failure"
+    assert any("-gWIDTH=16" in item["argv"] for item in bad_report["candidates"][0]["invocations"])
+    assert not (tmp_path / "bad" / "demo.json").exists()
+
+
+def test_invalid_selected_value_fails_before_repo_or_config_access(tmp_path):
+    catalog = {"parameters": [{"name": "WIDTH", "type": "int",
+               "application": {"kind": "verilog_top_param", "target": "WIDTH"}}]}
     with pytest.raises(ValueError, match="unknown_parameter"):
-        generate_processor_config("https://invalid.example/repo", str(tmp_path), local_repo=str(tmp_path / "absent"),
-                                  top_module_override="top", selected_values={"UNKNOWN": 1},
-                                  selection_family="test", selection_catalog=catalog)
-    assert list(tmp_path.iterdir()) == []
+        _run(tmp_path / "missing", tmp_path / "out", {"UNKNOWN": 1}, catalog)
+    assert not (tmp_path / "out").exists()
+
+
+def test_binding_for_wrong_frontend_cannot_publish_config(tmp_path):
+    repo = tmp_path / "rtl"
+    repo.mkdir()
+    (repo / "CpuCore.sv").write_text("module CpuCore(); endmodule\n")
+    catalog = {"parameters": [{"name": "WIDTH", "type": "int",
+               "application": {"kind": "vhdl_generic", "target": "WIDTH"}}]}
+    config, report = _run(repo, tmp_path / "out", {"WIDTH": 8}, catalog)
+    assert not config or config["is_simulable"] is False
+    assert report["candidates"][0]["status"] == "failure"
+    assert "do not apply to Verilator" in report["candidates"][0]["errors"][0]
+    assert report["candidates"][0]["invocations"][0]["outcome"] == "skipped"
+    assert not (tmp_path / "out" / "demo.json").exists()

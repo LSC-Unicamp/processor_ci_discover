@@ -1180,6 +1180,21 @@ def _build_elab_cmd(
     return cmd
 
 
+def _selected_generic_cmd(
+    cmd: List[str], top_entity: str, context: RunContext | None,
+) -> List[str]:
+    """Validate selected generics on their requested top at simulation time zero."""
+    if (context is None or context.selected_projection is None
+            or top_entity != context.top_module_override):
+        return cmd
+    generics = context.selected_projection["vhdl_generics"]
+    if not generics:
+        return cmd
+    return ([cmd[0], "-r", *cmd[2:],
+             *(f"-g{name}={value}" for name, value in generics.items()),
+             "--stop-time=0ns"])
+
+
 def compile_incremental(
     repo_root: str,
     repo_name: str,
@@ -1355,12 +1370,7 @@ def compile_incremental(
                     ordered_files,
                     repo_root,
                 )
-                if context and context.selected_projection is not None:
-                    if context.selected_projection["vhdl_generics"]:
-                        elab_cmd[1] = "-r"
-                        elab_cmd.extend(f"-g{name}={value}" for name, value in
-                                        context.selected_projection["vhdl_generics"].items())
-                        elab_cmd.append("--stop-time=0ns")
+                elab_cmd = _selected_generic_cmd(elab_cmd, top_entity, context)
                 last_cmd = elab_cmd
                 effective_timeout = context.command_timeout(timeout) if context else timeout
                 if effective_timeout <= 0:
@@ -1419,12 +1429,7 @@ def compile_incremental(
                     elab_cmd = _build_elab_cmd(
                         top_entity, workdir, ghdl_extra_flags, work_library
                     )
-                    if context and context.selected_projection is not None:
-                        if context.selected_projection["vhdl_generics"]:
-                            elab_cmd[1] = "-r"
-                            elab_cmd.extend(f"-g{name}={value}" for name, value in
-                                            context.selected_projection["vhdl_generics"].items())
-                            elab_cmd.append("--stop-time=0ns")
+                    elab_cmd = _selected_generic_cmd(elab_cmd, top_entity, context)
                     last_cmd = elab_cmd
                     effective_timeout = context.command_timeout(timeout) if context else timeout
                     if effective_timeout <= 0:
@@ -2026,6 +2031,8 @@ def incremental_compilation(
                     context.candidates.append(CandidateResult(
                         top_module=candidate, roles=roles, status="failure",
                         errors=[message], log_path=log_path,
+                        build_context=({"selected_binding": context.selected_projection}
+                                       if context.selected_projection is not None else {}),
                         repo_root=repo_root,
                         invocations=list(candidate_invocations),
                     ))
@@ -2079,6 +2086,8 @@ def incremental_compilation(
                 context.candidates.append(CandidateResult(
                     top_module=candidate, top_file=top_entity_file, roles=roles,
                     status="failure", files=[top_entity_file], errors=[message], log_path=log_path,
+                    build_context=({"selected_binding": context.selected_projection}
+                                   if context.selected_projection is not None else {}),
                     repo_root=repo_root,
                     invocations=list(candidate_invocations),
                 ))
