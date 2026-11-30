@@ -1,9 +1,11 @@
 """Focused detached DIS-D draft checks against the neutral CFG-01 contract."""
 from copy import deepcopy
 import unittest
+import pytest
 
 from processor_discover.core.api import CandidateResult, DiscoveryReport
 from processor_discover.core.curated_core_draft import build_curated_core_draft
+pytest.importorskip("processor_ci_configuration_contracts")
 from processor_ci_configuration_contracts import load_core, project_selected_values
 
 
@@ -61,6 +63,7 @@ class DraftTests(unittest.TestCase):
         source = report.successful_candidate.source_sets
         source["simulation"] = {
             "include": [], "exclude": [],
+            "effective_files": list(reversed(source["files"])),
             "ordered_override": {"files": list(reversed(source["files"])),
                                  "reason": "reviewed order", "evidence_ref": "review:1",
                                  "review_target": "simulation"},
@@ -92,6 +95,19 @@ class DraftTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_curated_core_draft(report, **args, preparation_records=(
                 {"kind": "reviewed_patch", "value": {"path": "p.patch"}},))
+
+    def test_effective_sources_and_vhdl_library_must_have_evidence(self):
+        report, args = self.fixture("ibex")
+        report.successful_candidate.source_sets["simulation"]["effective_files"] = ["other.sv"]
+        with self.assertRaisesRegex(ValueError, "simulation resolution differs"):
+            build_curated_core_draft(report, **args)
+
+        report, args = self.fixture("ibex")
+        report.successful_candidate.source_sets["files"] = ["rtl/core.vhd"]
+        report.successful_candidate.source_sets["simulation"] = {
+            "exclude": [], "include": [], "effective_files": ["rtl/core.vhd"]}
+        with self.assertRaisesRegex(ValueError, "VHDL library"):
+            build_curated_core_draft(report, **args)
 
 
 if __name__ == "__main__":

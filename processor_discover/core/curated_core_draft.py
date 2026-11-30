@@ -29,7 +29,9 @@ def build_curated_core_draft(
     actual ``invocation_id``. Their value is the reviewed neutral payload.
     """
     try:
-        from processor_ci_configuration_contracts import load_core, project_selected_values
+        from processor_ci_configuration_contracts import (
+            load_core, project_selected_values, resolve_core_sources,
+        )
     except ImportError as exc:
         raise RuntimeError("neutral processor_ci_configuration_contracts dependency required") from exc
 
@@ -51,6 +53,11 @@ def build_curated_core_draft(
     proposed = candidate.get("source_sets")
     if not isinstance(proposed, dict) or proposed.get("status") != "proposed" or proposed.get("errors"):
         raise ValueError("proposed valid candidate source set required")
+    if not isinstance(proposed.get("files"), list) or not isinstance(proposed.get("source_files"), list):
+        raise ValueError("ordered base and authored source lists required")
+    if not isinstance(proposed.get("simulation"), dict) or not isinstance(
+            proposed["simulation"].get("effective_files"), list):
+        raise ValueError("effective simulation selection required")
     if not isinstance(candidate.get("top_module"), str) or not candidate["top_module"]:
         raise ValueError("validated top required")
     if not isinstance(selected_values, dict):
@@ -127,5 +134,21 @@ def build_curated_core_draft(
     if preparation:
         draft["preparation"] = preparation
     load_core(draft, config_key=config_key)
+    if resolve_core_sources(draft, stage="normal")["rtl_files"] != proposed["files"]:
+        raise ValueError("neutral base source resolution differs from candidate")
+    resolved = resolve_core_sources(draft, stage="simulation")
+    if resolved["rtl_files"] != simulation["effective_files"]:
+        raise ValueError("neutral simulation resolution differs from candidate")
+    # An absent VHDL library in a report is unknown evidence. The neutral
+    # resolver's default `work` must not silently turn it into a reviewed job.
+    language_evidence = {item["path"]: item for item in proposed.get("file_languages", [])
+                         if isinstance(item, dict) and isinstance(item.get("path"), str)}
+    for path in proposed["files"]:
+        if path.lower().endswith((".vhd", ".vhdl")):
+            item = language_evidence.get(path, {})
+            library = item.get("library")
+            if item.get("language") != "vhdl" or not library or \
+                    resolved["vhdl_libraries"].get(path) != library:
+                raise ValueError("unreviewed or mismatched VHDL library")
     return {"draft": draft, "report_id": snapshot["report_id"],
             "candidate_id": candidate["candidate_id"]}
