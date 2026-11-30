@@ -93,6 +93,8 @@ def test_opt_in_binding_is_reported_by_generator_and_invalid_override_cannot_pub
     good_out, good = run("good", {"pkg.vhd": "special"})
     candidate = good["candidates"][0]
     assert good["final_status"] == "success" and (good_out / "demo.json").is_file()
+    assert good["source_plan"]["effective_files"] == ["pkg.vhd", "top.vhd"]
+    assert good["source_plan"]["source_origin"] == "caller_vhdl_source_contract"
     assert candidate["build_context"]["vhdl_binding"]["libraries"] == {
         "pkg.vhd": "special", "top.vhd": "work"}
     assert candidate["source_sets"]["vhdl"] == {

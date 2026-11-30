@@ -2967,6 +2967,26 @@ def generate_processor_config(
     if manifest_plan is not None:
         source_plan = manifest_plan
         include_dirs = set(manifest_plan.ordered_include_dirs)
+    elif run_context.cache.get("vhdl_source_contract") is not None:
+        # A caller-reviewed VHDL closure is fixed before extraction and HDL
+        # execution. The bound GHDL adapter resolves the same neutral input
+        # again against the chosen top, including per-file libraries.
+        try:
+            from processor_ci_configuration_contracts import resolve_core_sources
+            selected = resolve_core_sources(
+                run_context.cache["vhdl_source_contract"], stage="normal",
+                source_root=Path(destination_path),
+            )
+        except (ImportError, ValueError):
+            # Preserve the existing bound adapter's unavailable/invalid
+            # candidate evidence; it still cannot run or publish on failure.
+            source_plan = None
+        else:
+            source_plan = order_sources(
+                destination_path, selected["rtl_files"],
+                trust_manifest_order=True, include_dirs=selected["include_dirs"],
+            )
+            include_dirs = set(selected["include_dirs"])
     elif files and not deps_fetched:
         relative_files = sorted({os.path.relpath(path, destination_path) if os.path.isabs(path)
                                  else path for path in files})
@@ -2976,6 +2996,11 @@ def generate_processor_config(
         source_plan = None
     if source_plan is not None:
         run_context.cache["source_plan"] = _source_plan_record(source_plan)
+        if run_context.cache.get("vhdl_source_contract") is not None and manifest_plan is None:
+            run_context.cache["source_plan"]["source_origin"] = "caller_vhdl_source_contract"
+            requested_revision = run_context.cache["vhdl_source_contract"].get("source_revision")
+            if requested_revision is not None:
+                run_context.cache["source_plan"]["requested_source_revision"] = requested_revision
         if manifest_plan is not None:
             target_language = classify_target_closure(
                 destination_path, run_context.dependency_target or "manifest",
