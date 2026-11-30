@@ -61,9 +61,34 @@ The single all-202 checkpoint command was:
 Result: 202 selected; 200 projection-equal; two blocked. `NOEL-V` and `ReonV`
 both raise `unsupported_legacy_entry at $.files: Wrapper source selection
 expects path strings` in the accepted neutral adapter because their `files`
-contain library-tagged objects. No differences were marked intentional. Main
-CFG-02 review must decide how to represent these two cases and review any
-effective differences once their projections run. Final Wrapper validation
+contain library-tagged objects. No differences were marked intentional. Main's
+later library-object decision reviewed these as Wrapper-specific blockers;
+remaining effective differences still require review. Final Wrapper validation
 argv, Inspector generated Makefile/argv, NTV bundle, Perf synthesis argv, and
 RV-Bench frontend argv remain blockers for 5A acceptance. Schema 2.0 and
 partner repos are unchanged.
+
+## Independent current-consumer call boundaries (2026-11-30)
+
+Main's `coordination/discover-phase5a-library-object-decision.md` has now
+reviewed NOEL-V and ReonV as Wrapper-specific `unsupported_legacy_entry`
+blockers. Their raw ordered `{file,library}` entries remain intact for
+RV-Bench. The 200 equal cases cover bounded neutral/native fields only.
+
+The following read-only partner tests exercise actual consumer code. `Equal`
+applies only to named fixture inputs at the captured stage; it does not mean
+that the corresponding pinned config has an equal final job. No effective
+input difference was reviewed as an intentional migration change.
+
+| Consumer and evidence | Captured effective input and disposition | Gap |
+| --- | --- | --- |
+| Wrapper `wrapper-foundation/tests/test_main_vhdl_call_capture.py`, `test_pinned_neorv32_library_gate.py`; `PYTHONPATH=. python -m pytest -q tests/test_main_vhdl_call_capture.py tests/test_pinned_neorv32_library_gate.py` (4 passed) | Pinned neorv32 `main._build_wrapper` passes 20 ordered resolved `files`, empty simulation flags, `second_memory=True`, `is_vhdl=True`, `vhdl_work_library=neorv32`, and no generic argument to `simulate_to_check`. Mocked final GHDL `-i --std=08 --work=neorv32` receives those 20 paths in order; harness `-i/-m/-r` uses `work`. **Equal** to pinned selected paths/work library at this stage. Executable gate rejects missing `HART_ID` and `NUM_HW_TRIGGERS` before final simulation and runs a disposable overlay with explicit choices. A separate generic fixture captures `-frelaxed-rules` and `WIDTH/ENABLE` in the generated entity. | Mocked argv covers one pinned config; NOEL-V/ReonV final Wrapper jobs are **consumer-specific blocked**. The CFG-02 five-case capture is pre-discovery only. |
+| Inspector `processor_ci_inspector/tests/test_native_vhdl_makefile.py`, `test_named_parameters.py`; `python -m pytest -q tests/test_native_vhdl_makefile.py tests/test_named_parameters.py` (passed) | A fixture emits `SIM = nvc`, `EXTRA_ARGS = --std=2008`, and drops `-fsynopsys`. A library-object fixture emits `VHDL_LIB_ORDER = grlib gaisler` for `93c` and rejects incomplete order. Mocked GHDL elaborate/synthesize calls place `-gRV32E=true` before `core_top`. These are **equal** to their fixture inputs, with the flag translation an observed consumer behavior. | Pinned current-core Makefile and final simulator argv **unavailable**; fixture results do not establish full null/default precedence. |
+| NTV `RV-Bench/tests/test_ntv_bundle.py`, `test_models.py`; `PYTHONPATH=src python -m pytest -q tests/test_models.py tests/test_ntv_bundle.py tests/test_synthesis_vhdl_converter.py` (19 passed) | Executable tests establish work/overlay Makefile and register-file precedence, curated native VHDL Makefile choice, and explicit missing/ambiguous bundle errors. `CoreConfig.all_files` selects truthy `sim_files` else `files` and converts library objects to ordered paths. **Equal** for those fixture selection rules. | Pinned NTV prepared bundle and frontend argv **unavailable**. The config-derived `ntv_source_job` is not a final-job capture. |
+| Perf `processor_ci_perf/tests/test_rvbench_contract.py`; `python -m pytest -q tests/test_rvbench_contract.py` (30 passed) | Executable generated-file assertions cover ASIC filelist and `DEPTH=16` top parameter; FPGA Tcl retains `/src/a.sv`, `/src/b.sv` order, `top=core`, includes, defines, and named `chparam`/`-G` parameters. **Equal** to fixture inputs at generated-job stage. | Pinned ASIC/FPGA generated jobs and synthesis subprocess argv **unavailable**. |
+| RV-Bench native GHDL `src/rv_bench/builtin_tools/synthesis/vhdl.py:107-145`; direct `PYTHONPATH=src python` mocked `convert_vhdl_to_verilog` call | **Executable fixture capture:** ordered `pkg.vhd` then `cpu.vhd` produced `ghdl -a --std=08 --work=grlib ... pkg.vhd`, then `ghdl -a --std=08 --work=cpu ... cpu.vhd`; synthesis used `ghdl --synth --out=verilog --std=08 --work=cpu ... top`. This is **equal** to the synthetic raw ordered path-library pairs. Existing `tests/test_named_core_parameters.py:test_synthesis_respects_declared_vhdl_libraries` statically asserts the reverse order fixture. | Named-parameter module **unavailable** locally: collection failed because `elftools` is missing. Pinned NOEL-V/ReonV actual GHDL argv **unavailable**. |
+
+Original 5A acceptance remains blocked: two reviewed Wrapper object entries
+cannot produce its final job, and independent pinned effective-job/argv
+coverage for every consumer field and all 202 cases is absent. The fixture
+results do not extend the 200 bounded equal projections to full jobs.
