@@ -1,12 +1,16 @@
 """Output helpers for generated processor discovery configs."""
 
 import hashlib
+import json
+import os
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 from ..core.api import DiscoveryReport
 from ..core.default_provenance import build_provenance_report, property_records_to_dict
+from ..core.wrapper_handoff import build_handoff_reference, verify_handoff_reference
 
 _CHUNK_SIZE = 1 << 20  # 1 MiB
 
@@ -276,15 +280,18 @@ def save_discovery_report(
 
     Returns the path to the written report file.
     """
-    import json
-    import os
-
     try:
         import jsonschema
     except ImportError:
         jsonschema = None  # optional – only needed for validation
 
     data = report.to_dict()
+    # The report identity is computed before this additive reference is attached.
+    handoff = build_handoff_reference(data).to_dict()
+    if not verify_handoff_reference(handoff):
+        raise ValueError("Could not save discovery report: invalid handoff digest")
+    handoff_name = f"handoff-{handoff['digest']}.json"
+    data["wrapper_handoff"] = {"path": handoff_name, "digest": handoff["digest"]}
 
     if jsonschema is not None:
         schema_path = os.path.join(
@@ -303,8 +310,30 @@ def save_discovery_report(
 
     os.makedirs(output_dir, exist_ok=True)
     report_path = os.path.join(output_dir, "report.json")
-    with open(report_path, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, indent=4, default=str)
+
+    def publish(path: str, value: dict) -> None:
+        fd, temporary = tempfile.mkstemp(prefix=".discover-", suffix=".json", dir=output_dir)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(value, fh, indent=4, default=str)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(temporary, path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+
+    handoff_path = os.path.join(output_dir, handoff_name)
+    if os.path.islink(handoff_path):
+        raise ValueError("Could not save discovery report: handoff path is a symlink")
+    if os.path.exists(handoff_path):
+        with open(handoff_path, encoding="utf-8") as fh:
+            existing = json.load(fh)
+        if existing != handoff or not verify_handoff_reference(existing):
+            raise ValueError("Could not save discovery report: existing handoff differs")
+    else:
+        publish(handoff_path, handoff)
+    publish(report_path, data)
     return report_path
 
 

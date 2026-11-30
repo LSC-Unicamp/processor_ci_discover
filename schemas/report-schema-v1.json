@@ -7,6 +7,15 @@
   "properties": {
     "report_kind": {"const": "discovery"},
     "report_id": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "wrapper_handoff": {
+      "type": "object",
+      "required": ["path", "digest"],
+      "additionalProperties": false,
+      "properties": {
+        "path": {"type": "string", "pattern": "^handoff-[0-9a-f]{64}\\.json$"},
+        "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
     "producer": {"const": "processor_discover"},
     "producer_version": {"type": "string"},
     "final_status": {"enum": ["success", "no_success", "blocked"]},
