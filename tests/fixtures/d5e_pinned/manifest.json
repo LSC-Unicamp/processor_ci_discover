@@ -75,9 +75,6 @@
         "rtl/ibex_top.sv": "4ac2430fa4467bf9be66afc90465240c216f36d0158ec6d0f7064bb36d9a200e"
       },
       "missing_sources": [],
-      "checkout_status": [
-        "?? obj_dir/"
-      ],
       "expected_top": "ibex_top",
       "expected_candidates": null,
       "expected_report": null,
@@ -114,7 +111,6 @@
         "rtl/core/neorv32_cpu.vhd": "2a87a5b55fad502828ba0d20e27629890c9814681223922d9ff1f04b1f3f8ee0"
       },
       "missing_sources": [],
-      "checkout_status": [],
       "expected_top": "neorv32_cpu",
       "expected_candidates": [
         {
@@ -499,7 +495,6 @@
       "missing_sources": [
         "VexRiscv.v"
       ],
-      "checkout_status": [],
       "expected_top": "VexRiscv",
       "expected_candidates": null,
       "expected_report": null,
@@ -740,7 +735,6 @@
         "piton/design/chip/tile/ariane/corev_apu/src/axi_riscv_atomics/src/axi_riscv_lrsc_wrap.sv": "25803c90f2a598c4c1ac9ab3790719324f1a4120f6650a0b4cddb1c6277de2f1"
       },
       "missing_sources": [],
-      "checkout_status": [],
       "expected_top": "ariane",
       "expected_candidates": null,
       "expected_report": null,
@@ -759,7 +753,6 @@
         "source/gpc_4t/rtl/core_4t.sv": "059d843662821a03579808286b3da38fa870b81e6862def3a651a9b5794f23b3"
       },
       "missing_sources": [],
-      "checkout_status": [],
       "expected_top": "core_4t",
       "expected_candidates": [
         {

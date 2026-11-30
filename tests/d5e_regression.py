@@ -24,9 +24,12 @@ def percentile95(values: list[float]) -> float:
     return ordered[max(0, (95 * len(values) + 99) // 100 - 1)]
 
 
-def compare(case: dict, report: dict) -> list[str]:
+def compare(case: dict, report: dict | None, config: dict | None = None,
+            canonical_exists: bool = False) -> list[str]:
     """Only pinned expectations may declare an outcome correct."""
     problems = []
+    if not isinstance(report, dict):
+        return ['incomplete_report']
     candidates = report.get('candidates')
     ranking = report.get('ranking')
     if not isinstance(candidates, list) or not isinstance(ranking, list):
@@ -50,6 +53,17 @@ def compare(case: dict, report: dict) -> list[str]:
     validated = [row for row in candidates if row.get('status') == 'compilation_success']
     if not any(row.get('top_module') == wanted_top for row in validated):
         problems.append('correct_top_not_elaborated')
+    if case['expected_report'].get('final_status') == 'success':
+        selected = report.get('successful_candidate')
+        if not isinstance(selected, dict) or selected.get('top_module') != wanted_top:
+            problems.append('wrong_or_missing_selected_top')
+        if not canonical_exists or not isinstance(config, dict) or (
+            config.get('schema_version') != '2.0' or
+            config.get('is_simulable') is not True or
+            config.get('top_module') != wanted_top or
+            not config.get('sim_files')
+        ):
+            problems.append('missing_or_invalid_canonical_config')
     false_positives = [row.get('top_module') for row in validated if row.get('top_module') != wanted_top]
     if false_positives != case['expected_false_positives']:
         problems.append('false_positive_mismatch')
@@ -75,9 +89,11 @@ def inspect(case: dict, root: Path, versions: dict) -> list[str]:
         result = subprocess.run(['git', '-C', str(repo), 'rev-parse', suffix], capture_output=True, text=True)
         if result.returncode or result.stdout.strip() != expected:
             problems.append('revision_or_tree_changed:' + suffix)
-    status = subprocess.run(['git', '-C', str(repo), 'status', '--porcelain', '--untracked-files=normal'], capture_output=True, text=True)
-    if status.stdout.splitlines() != case['checkout_status']:
-        problems.append('checkout_status_changed')
+    # The fixture runs from git archive; untracked local build outputs such as
+    # obj_dir do not enter it. Tracked edits, however, invalidate the pin.
+    status = subprocess.run(['git', '-C', str(repo), 'status', '--porcelain', '--untracked-files=no'], capture_output=True, text=True)
+    if status.returncode or status.stdout.splitlines():
+        problems.append('tracked_checkout_dirty')
     binary = shutil.which(case['required_tool'])
     if binary is None:
         problems.append('tool_unavailable:' + case['required_tool'])
@@ -107,12 +123,17 @@ def run_case(case: dict, root: Path) -> dict:
                 generate_processor_config('local://'+case['id'], str(output), local_repo=str(work),
                                           core_name=case['id'], context=context, max_candidates=3)
             report = json.loads(Path(context.report_path).read_text()) if context.report_path else None
+            canonical_path = output / (case['id'] + '.json')
+            canonical_exists = canonical_path.is_file()
+            config = json.loads(canonical_path.read_text()) if canonical_exists else None
             error = None
         except Exception as exc:
-            report, error = None, type(exc).__name__ + ': ' + str(exc)
+            report, config, canonical_exists = None, None, False
+            error = type(exc).__name__ + ': ' + str(exc)
         finally:
             shutil.rmtree(output, ignore_errors=True)
-        return {'seconds': time.perf_counter()-start, 'report': report, 'error': error}
+        return {'seconds': time.perf_counter()-start, 'report': report,
+                'config': config, 'canonical_exists': canonical_exists, 'error': error}
 
 
 def execute(manifest: dict, root: Path, selected: set[str]) -> dict:
@@ -128,7 +149,8 @@ def execute(manifest: dict, root: Path, selected: set[str]) -> dict:
             results.append({'id': case['id'], 'status': 'blocked', 'reasons': ['generated_rtl_unavailable']})
             continue
         run = run_case(case, root)
-        reasons = ['execution_error:' + run['error']] if run['error'] else compare(case, run['report'])
+        reasons = ['execution_error:' + run['error']] if run['error'] else compare(
+            case, run['report'], run['config'], run['canonical_exists'])
         results.append({'id': case['id'], 'status': 'blocked' if reasons else 'pass',
                         'reasons': reasons, 'seconds': run['seconds'], 'report': run['report']})
     times = [row['seconds'] for row in results if 'seconds' in row]

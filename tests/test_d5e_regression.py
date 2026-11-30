@@ -15,19 +15,26 @@ def test_pins_are_real_and_local():
         assert len(case['config_sha256']) == 64
         assert all(len(value) == 64 for value in case['source_sha256'].values())
         assert inspect(case, ROOT, M['tool_versions']) == []
-    assert M['cases'][0]['checkout_status'] == ['?? obj_dir/']
     assert M['cases'][2]['missing_sources'] == ['VexRiscv.v']
 
 
 def test_comparator_rejects_false_positive_and_input_change():
     case = next(c for c in M['cases'] if c['id'] == 'riscv-multi-core-lotr')
-    report = {'candidates': case['expected_candidates'], 'ranking': case['expected_ranking'], **case['expected_report']}
-    assert compare(case, report) == []
+    report = {'candidates': case['expected_candidates'], 'ranking': case['expected_ranking'],
+              'successful_candidate': {'top_module': case['expected_top']}, **case['expected_report']}
+    config = {'schema_version': '2.0', 'is_simulable': True,
+              'top_module': case['expected_top'], 'sim_files': ['core_4t.sv']}
+    assert compare(case, report, config, True) == []
+    assert compare(case, None, config, True) == ['incomplete_report']
+    assert 'missing_or_invalid_canonical_config' in compare(case, report)
+    report['successful_candidate'] = {'top_module': 'vga_mem'}
+    assert 'wrong_or_missing_selected_top' in compare(case, report, config, True)
+    report['successful_candidate'] = {'top_module': case['expected_top']}
     report['candidates'] = [dict(row) for row in report['candidates']]
     report['candidates'][1]['status'] = 'failure'
-    assert 'false_positive_mismatch' in compare(case, report)
+    assert 'false_positive_mismatch' in compare(case, report, config, True)
     report['candidates'][1]['status'] = 'compilation_success'
     report['core_input_digest'] = 'changed'
     changed = dict(case, expected_report={**case['expected_report'], 'core_input_digest': 'pinned'})
-    assert 'report_core_input_digest_mismatch' in compare(changed, report)
+    assert 'report_core_input_digest_mismatch' in compare(changed, report, config, True)
     assert percentile95([1, 2, 3]) == 3
