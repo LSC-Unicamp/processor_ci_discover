@@ -156,7 +156,7 @@ def _static_manifest_selection(
         {"code": item.code, "path": item.path, "details": item.details}
         for item in plan.diagnostics
     ]
-    fatal = {"path_escape", "missing_source_file", "missing_include", "missing_include_dir",
+    fatal = {"duplicate_path", "path_escape", "missing_source_file", "missing_include", "missing_include_dir",
              "unreadable_source", "cycle_detected", "ambiguous_package"}
     problems = [item for item in plan.diagnostics if item.code in fatal]
     if problems:
@@ -194,7 +194,26 @@ def _save_report_with_context(
     import json as _json
 
     try:
-        from .api import compute_candidate_id
+        from .api import compute_candidate_id, propose_source_sets
+        lineage = report.generated_lineage or {}
+        generated = ([item["path"] for item in lineage.get("generated_files", [])]
+                     if not lineage.get("errors") and all(
+                         edge.get("outcome") == "success" for edge in lineage.get("edges", []))
+                     else [])
+        authored = [item["path"] for item in lineage.get("authored_sources", [])]
+        manifest = report.manifest_selection or run_context.cache.get("manifest_selection") or {}
+        planned = manifest.get("effective_files", []) if manifest.get("status") == "supported" else []
+        for candidate in report.candidates:
+            if candidate.source_sets is not None:
+                continue
+            # A verified generator's authored inputs are provenance only; its
+            # emitted RTL is the candidate's base closure.
+            base = generated if generated else (planned or candidate.files)
+            simulation = generated if generated else candidate.files
+            candidate.source_sets = propose_source_sets(
+                str(run_context.repo_root), list(base), source_files=authored,
+                simulation_files=list(simulation), generated_files=generated,
+            )
         ranking = [dict(record) for record in run_context.cache.get("ranking", [])]
         repo_root = Path(run_context.repo_root).resolve()
 
@@ -2832,7 +2851,7 @@ def generate_processor_config(
                 if not local_repo:
                     remove_repo(repo_name)
                 return {}
-        fatal_codes = {"path_escape", "missing_source_file", "missing_include",
+        fatal_codes = {"duplicate_path", "path_escape", "missing_source_file", "missing_include",
                        "missing_include_dir", "unreadable_source", "cycle_detected",
                        "ambiguous_package"}
         fatal = [item for item in source_plan.diagnostics if item.code in fatal_codes]

@@ -120,6 +120,28 @@
             "type": "array",
             "items": { "type": "string" }
           },
+          "source_sets": {
+            "type": ["object", "null"],
+            "required": ["status", "files", "source_files", "simulation", "file_languages", "vhdl", "errors", "publication_gate"],
+            "properties": {
+              "status": {"enum": ["proposed", "invalid"]},
+              "files": {"type": "array", "items": {"type": "string"}},
+              "source_files": {"type": "array", "items": {"type": "string"}},
+              "simulation": {"type": "object", "required": ["exclude", "include", "effective_files"], "properties": {
+                "exclude": {"type": "array", "items": {"type": "string"}},
+                "include": {"type": "array", "items": {"type": "string"}},
+                "effective_files": {"type": "array", "items": {"type": "string"}}
+              }},
+              "file_languages": {"type": "array", "items": {"type": "object", "required": ["path", "language", "library"], "properties": {
+                "path": {"type": "string"}, "language": {"enum": ["verilog", "systemverilog", "vhdl", null]}, "library": {"type": ["string", "null"]}
+              }}},
+              "vhdl": {"type": "object", "required": ["default_library", "library_overrides"], "properties": {
+                "default_library": {"type": "string"}, "library_overrides": {"type": "object", "additionalProperties": {"type": "string"}}
+              }},
+              "errors": {"type": "array", "items": {"type": "string"}},
+              "publication_gate": {"const": "CFG-02 effective-job comparison"}
+            }
+          },
           "include_dirs": {
             "type": "array",
             "items": { "type": "string" }

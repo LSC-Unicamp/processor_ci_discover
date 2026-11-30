@@ -379,6 +379,85 @@ class DiagnosticRecord:
         }
 
 
+def propose_source_sets(repo_root: str, files: List[str], *,
+                        source_files: Optional[List[str]] = None,
+                        simulation_files: Optional[List[str]] = None,
+                        default_library: Optional[str] = None,
+                        library_overrides: Optional[Dict[str, str]] = None,
+                        generated_files: Optional[List[str]] = None,
+                        simulation_exclude: Optional[List[str]] = None,
+                        simulation_include: Optional[List[str]] = None) -> Dict[str, Any]:
+    """Candidate-only ordered source proposal; never an operational config.
+
+    Generated paths are trusted only after the caller verified lineage. All
+    other paths must exist inside the pinned checkout.
+    """
+    root = Path(repo_root).resolve()
+    errors: List[str] = []
+    generated = set(generated_files or [])
+
+    def checked(values: List[str], role: str) -> List[str]:
+        result: List[str] = []
+        for value in values:
+            if not isinstance(value, str) or not value or "\\" in value or any(ord(c) < 32 for c in value):
+                errors.append(f"invalid_{role}: {value!r}")
+                continue
+            path = Path(value)
+            resolved = (root / path).resolve()
+            if not resolved.is_relative_to(root):
+                errors.append(f"path_escape_{role}: {value!r}")
+                continue
+            relative = resolved.relative_to(root).as_posix()
+            if relative in result:
+                errors.append(f"duplicate_{role}: {relative}")
+            elif not resolved.is_file() and relative not in generated:
+                errors.append(f"missing_{role}: {relative}")
+            else:
+                result.append(relative)
+        return result
+
+    base = checked(files, "base")
+    authored = checked(source_files or [], "authored")
+    simulation = checked(simulation_files if simulation_files is not None else files, "simulation")
+    excluded = (checked(simulation_exclude, "simulation_exclude") if simulation_exclude is not None
+                else [path for path in base if path not in simulation])
+    included = (checked(simulation_include, "simulation_include") if simulation_include is not None
+                else [path for path in simulation if path not in base])
+    for path in excluded:
+        if path not in base:
+            errors.append(f"unknown_simulation_exclusion: {path}")
+    for path in included:
+        if path in base:
+            errors.append(f"duplicate_simulation_inclusion: {path}")
+    effective = [path for path in base if path not in excluded] + included
+    if effective != simulation:
+        errors.append("simulation_order_unrepresentable: exact exclusion then ordered inclusion changes order")
+    overrides = library_overrides or {}
+    for path in overrides:
+        if path not in base or Path(path).suffix.lower() not in {".vhd", ".vhdl"}:
+            errors.append(f"invalid_vhdl_library_override: {path}")
+    languages = {".sv": "systemverilog", ".svh": "systemverilog",
+                 ".v": "verilog", ".vh": "verilog",
+                 ".vhd": "vhdl", ".vhdl": "vhdl"}
+    file_languages = []
+    for path in base:
+        language = languages.get(Path(path).suffix.lower())
+        if language is None:
+            errors.append(f"unsupported_file_language: {path}")
+        file_languages.append({"path": path, "language": language,
+                               "library": (overrides.get(path, default_library or "work")
+                                           if language == "vhdl" else None)})
+    if any(item["language"] == "vhdl" for item in file_languages) and any(
+            item["language"] in {"verilog", "systemverilog"} for item in file_languages):
+        errors.append("unsupported_mixed_language: combined frontend unavailable")
+    return {"status": "invalid" if errors else "proposed",
+            "files": base, "source_files": authored,
+            "simulation": {"exclude": excluded, "include": included, "effective_files": effective},
+            "file_languages": file_languages, "vhdl": {"default_library": default_library or "work",
+                                                    "library_overrides": overrides},
+            "errors": errors, "publication_gate": "CFG-02 effective-job comparison"}
+
+
 @dataclass
 class CandidateResult:
     """Captures the full result of attempting to build one candidate config.
@@ -446,6 +525,7 @@ class CandidateResult:
     diagnostics: List[DiagnosticRecord] = field(default_factory=list)
     define_evidence: List[Dict[str, str]] = field(default_factory=list)
     validation_level: Optional[str] = None
+    source_sets: Optional[Dict[str, Any]] = None
 
     def __post_init__(self) -> None:
         if self.validation_level is None:
@@ -493,6 +573,7 @@ class CandidateResult:
             "status": self.status,
             "validation_level": self.validation_level,
             "files": self.files,
+            "source_sets": self.source_sets,
             "include_dirs": self.include_dirs,
             "extra_flags": self.extra_flags,
             "parameters": self.parameters,

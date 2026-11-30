@@ -98,6 +98,9 @@ def test_chisel_two_generated_files_reach_real_lint_and_report(tmp_path):
     assert [edge["command"] for edge in report["generated_lineage"]["edges"]] == ["sbt"]
     assert report["generated_lineage"]["errors"] == []
     assert report["successful_candidate"]["files"] == ["Helper.v", "Cpu.v"]
+    assert report["successful_candidate"]["source_sets"]["files"] == ["Helper.v", "Cpu.v"]
+    assert report["successful_candidate"]["source_sets"]["source_files"] == ["Top.scala"]
+    assert report["successful_candidate"]["source_sets"]["status"] == "proposed"
     assert [inv["command"] for inv in report["successful_candidate"]["invocations"]] == [
         "sbt", "verilator",
     ]
