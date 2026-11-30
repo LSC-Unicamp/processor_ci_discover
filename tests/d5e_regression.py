@@ -172,7 +172,9 @@ def execute(manifest: dict, root: Path, selected: set[str]) -> dict:
         else:
             reasons = compare(case, run['report'], run['config'], run['canonical_exists'])
         results.append({'id': case['id'], 'status': 'blocked' if reasons else 'pass',
-                        'reasons': reasons, 'seconds': run['seconds'], 'report': run['report']})
+                        'reasons': reasons, 'seconds': run['seconds'], 'report': run['report'],
+                        'canonical_exists': run['canonical_exists'],
+                        'canonical_top': run['config'].get('top_module') if isinstance(run['config'], dict) else None})
     times = [row['seconds'] for row in results if 'seconds' in row]
     return {'cases': results, 'timing': {'median_seconds': statistics.median(times) if times else None,
                                        'p95_seconds': percentile95(times) if times else None,

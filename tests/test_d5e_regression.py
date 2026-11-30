@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from d5e_regression import MANIFEST, compare, inspect, percentile95
+from d5e_regression import MANIFEST, compare, inspect, percentile95, execute
 
 M = json.loads(MANIFEST.read_text())
 ROOT = Path(M['corpus_root_hint'])
@@ -51,3 +51,14 @@ def test_reviewed_no_success_requires_absent_selection_and_config():
     assert 'unexpected_selected_candidate_or_config' in compare(case, report, canonical_exists=True)
     report['successful_candidate'] = {'top_module': case['expected_top']}
     assert 'unexpected_selected_candidate_or_config' in compare(case, report)
+
+
+def test_execute_preserves_canonical_observation(monkeypatch):
+    import d5e_regression
+    monkeypatch.setattr(d5e_regression, 'inspect', lambda *args: [])
+    monkeypatch.setattr(d5e_regression, 'run_case', lambda *args: {
+        'seconds': 1.0, 'report': None, 'config': {'top_module': 'wrong_top'},
+        'canonical_exists': True, 'error': None})
+    result = execute({'cases': [M['cases'][1]], 'tool_versions': M['tool_versions']}, ROOT, {'neorv32'})
+    assert result['cases'][0]['canonical_exists'] is True
+    assert result['cases'][0]['canonical_top'] == 'wrong_top'
