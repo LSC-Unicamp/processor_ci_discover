@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import argparse
-import contextlib
 import hashlib
 import json
+import os
 import shutil
+import signal
 import statistics
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -107,27 +109,37 @@ def inspect(case: dict, root: Path, versions: dict) -> list[str]:
 
 def run_case(case: dict, root: Path) -> dict:
     """Archive a pinned checkout to keep the corpus read-only."""
-    from processor_discover.core.api import RunContext
-    from processor_discover.core.config_generator import generate_processor_config
     repo = root / case['repo_rel']
     with tempfile.TemporaryDirectory(prefix='d5e-') as temporary:
         work = Path(temporary)
         archive = subprocess.run(['git', '-C', str(repo), 'archive', case['revision']], stdout=subprocess.PIPE, check=True)
         # tar reads from stdin; no checkout or config is modified.
         subprocess.run(['tar', '-xf', '-', '-C', str(work)], input=archive.stdout, check=True)
-        context = RunContext(repo_root=work, run_timeout=30)
         output = work.parent / (work.name + '-out')
         start = time.perf_counter()
+        command = [sys.executable, '-m', 'processor_discover.cli', '-u', 'local://'+case['id'],
+                   '-l', str(work), '-p', str(output), '--core-name', case['id'],
+                   '--max-candidates', '3', '--run-timeout', '30', '--output-mode', 'json']
         try:
-            with open(work / 'discovery.log', 'w') as log, contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
-                generate_processor_config('local://'+case['id'], str(output), local_repo=str(work),
-                                          core_name=case['id'], context=context, max_candidates=3,
-                                          run_timeout=30)
-            report = json.loads(Path(context.report_path).read_text()) if context.report_path else None
+            with open(work / 'discovery.log', 'w') as log:
+                process = subprocess.Popen(command, cwd=Path(__file__).resolve().parents[1],
+                                           stdout=subprocess.PIPE, stderr=log, text=True,
+                                           start_new_session=True)
+                try:
+                    process.communicate(timeout=45)
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    process.communicate()
+                    raise TimeoutError('discovery exceeded outer 45-second deadline')
+            report_path = output / 'discovery' / case['id'] / 'report.json'
+            report = json.loads(report_path.read_text()) if report_path.is_file() else None
             canonical_path = output / (case['id'] + '.json')
             canonical_exists = canonical_path.is_file()
             config = json.loads(canonical_path.read_text()) if canonical_exists else None
-            error = None
+            error = None if process.returncode in (0, 10, 11) else f'cli_exit_{process.returncode}'
         except Exception as exc:
             report, config, canonical_exists = None, None, False
             error = type(exc).__name__ + ': ' + str(exc)
