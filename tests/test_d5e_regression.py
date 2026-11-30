@@ -19,14 +19,11 @@ def test_pins_are_real_and_local():
 
 
 def test_comparator_rejects_false_positive_and_input_change():
-    observed = next(c for c in M['cases'] if c['id'] == 'riscv-multi-core-lotr')
-    case = dict(observed, expected_report={'report_schema_version': '1.0',
-                                           'final_status': 'success', 'stop_reason': 'none'})
+    case = next(c for c in M['cases'] if c['id'] == 'riscv-multi-core-lotr')
     report = {'candidates': case['expected_candidates'], 'ranking': case['expected_ranking'],
               'successful_candidate': {'top_module': case['expected_top']}, **case['expected_report']}
     config = {'schema_version': '2.0', 'is_simulable': True,
               'top_module': case['expected_top'], 'sim_files': ['core_4t.sv']}
-    assert 'unreviewed_baseline' in compare(observed, report, config, True)
     assert compare(case, report, config, True) == []
     assert compare(case, None, config, True) == ['incomplete_report']
     assert 'missing_or_invalid_canonical_config' in compare(case, report)
@@ -34,9 +31,10 @@ def test_comparator_rejects_false_positive_and_input_change():
     assert 'wrong_or_missing_selected_top' in compare(case, report, config, True)
     report['successful_candidate'] = {'top_module': case['expected_top']}
     report['candidates'] = [dict(row) for row in report['candidates']]
-    report['candidates'][1]['status'] = 'failure'
+    report['candidates'].append({'top_module': 'vga_mem', 'candidate_id': 'unexpected',
+                                 'status': 'compilation_success'})
     assert 'false_positive_mismatch' in compare(case, report, config, True)
-    report['candidates'][1]['status'] = 'compilation_success'
+    report['candidates'].pop()
     report['core_input_digest'] = 'changed'
     changed = dict(case, expected_report={**case['expected_report'], 'core_input_digest': 'pinned'})
     assert 'report_core_input_digest_mismatch' in compare(changed, report, config, True)

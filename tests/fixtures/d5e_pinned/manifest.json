@@ -770,13 +770,8 @@
       "expected_candidates": [
         {
           "top_module": "lotr",
-          "candidate_id": "d05cdb80eb1b5c7769c1d5211148531ea61ea4267a12cc2560b402acb3ab6ad6",
+          "candidate_id": "273a5726281361f37892ab01d0e7053664db9a3ab9a81bcf224f6d795602deb4",
           "status": "failure"
-        },
-        {
-          "top_module": "vga_mem",
-          "candidate_id": "079139427b5b2ee311e0ce949e6904349badf6b0aca6821ab1e4b88f55fa0918",
-          "status": "compilation_success"
         },
         {
           "top_module": "core_4t",
@@ -784,16 +779,17 @@
           "status": "compilation_success"
         }
       ],
-      "expected_report": null,
+      "expected_report": {
+        "report_schema_version": "1.0",
+        "final_status": "success",
+        "stop_reason": "none",
+        "report_id": "4793e49aa69063eae693e551074e70a0986c8857b4cffff1daeb9f7abadbe01c"
+      },
       "required_tool": "verilator",
       "expected_ranking": [
         {
           "top_module": "lotr",
-          "candidate_id": "d05cdb80eb1b5c7769c1d5211148531ea61ea4267a12cc2560b402acb3ab6ad6"
-        },
-        {
-          "top_module": "vga_mem",
-          "candidate_id": "079139427b5b2ee311e0ce949e6904349badf6b0aca6821ab1e4b88f55fa0918"
+          "candidate_id": "273a5726281361f37892ab01d0e7053664db9a3ab9a81bcf224f6d795602deb4"
         },
         {
           "top_module": "core_4t",
@@ -888,6 +884,10 @@
           "candidate_id": "6c2e9f979b5f7db3caa29abb1f9e51056432e959a0b5477c7cba15c129e4e41c"
         },
         {
+          "top_module": "vga_mem",
+          "candidate_id": "2d34696e6699f22343cb7e0adb25ce01e794fbe79a5e92e5983df7928201666c"
+        },
+        {
           "top_module": "vga_sync_gen",
           "candidate_id": "fe4b4ccb51a90fb8e47a3656bae0f2b7fe9ad26d23d5daaec76a522a60e248e4"
         },
@@ -956,10 +956,8 @@
           "candidate_id": "d0104abfd224eab9233e8521aba0a2f7a7760c289c3f37d580fa0ab440c346be"
         }
       ],
-      "expected_false_positives": [
-        "vga_mem"
-      ],
-      "baseline_note": "Observed lotr failure, validated vga_mem before validated core_4t, and wrong selected/canonical vga_mem. Failed lotr candidate ID changed across equivalent earlier runs; listed candidate/ranking IDs are historical evidence only, so this baseline remains unreviewed and blocked."
+      "expected_false_positives": [],
+      "baseline_note": "Reviewed after deterministic missing-module recovery and CPU interface ranking correction: two fresh archived roots had identical candidate/ranking IDs and report ID, selected canonical core_4t, and no validated non-CPU candidate. The historical lotr ID varied with unordered missing-module recovery; vga_mem is ranked but no longer attempted before the validated core_4t."
     }
   ]
 }

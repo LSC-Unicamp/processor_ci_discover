@@ -445,7 +445,9 @@ def _parse_missing_modules(log_text: str) -> List[str]:
     for pat in patterns:
         for m in re.finditer(pat, log_text, flags=re.IGNORECASE):
             missing.add(m.group(1))
-    return list(missing)
+    # Recovered modules enter the executable source list in this order.
+    # A set's hash order would change the failed candidate's source order and ID.
+    return sorted(missing)
 
 
 def _parse_missing_packages(log_text: str) -> List[str]:
