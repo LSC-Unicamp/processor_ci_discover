@@ -56,7 +56,7 @@ class CompareTest(unittest.TestCase):
                "simulation_extra_flags": ["-B"]}
         rows = consumer_rule_rows(raw, Shadow(raw), "cpu")
         self.assertEqual(next(r["native"] for r in rows if r["consumer"] == "wrapper" and r["field"] == "simulation_flags"), ["-A", "-B"])
-        self.assertEqual(next(r["status"] for r in rows if r["consumer"] == "perf_fpga" and r["field"] == "effective_top"), "unavailable")
+        self.assertEqual(next(r["status"] for r in rows if r["consumer"] == "perf_fpga" and r["field"] == "selected_top"), "unavailable")
 
     def test_rule_rows_cover_states_flags_parameters_and_objects(self):
         raw = {"files": [{"file": "pkg.vhd", "library": "grlib"}],
@@ -71,9 +71,27 @@ class CompareTest(unittest.TestCase):
         self.assertEqual({r["field"] for r in rows if r["consumer"] == "wrapper" and r["status"] == "unavailable"},
                          {"selected_top", "simulation_flags", "generic_map", "include_dirs",
                           "override_hdl_type simulation_flags"})
-        self.assertEqual(next(r["native"] for r in rows if r["consumer"] == "rvbench" and r["field"] == "diagnostic_files"), raw["sim_files"])
+        self.assertEqual(next(r["native"] for r in rows if r["consumer"] == "rvbench" and r["field"] == "diagnostic_source_entries"), raw["sim_files"])
         self.assertEqual(next(r["native"] for r in rows if r["consumer"] == "inspector" and r["field"] == "normalized_files"), ["sim.vhd"])
-        self.assertEqual(next(r["status"] for r in rows if r["consumer"] == "inspector" and r["field"] == "normalized_files"), "unavailable")
+        self.assertEqual(next(r["status"] for r in rows if r["consumer"] == "inspector" and r["field"] == "normalized_files"), "equal")
+
+    def test_inspector_reread_and_ntv_detection_are_distinct(self):
+        raw = {"files": ["rtl/core.sv"], "sim_files": [{"file": "pkg.vhd", "library": "grlib"}],
+               "prefer_sim_files": True, "rvbench_verilog_top_params": {"WIDTH": 8}}
+        rows = consumer_rule_rows(raw, Shadow(raw), "cpu")
+        lookup = {(r["consumer"], r["field"]): r for r in rows}
+        self.assertEqual(lookup["inspector", "normalized_files"]["native"], raw["sim_files"])
+        self.assertEqual(lookup["inspector", "simulate_raw_files"]["native"], raw["files"])
+        self.assertTrue(lookup["ntv", "detection_has_vhdl"]["native"])
+        self.assertEqual(lookup["ntv", "all_files_paths"]["native"], ["pkg.vhd"])
+        self.assertEqual(lookup["inspector", "rvbench_verilog_top_params"]["status"], "unavailable")
+
+    def test_absent_inspector_verilog_params_match_no_parameter_branch(self):
+        raw = {"files": ["cpu.sv"]}
+        rows = consumer_rule_rows(raw, Shadow(raw), "cpu")
+        row = next(r for r in rows if r["consumer"] == "inspector" and r["field"] == "rvbench_verilog_top_params")
+        self.assertEqual((row["native"], row["neutral"], row["status"]),
+                         ("omitted", "omitted", "equal"))
 
     def test_independent_shadow_mismatch_is_blocker(self):
         class Changed(Shadow):

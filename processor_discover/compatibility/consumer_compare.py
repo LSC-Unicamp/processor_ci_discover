@@ -45,7 +45,7 @@ def _paths(entries: Any) -> list[str]:
 # through the accepted shadow API, independently of consumer_jobs(raw).
 CONSUMER_SITES = {
     "wrapper": "processor_ci_wrapper/main.py:201-204,341,374-375",
-    "inspector": "processor_ci_inspector/src/config.py:67-72; src/simulate.py:95-97; src/main.py:212-215",
+    "inspector": "processor_ci_inspector/src/config.py:67-72; src/simulate.py:95-97; src/cocotb_makefile_creator.py:168",
     "ntv": "RV-Bench/src/rv_bench/integrations/ntv/bundle.py:35-36",
     "perf_asic": "processor_ci_perf/main.py:223-227",
     "perf_fpga": "processor_ci_perf/main.py:229-234",
@@ -54,27 +54,22 @@ CONSUMER_SITES = {
 
 
 def consumer_rule_rows(raw: Mapping[str, Any], shadow: Any, key: str) -> list[dict[str, Any]]:
-    """Native read-site rules against supported independent neutral methods.
-
-    `shadow.raw` is deliberately never used as an expected effective value:
-    it is only a copy of `raw`. Unsupported rule/mode combinations are
-    unavailable, including direct pass-through fields without a neutral API.
-    """
+    """Compare native read-site rules with the accepted pure consumer APIs."""
+    from processor_ci_configuration_contracts import (
+        inspector_inputs, ntv_inputs, perf_inputs, rvbench_diagnostic_inputs,
+    )
     rows: list[dict[str, Any]] = []
 
     def add(consumer: str, field: str, native: Any, expected: Any = None,
-            *, available: bool = False, reason: str = "neutral API has no consumer-specific effective projection") -> None:
+            *, available: bool = True, reason: str = "config-derived read-site input") -> None:
         rows.append({"consumer": consumer, "field": field,
                      "status": ("equal" if native == expected else "blocker") if available else "unavailable",
-                     "native": native, "neutral": expected if available else None,
-                     "evidence_kind": ("reviewed_consumer_blocker" if reason.startswith("reviewed Wrapper") else
-                                       "independent_neutral_api" if available else "native_read_site_only"),
+                     "native": native, "actual": native, "neutral": expected if available else None,
+                     "evidence_kind": "independent_neutral_api" if available else "runtime_or_caller_context",
                      "read_site": CONSUMER_SITES[consumer], "reason": reason})
 
     files = raw.get("files") or raw.get("sim_files") or []
-    source_is_vhdl = any(isinstance(x, str) and x.endswith((".vhd", ".vhdl")) for x in files)
-    is_vhdl = source_is_vhdl  # default mode only; override mode is a separate unavailable stage.
-    flags = list(raw.get("extra_flags", []) if is_vhdl or not source_is_vhdl else []) + list(raw.get("simulation_extra_flags", []))
+    flags = list(raw.get("extra_flags", [])) + list(raw.get("simulation_extra_flags", []))
     try:
         wrapper = shadow.wrapper_pre_discovery(processor=key)
     except Exception as exc:
@@ -82,62 +77,110 @@ def consumer_rule_rows(raw: Mapping[str, Any], shadow: Any, key: str) -> list[di
             raise
         wrapper = None
     if wrapper is None:
-        add("wrapper", "selected_rtl", files, available=True, expected=None,
+        add("wrapper", "selected_rtl", files, None,
             reason="reviewed Wrapper library-object blocker")
+        rows[-1]["status"] = "blocker"
         for field in ("selected_top", "simulation_flags", "generic_map", "include_dirs"):
-            add("wrapper", field, None,
-                reason="Wrapper pre-discovery projection stopped on reviewed library-object blocker")
+            add("wrapper", field, None, available=False,
+                reason="Wrapper projection stopped on reviewed library-object blocker")
     else:
         for field, native in (("selected_rtl", list(files)),
                               ("selected_top", raw.get("top_module", key)),
                               ("simulation_flags", flags),
                               ("generic_map", raw.get("generic_map")),
                               ("include_dirs", raw.get("include_dirs", []))):
-            add("wrapper", field, native, wrapper[field], available=True,
-                reason="default mode; accepted Wrapper pre-discovery capture")
-    add("wrapper", "override_hdl_type simulation_flags", None,
-        reason="mode-specific generated HDL/call boundary unavailable except representative capture")
+            add("wrapper", field, native, wrapper[field], reason="default mode; accepted pre-discovery capture")
+    add("wrapper", "override_hdl_type simulation_flags", None, available=False,
+        reason="requires override mode and generated HDL")
 
-    inspector_files = (list(raw["sim_files"]) if raw.get("prefer_sim_files") and raw.get("sim_files") else
-                       list(raw["sim_files"]) if "files" not in raw and "sim_files" in raw else raw.get("files"))
-    add("inspector", "normalized_files", inspector_files,
-        reason="config.py mutation has no neutral Inspector projection; null and empty files preserved")
-    for field in ("include_dirs", "extra_flags", "rvbench_vhdl_generics", "rvbench_verilog_top_params"):
-        add("inspector", field, raw.get(field), reason="direct pass-through; no neutral Inspector effective-job API")
+    inspector = inspector_inputs(shadow, cpu_name=key)
+    if raw.get("prefer_sim_files") and raw.get("sim_files"):
+        normalized = list(raw["sim_files"])
+    elif "files" not in raw and "sim_files" in raw:
+        normalized = list(raw["sim_files"]) if raw["sim_files"] is not None else None
+    else:
+        normalized = raw.get("files", [])
+    for field, native in (("normalized_files", normalized),
+                          ("simulate_raw_files", raw.get("files", [])),
+                          ("selected_top", raw.get("top_module", key)),
+                          ("include_dirs", raw.get("include_dirs", [])),
+                          ("extra_flags", raw.get("extra_flags", [])),
+                          ("simulation_extra_flags", raw.get("simulation_extra_flags", [])),
+                          ("rvbench_vhdl_generics", raw.get("rvbench_vhdl_generics"))):
+        add("inspector", field, native, inspector[field],
+            available=field not in inspector["unavailable"],
+            reason=inspector["unavailable"].get(field, "config.py mutation or separate simulate.py reread"))
+    # Every pinned legacy config omits this optional field. Inspector's
+    # config.get() therefore takes its no-parameter branch, and the neutral
+    # legacy document independently preserves that omission. A present value
+    # still needs an approved typed projection before it can compare equal.
+    verilog_param_state = field_state(raw, "rvbench_verilog_top_params")
+    add("inspector", "rvbench_verilog_top_params", verilog_param_state,
+        shadow.field_state("rvbench_verilog_top_params"),
+        available=verilog_param_state == "omitted",
+        reason=("omitted; Inspector config.get takes the no-parameter branch"
+                if verilog_param_state == "omitted" else
+                "neutral Inspector API omits effective Verilog top parameters"))
+    add("inspector", "prepared_makefile_and_argv", None, available=False,
+        reason="requires prepared files, simulator selection and runtime tools")
 
-    ntv_detect = (raw.get("sim_files") if raw.get("prefer_sim_files") else None) or raw.get("files") or []
-    add("ntv", "native_vhdl_wrapper_detection_files", ntv_detect,
-        reason="bundle.py detection only; wrapper availability and bundle stage unavailable")
-    add("ntv", "bundle_all_files", [x.get("file", "") if isinstance(x, dict) else str(x)
-                                    for x in (raw.get("sim_files") or raw.get("files") or [])],
-        reason="CoreConfig.all_files selection; prepared bundle unavailable")
+    ntv = ntv_inputs(shadow)
+    detection = (raw.get("sim_files") if raw.get("prefer_sim_files") else None) or raw.get("files") or []
+    all_entries = raw.get("sim_files") or raw.get("files") or []
+    paths = [str(e.get("file", "")) if isinstance(e, dict) else str(e) for e in all_entries]
+    has_vhdl = any(str(e.get("file", "") if isinstance(e, dict) else e).lower().endswith((".vhd", ".vhdl")) for e in detection)
+    for field, native, expected in (("detection_entries", detection, ntv["detection_entries"]),
+                                    ("all_files_entries", all_entries, ntv["all_files_entries"]),
+                                    ("all_files_paths", paths, ntv["all_files_paths"]),
+                                    ("detection_has_vhdl", has_vhdl, ntv["detection_has_vhdl"])):
+        add("ntv", field, native, expected, reason="bundle.py detection or CoreConfig.all_files")
+    add("ntv", "prepared_bundle_and_frontend_argv", None, available=False,
+        reason="requires wrapper directory, prepared work tree and runtime tools")
 
-    for consumer in ("perf_asic", "perf_fpga"):
-        add(consumer, "config_files", raw.get("files", []),
-            reason="direct pass-through; neutral API has paths only, not Perf mode/staging")
-        add(consumer, "config_include_dirs", raw.get("include_dirs", []),
-            reason="direct pass-through; generated job unavailable")
-        add(consumer, "effective_top", raw.get("top_module"),
-            reason="CLI top or processorci_top precedes config override; use_pci_wrapper forces fpga_top; mode unavailable")
+    # These are explicit config-override contexts. The actual caller's CLI top,
+    # mode and wrapper choice are not inferred from the config.
+    for mode in ("asic", "fpga"):
+        consumer = "perf_" + mode
+        perf = perf_inputs(shadow, mode=mode, cli_top=None, use_config=True,
+                           running_from_rvbench=False, use_pci_wrapper=False)
+        for field, native in (("config_override", True),
+                              ("selected_files", raw.get("files", [])),
+                              ("include_dirs", raw.get("include_dirs", [])),
+                              ("generic_map", raw.get("generic_map"))):
+            add(consumer, field, native, perf[field], reason="explicit use_config=True branch")
+        if "top_module" in raw:
+            add(consumer, "selected_top", raw["top_module"], perf["selected_top"],
+                reason="explicit config top override")
+        else:
+            add(consumer, "selected_top", None, available=False,
+                reason="CLI top was not supplied; config omits top_module")
+        add(consumer, "generated_job_and_argv", None, available=False,
+            reason="requires actual mode, CLI flow options, prepared files and tools")
+        add(consumer, "cli_top_params", None, available=False,
+            reason="Perf top_params are supplied by caller, not config")
 
     normal = [x.get("file", "") if isinstance(x, dict) else str(x) for x in raw.get("files") or []]
     sim_entries = raw.get("sim_files") or raw.get("files") or []
     simulation = [x.get("file", "") if isinstance(x, dict) else str(x) for x in sim_entries]
-    add("rvbench", "files", normal, shadow.rtl_paths(), available=True,
-        reason="CoreConfig.files and neutral rtl_paths; ordered library objects retained in raw")
-    add("rvbench", "all_files", simulation, shadow.rtl_paths("simulation"), available=True,
-        reason="CoreConfig.all_files and neutral rtl_paths(simulation)")
-    add("rvbench", "source_files", [str(x) for x in raw.get("source_files") or []],
-        shadow.authored_source_paths(), available=True, reason="CoreConfig.source_files")
-    add("rvbench", "two_memory", bool(raw.get("two_memory", False)),
-        shadow.compatibility_value("two_memory")[0], available=True, reason="CoreConfig.two_memory")
-    for field, value in (("diagnostic_files", sim_entries),
-                         ("diagnostic_flags", list(raw.get("extra_flags") or []) + list(raw.get("simulation_extra_flags") or [])),
-                         ("diagnostic_generic_map", raw.get("generic_map") or {})):
-        add("rvbench", field, value,
-            reason="diagnostics/wrappers.py pre-execution rule; no neutral diagnostics projection")
+    for field, native, expected in (("files", normal, shadow.rtl_paths()),
+                                    ("all_files", simulation, shadow.rtl_paths("simulation")),
+                                    ("source_files", [str(x) for x in raw.get("source_files") or []], shadow.authored_source_paths()),
+                                    ("two_memory", bool(raw.get("two_memory", False)), shadow.compatibility_value("two_memory")[0])):
+        add("rvbench", field, native, expected, reason="CoreConfig selection")
+    diag = rvbench_diagnostic_inputs(shadow)
+    excludes = {str(e.get("file", "") if isinstance(e, dict) else e) for e in raw.get("wrapper_exclude_files", [])}
+    selected = [e for e in sim_entries if str(e.get("file", "") if isinstance(e, dict) else e) not in excludes]
+    for field, native in (("source_entries", sim_entries), ("selected_entries", selected),
+                          ("include_dirs", raw.get("include_dirs") or []),
+                          ("configured_flags", list(raw.get("extra_flags") or []) + list(raw.get("simulation_extra_flags") or [])),
+                          ("generic_map", raw.get("generic_map") or {}),
+                          ("work_library", raw.get("work_library") or "work"),
+                          ("two_memory", bool(raw.get("two_memory", False)))):
+        add("rvbench", "diagnostic_" + field, native, diag[field],
+            reason="diagnostics/wrappers.py before filesystem filtering")
+    add("rvbench", "existing_sources_normalized_flags_and_argv", None, available=False,
+        reason="requires repository filesystem, path normalization and frontend tools")
     return rows
-
 
 def legacy_projection(raw: Mapping[str, Any], key: str) -> dict[str, Any]:
     """Small native projection; preserves source order and consumer precedence."""

@@ -134,3 +134,46 @@ No final compiler argv is claimed outside the representative captures above.
 The `elftools`-dependent RV-Bench test collection remains unavailable. The
 neutral API cannot independently establish these missing consumer semantics,
 so this audit does not close Phase 5A or authorize migration/publication.
+
+## 5A accepted neutral consumer API checkpoint (2026-11-30)
+
+This comparator imports the accepted pure `inspector_inputs`, `ntv_inputs`,
+`perf_inputs`, and `rvbench_diagnostic_inputs` APIs. Its native values follow
+Inspector `config.py` normalization and the separate `simulate.py` reread;
+NTV `bundle.py` VHDL detection and `CoreConfig.all_files`; Perf's explicit
+`mode=asic/fpga, cli_top=None, use_config=True, running_from_rvbench=False,
+use_pci_wrapper=False` config override branch; and RV-Bench diagnostics source
+exclusion, ordered flags, work library and generic map. The Perf rows compare
+that named branch only. They do not infer an actual CLI top, mode, wrapper
+choice, CLI parameters or generated job from a pinned config. Representative
+branch assertions in `tests/test_d5a_consumer_compare.py` cover Inspector's
+different normalized/reread lists and NTV's ordered library objects.
+
+Read-only pinned checkpoint:
+`python -m processor_discover.compatibility.compare_pinned --corpus /home/gabcro/Code/Processor_CI/RV-Bench/config/cores --neutral-src /home/gabcro/Code/Processor_CI/processor_ci_configuration_contracts/src --baseline /home/gabcro/Code/Processor_CI/coordination/cfg02-legacy-baseline-v1.json > /tmp/d5a-neutral-compare-202.json`.
+All 202 digests matched in the worker checkpoint before High's omission
+correction. That report has 7,464 equal consumer rows, 1,826
+unavailable rows, and two reviewed Wrapper `selected_rtl` blockers (NOEL-V,
+ReonV). Cases: 200 partial and two blocked. There are zero new compared
+config-driven differences and zero intentional changes. The original bounded
+comparison contributes 4,600 equal rows on the 200 non-object cases.
+
+Inspector's `rvbench_verilog_top_params` field is omitted in all 202 pinned
+configs. Its actual `cocotb_makefile_creator.py:168` `config.get()` read takes
+the no-parameter branch, and the approved neutral legacy `field_state()`
+independently retains the omission. High's narrow correction compares that
+omission for this corpus; a present or null value remains unavailable until
+an approved effective parameter projection exists. The reviewed
+`/tmp/d5a-final-202.json` checkpoint has 7,666 supported equal rows, 1,624
+runtime/caller-dependent unavailable rows, 200 partial cases and two reviewed
+Wrapper blockers, with no config-driven unavailable row or new difference.
+The remaining unavailable rows cover Wrapper override HDL
+mode, Inspector prepared Makefile and argv, NTV wrapper directory and bundle,
+Perf caller CLI top parameters and generated ASIC/FPGA jobs, and RV-Bench
+filesystem filtered sources, normalized flags and frontend argv. Those stages
+need caller context, preparation, filesystem inspection or runtime tools.
+The NOEL-V/ReonV objects retain ordered `{file,library}` entries and remain
+Wrapper-specific blockers; their RV-Bench diagnostic rows compare equal.
+Under main's Phase 5A unavailable-field decision, the original read-only
+comparison is closed with these explicit limits. This does not approve major
+config migration, production publication or all-consumer compatibility.
