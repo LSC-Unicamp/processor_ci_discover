@@ -19,7 +19,7 @@ Key invariants
   through the ``origin`` field.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 
@@ -80,7 +80,7 @@ _KNOWN_PROPERTIES: List[str] = list(_BOOTSTRAP_DEFAULTS.keys())
 def build_provenance_report(
     config: Dict[str, Any],
     user_claims: Optional[Dict[str, Any]] = None,
-    evidence_references: Optional[Dict[str, str]] = None,
+    evidence_references: Optional[Dict[str, Any]] = None,
 ) -> List[PropertyRecord]:
     """Build a provenance report for the given flat config.
 
@@ -94,8 +94,9 @@ def build_provenance_report(
         Optional explicit user claims keyed by property name.  A value of
         ``None`` in this dict means the user explicitly declared null.
     evidence_references : dict or None
-        Optional evidence references keyed by property name.  Values are
-        free-text evidence identifiers (e.g. a document URI or commit ref).
+        Optional evidence references keyed by property name. A string is only
+        a reference; a mapping may also supply ``observed_value`` for an
+        explicit comparison. Reference text is never interpreted as a fact.
 
     Returns
     -------
@@ -119,7 +120,7 @@ def _resolve_property(
     prop: str,
     config: Dict[str, Any],
     user_claims: Dict[str, Any],
-    evidence_references: Dict[str, str],
+    evidence_references: Dict[str, Any],
 ) -> PropertyRecord:
     """Resolve a single property's provenance.
 
@@ -155,26 +156,15 @@ def _resolve_property(
         origin = "bootstrap_assumption"
 
     # Determine status and evidence reference.
+    status = "unknown" if effective_value is None else "declared"
     if has_evidence:
-        evidence_ref = evidence_references[prop]
-        # Evidence conflicts when it points to a different value.
-        if effective_value is not None and evidence_ref is not None:
-            if _evidence_conflicts(prop, effective_value, evidence_ref):
+        evidence = evidence_references[prop]
+        if isinstance(evidence, dict):
+            evidence_ref = evidence.get("reference")
+            if "observed_value" in evidence and evidence["observed_value"] != effective_value:
                 status = "conflicting"
-            else:
-                status = "declared"
-        elif effective_value is None:
-            # Null value with evidence — still declared but note the evidence.
-            status = "declared"
         else:
-            status = "declared"
-    else:
-        if effective_value is None:
-            status = "unknown"
-        elif origin == "bootstrap_assumption":
-            status = "declared"
-        else:
-            status = "declared"
+            evidence_ref = evidence
 
     return PropertyRecord(
         property=prop,
@@ -183,25 +173,6 @@ def _resolve_property(
         status=status,
         evidence_reference=evidence_ref,
     )
-
-
-def _evidence_conflicts(
-    prop: str, effective_value: Any, evidence_ref: str
-) -> bool:
-    """Return True when evidence is known to conflict with the value.
-
-    This is a lightweight heuristic: if the evidence reference contains
-    a known conflicting ISA string or topology flag, we flag it.
-    In a full implementation this would consult a knowledge base.
-    """
-    # Simplified conflict detection: if the evidence ref is a known
-    # conflicting marker, flag it.  This is sufficient for the
-    # bounded test cases.
-    if prop == "march" and evidence_ref in ("rv64i", "rv32e"):
-        return True
-    if prop == "two_memory" and evidence_ref == "split_bus":
-        return True
-    return False
 
 
 def property_records_to_dict(

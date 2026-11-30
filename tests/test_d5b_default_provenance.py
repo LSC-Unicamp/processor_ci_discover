@@ -161,27 +161,27 @@ class TestConflictingEvidence:
         records = build_provenance_report(
             config={"march": "rv32i"},
             user_claims={"march": "rv64i"},
-            evidence_references={"march": "rv64i"},
+            evidence_references={"march": {"reference": "source:isa", "observed_value": "rv32i"}},
         )
 
         march = next(r for r in records if r.property == "march")
         assert march.value == "rv64i"  # user claim wins for value
         assert march.origin == "user_claim"
         assert march.status == "conflicting"
-        assert march.evidence_reference == "rv64i"
+        assert march.evidence_reference == "source:isa"
 
     def test_evidence_conflicts_with_config_value(self):
         """Evidence conflicts with config value, status is conflicting."""
         records = build_provenance_report(
             config={"march": "rv32i"},
-            evidence_references={"march": "rv64i"},
+            evidence_references={"march": {"reference": "source:isa", "observed_value": "rv64i"}},
         )
 
         march = next(r for r in records if r.property == "march")
         assert march.value == "rv32i"  # config value preserved
         assert march.origin == "explicit_claim"
         assert march.status == "conflicting"
-        assert march.evidence_reference == "rv64i"
+        assert march.evidence_reference == "source:isa"
 
     def test_evidence_no_conflict(self):
         """Non-conflicting evidence keeps status declared."""
@@ -193,6 +193,13 @@ class TestConflictingEvidence:
         march = next(r for r in records if r.property == "march")
         assert march.status == "declared"
         assert march.evidence_reference == "some-document-uri"
+
+    def test_reference_text_is_not_a_topology_or_isa_verdict(self):
+        records = build_provenance_report(
+            config={"march": "rv32i", "two_memory": False},
+            evidence_references={"march": "rv64i", "two_memory": "split_bus"},
+        )
+        assert all(record.status == "declared" for record in records)
 
     def test_evidence_on_bootstrap_value(self):
         """Bootstrap value with non-conflicting evidence."""
@@ -210,13 +217,13 @@ class TestConflictingEvidence:
         """Split bus evidence conflicts with two_memory=false."""
         records = build_provenance_report(
             config={"two_memory": False},
-            evidence_references={"two_memory": "split_bus"},
+            evidence_references={"two_memory": {"reference": "source:bus", "observed_value": True}},
         )
 
         two_mem = next(r for r in records if r.property == "two_memory")
         assert two_mem.value is False
         assert two_mem.status == "conflicting"
-        assert two_mem.evidence_reference == "split_bus"
+        assert two_mem.evidence_reference == "source:bus"
 
 
 class TestSerialization:
@@ -242,11 +249,11 @@ class TestSerialization:
 
         records = build_provenance_report(
             config={"march": "rv32i", "two_memory": False},
-            evidence_references={"march": "rv64i"},
+            evidence_references={"march": {"reference": "source:isa", "observed_value": "rv64i"}},
         )
         text = json.dumps(property_records_to_dict(records))
         loaded = json.loads(text)
 
         march = next(d for d in loaded if d["property"] == "march")
         assert march["status"] == "conflicting"
-        assert march["evidence_reference"] == "rv64i"
+        assert march["evidence_reference"] == "source:isa"
