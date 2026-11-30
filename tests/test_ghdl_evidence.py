@@ -26,6 +26,7 @@ def test_missing_source_candidate_contract_matches_frontends(tmp_path):
         assert candidate["validation_level"] == level
         assert candidate["diagnostics"][0]["raw_message"] == message
         assert candidate["diagnostics"][0]["invocation_id"] == candidate["invocations"][0]["invocation_id"]
+    assert CandidateResult(files=["Unvalidated.sv"], status="inconclusive").validation_level is None
 
 
 def test_ghdl_preserves_failed_requested_attempt_and_first_heuristic(tmp_path):
@@ -98,7 +99,7 @@ def test_ghdl_diagnostics_bind_to_each_analyze_retry_and_elaboration(tmp_path):
     logs = [
         'CpuCore.vhd:1:1:error: no declaration for "first"',
         'CpuCore.vhd:1:2:error: syntax error near retry',
-        'error: malformed elaboration diagnostic',
+        'opaque elaboration failure',
     ]
 
     def compile_attempt(_root, _repo, _top, *_args, **kwargs):

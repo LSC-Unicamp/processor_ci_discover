@@ -431,12 +431,13 @@ class CandidateResult:
 
     def __post_init__(self) -> None:
         if self.validation_level is None:
-            # Keep legacy construction sites compatible while giving both HDL
-            # frontends the same explicit report field.
+            # The intended frontend is known from invocation evidence, even
+            # when a missing input prevented launch. A file extension alone
+            # cannot establish that an HDL validation was attempted.
             commands = [inv.command.split(" ", 1)[0].lower() for inv in self.invocations]
-            if "ghdl" in commands or any(str(path).lower().endswith(('.vhd', '.vhdl')) for path in self.files + ([self.top_file] if self.top_file else [])):
+            if "ghdl" in commands:
                 self.validation_level = "analyze_elaborate"
-            elif "verilator" in commands or any(str(path).lower().endswith(('.v', '.sv')) for path in self.files + ([self.top_file] if self.top_file else [])):
+            elif "verilator" in commands:
                 self.validation_level = "lint"
         if not self.candidate_id:
             self.candidate_id = compute_candidate_id(
