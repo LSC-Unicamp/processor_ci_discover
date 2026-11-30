@@ -400,7 +400,8 @@ def main(argv: list[str] | None = None) -> int | None:
                 "report_path": None,
                 "stop_reason": "none",
                 "diagnostic_count": 0,
-                "result_schema_version": args.result_version,
+                # The rejection envelope itself still uses the supported v1 wire schema.
+                "result_schema_version": "1.0",
             }
             if args.output_mode == "json":
                 print(json.dumps(result, ensure_ascii=False))

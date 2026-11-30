@@ -178,7 +178,7 @@ def test_result_version_negotiation_and_schema(tmp_path):
     untouched = tmp_path / "untouched"
     unsupported = _run(tmp_path / "missing-repo", untouched, "json", "--result-version", "2.0")
     rejected = _result(unsupported, "unsupported_version", 13)
-    assert rejected["result_schema_version"] == "2.0"
+    assert rejected["result_schema_version"] == "1.0"
     assert rejected["report_path"] is None and rejected["canonical_config_path"] is None
     assert not untouched.exists()
     assert "unsupported result version" in unsupported.stderr
