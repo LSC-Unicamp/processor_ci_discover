@@ -19,11 +19,14 @@ def test_pins_are_real_and_local():
 
 
 def test_comparator_rejects_false_positive_and_input_change():
-    case = next(c for c in M['cases'] if c['id'] == 'riscv-multi-core-lotr')
+    observed = next(c for c in M['cases'] if c['id'] == 'riscv-multi-core-lotr')
+    case = dict(observed, expected_report={'report_schema_version': '1.0',
+                                           'final_status': 'success', 'stop_reason': 'none'})
     report = {'candidates': case['expected_candidates'], 'ranking': case['expected_ranking'],
               'successful_candidate': {'top_module': case['expected_top']}, **case['expected_report']}
     config = {'schema_version': '2.0', 'is_simulable': True,
               'top_module': case['expected_top'], 'sim_files': ['core_4t.sv']}
+    assert 'unreviewed_baseline' in compare(observed, report, config, True)
     assert compare(case, report, config, True) == []
     assert compare(case, None, config, True) == ['incomplete_report']
     assert 'missing_or_invalid_canonical_config' in compare(case, report)
@@ -38,3 +41,13 @@ def test_comparator_rejects_false_positive_and_input_change():
     changed = dict(case, expected_report={**case['expected_report'], 'core_input_digest': 'pinned'})
     assert 'report_core_input_digest_mismatch' in compare(changed, report, config, True)
     assert percentile95([1, 2, 3]) == 3
+
+
+def test_reviewed_no_success_requires_absent_selection_and_config():
+    case = next(c for c in M['cases'] if c['id'] == 'ibex')
+    report = {'candidates': [], 'ranking': [], 'successful_candidate': None,
+              **case['expected_report']}
+    assert compare(case, report) == []
+    assert 'unexpected_selected_candidate_or_config' in compare(case, report, canonical_exists=True)
+    report['successful_candidate'] = {'top_module': case['expected_top']}
+    assert 'unexpected_selected_candidate_or_config' in compare(case, report)

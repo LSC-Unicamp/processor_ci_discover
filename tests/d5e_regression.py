@@ -39,7 +39,8 @@ def compare(case: dict, report: dict | None, config: dict | None = None,
     for row in candidates:
         if not all(k in row for k in ('top_module', 'candidate_id', 'status')):
             problems.append('incomplete_candidate')
-    if case['expected_candidates'] is None or case['expected_report'] is None:
+    if (case['expected_candidates'] is None or case['expected_report'] is None or
+            case.get('expected_ranking') is None or case.get('expected_false_positives') is None):
         problems.append('unreviewed_baseline')
         return problems
     actual = [{k: row.get(k) for k in ('top_module', 'candidate_id', 'status')} for row in candidates]
@@ -53,9 +54,9 @@ def compare(case: dict, report: dict | None, config: dict | None = None,
             problems.append('report_' + key + '_mismatch')
     wanted_top = case['expected_top']
     validated = [row for row in candidates if row.get('status') == 'compilation_success']
-    if not any(row.get('top_module') == wanted_top for row in validated):
-        problems.append('correct_top_not_elaborated')
     if case['expected_report'].get('final_status') == 'success':
+        if not any(row.get('top_module') == wanted_top for row in validated):
+            problems.append('correct_top_not_elaborated')
         selected = report.get('successful_candidate')
         if not isinstance(selected, dict) or selected.get('top_module') != wanted_top:
             problems.append('wrong_or_missing_selected_top')
@@ -66,6 +67,8 @@ def compare(case: dict, report: dict | None, config: dict | None = None,
             not config.get('sim_files')
         ):
             problems.append('missing_or_invalid_canonical_config')
+    elif report.get('successful_candidate') is not None or canonical_exists or config is not None:
+        problems.append('unexpected_selected_candidate_or_config')
     false_positives = [row.get('top_module') for row in validated if row.get('top_module') != wanted_top]
     if false_positives != case['expected_false_positives']:
         problems.append('false_positive_mismatch')
@@ -162,8 +165,12 @@ def execute(manifest: dict, root: Path, selected: set[str]) -> dict:
             results.append({'id': case['id'], 'status': 'blocked', 'reasons': ['generated_rtl_unavailable']})
             continue
         run = run_case(case, root)
-        reasons = ['execution_error:' + run['error']] if run['error'] else compare(
-            case, run['report'], run['config'], run['canonical_exists'])
+        if run['error'] and run['error'].startswith('TimeoutError: discovery exceeded outer'):
+            reasons = ['outer_timeout']
+        elif run['error']:
+            reasons = ['execution_error:' + run['error']]
+        else:
+            reasons = compare(case, run['report'], run['config'], run['canonical_exists'])
         results.append({'id': case['id'], 'status': 'blocked' if reasons else 'pass',
                         'reasons': reasons, 'seconds': run['seconds'], 'report': run['report']})
     times = [row['seconds'] for row in results if 'seconds' in row]

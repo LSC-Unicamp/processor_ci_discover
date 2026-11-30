@@ -76,9 +76,22 @@
       },
       "missing_sources": [],
       "expected_top": "ibex_top",
-      "expected_candidates": null,
-      "expected_report": null,
-      "required_tool": "verilator"
+      "expected_candidates": [],
+      "expected_report": {
+        "report_schema_version": "1.0",
+        "final_status": "no_success",
+        "stop_reason": "none",
+        "manifest_selection": {
+          "status": "ambiguous_manifest",
+          "manifest_path": null,
+          "target": null,
+          "reason": "multiple root manager manifests: check_tool_requirements.core, ibex_core.core, ibex_icache.core, ibex_multdiv.core, ibex_pkg.core, ibex_top.core, ibex_top_tracing.core, ibex_tracer.core"
+        }
+      },
+      "required_tool": "verilator",
+      "expected_ranking": [],
+      "expected_false_positives": [],
+      "baseline_note": "Reviewed local no-success: ambiguous root manager manifests, no candidates, no canonical config. This is a pinned failure outcome, not successful ibex elaboration."
     },
     {
       "id": "neorv32",
@@ -771,11 +784,7 @@
           "status": "compilation_success"
         }
       ],
-      "expected_report": {
-        "report_schema_version": "1.0",
-        "final_status": "success",
-        "stop_reason": "none"
-      },
+      "expected_report": null,
       "required_tool": "verilator",
       "expected_ranking": [
         {
@@ -950,7 +959,7 @@
       "expected_false_positives": [
         "vga_mem"
       ],
-      "baseline_note": "First local run observed lotr failure, vga_mem success (false positive), core_4t success; repeat changed lotr candidate ID and report ID, so comparison remains blocked pending review."
+      "baseline_note": "Observed lotr failure, validated vga_mem before validated core_4t, and wrong selected/canonical vga_mem. Failed lotr candidate ID changed across equivalent earlier runs; listed candidate/ranking IDs are historical evidence only, so this baseline remains unreviewed and blocked."
     }
   ]
 }
