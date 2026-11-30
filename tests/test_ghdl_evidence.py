@@ -7,7 +7,8 @@ from processor_discover.runners.ghdl_runner import incremental_compilation
 
 def test_missing_source_candidate_contract_matches_frontends(tmp_path):
     import json
-    from jsonschema import validate
+    import pytest
+    from jsonschema import ValidationError, validate
 
     schema = json.loads(Path("schemas/report-schema-v1.json").read_text())
     for tool, source, level in (("verilator", "Missing.sv", "lint"),
@@ -26,6 +27,10 @@ def test_missing_source_candidate_contract_matches_frontends(tmp_path):
         assert candidate["validation_level"] == level
         assert candidate["diagnostics"][0]["raw_message"] == message
         assert candidate["diagnostics"][0]["invocation_id"] == candidate["invocations"][0]["invocation_id"]
+        invalid = {**candidate, "validation_level": "simulation"}
+        with pytest.raises(ValidationError):
+            validate({"report_schema_version": "1.0", "repo_name": "demo",
+                      "candidates": [invalid]}, schema)
     assert CandidateResult(files=["Unvalidated.sv"], status="inconclusive").validation_level is None
 
 
