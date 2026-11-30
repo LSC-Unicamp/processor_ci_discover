@@ -106,7 +106,7 @@ The [Phase 4 plan](phase4-implementation-plan.md) preserves the six original D4-
 - [x] **4C — Generated candidates and artifact lineage** (`D4-C/D`): reviewed isolated Chisel/Bluespec preparation yields ordinary HDL-gated candidates and separate authored/generated source lists with stable digest/command edges; failed preparation publishes no usable config. Reviewed wiring `fe8c73f` and High correction `1c02578` verify two ordered Chisel RTL files, Bluespec success/failure, real downstream lint, partial artifact evidence and preserved stale-output behavior.
 - [x] **4D — Target-scoped language selection** (`D4-E/F`): independent SV/VHDL target closures, explicit target choice and exact `unsupported_mixed_language` evidence without language dropping or config publication. Reviewed generator route `2e8f0a8` and inferred dependency correction `4c6a737` pass the focused target/frontend checkpoint; 4D is closed.
 
-All four frozen Phase 4 subphases and original D4-A–F acceptance are complete. Phase 4 is closed; Phase 5 has not been prepared.
+All four frozen Phase 4 subphases and original D4-A–F acceptance are complete. Phase 4 is closed; Phase 5 is prepared and frozen in `6681bf8`.
 
 ## Phase 5 — consumer compatibility and publication (functional subphases frozen)
 
