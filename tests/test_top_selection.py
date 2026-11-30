@@ -38,6 +38,23 @@ class TopSelectionRegressionTests(unittest.TestCase):
 
         self.assertEqual(candidates[0], "CpuCore")
 
+    def test_distinct_interface_families_prefer_core_over_video_memory(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            core = Path(directory, "core_4t.sv")
+            video = Path(directory, "vga_mem.sv")
+            core.write_text("module core_4t(input PcQ100H, input InstFetchQ101H, output MemAdrsQ103H); endmodule")
+            video.write_text("module vga_mem(input address_a, input address_b, output q_a); endmodule")
+            graph = {"core_4t": [], "vga_mem": []}
+            records = []
+            ranked, _ = rank_top_candidates(
+                graph, {name: [] for name in graph}, repo_name="riscv-multi-core-lotr",
+                modules=[("core_4t", str(core)), ("vga_mem", str(video))],
+                ranking_records=records,
+            )
+            self.assertEqual(ranked[0], "core_4t")
+            self.assertEqual({row["top_module"]: row["kind"] for row in records},
+                             {"core_4t": "cpu_core", "vga_mem": "unknown"})
+
     def test_chisel_top_selection_keeps_core_choice(self) -> None:
         module_graph = {
             "Top": ["Core", "Uart"],
