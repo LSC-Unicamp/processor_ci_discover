@@ -13,7 +13,8 @@ from typing import Any, Mapping
 FIELDS = (
     "normal_rtl", "simulation_rtl", "authored_sources", "top_module",
     "march", "two_memory", "wrapper_rtl", "wrapper_top", "wrapper_flags",
-    "include_dirs", "generic_map",
+    "include_dirs", "generic_map", "wrapper_job", "inspector_job",
+    "ntv_source_job", "perf_asic_job", "perf_fpga_job", "rvbench_job",
 )
 RAW_FIELDS = (
     "files", "sim_files", "source_files", "top_module", "extra_flags",
@@ -41,6 +42,47 @@ def _paths(entries: Any) -> list[str]:
     return [entry["file"] if isinstance(entry, dict) else entry for entry in entries]
 
 
+def consumer_jobs(raw: Mapping[str, Any], key: str) -> dict[str, Any]:
+    """Config-derived inputs at current partner read sites, before filesystem work.
+
+    Lists retain order and values retain null. The raw state rows in compare()
+    separately distinguish omitted fields from explicit nulls.
+    """
+    files = raw.get("files")
+    sim = raw.get("sim_files")
+    selected = files or sim or []
+    inspector = list(sim) if raw.get("prefer_sim_files") and sim else (
+        list(sim) if "files" not in raw and "sim_files" in raw else files)
+    ntv = (sim if raw.get("prefer_sim_files") else None) or files or []
+    common = {"files": files if files is not None else [],
+              "include_dirs": raw.get("include_dirs", []),
+              "top": raw.get("top_module", key)}
+    return {
+        "wrapper_job": {"files": list(selected), "top": common["top"],
+                        "include_dirs": common["include_dirs"],
+                        "extra_flags": raw.get("extra_flags", []),
+                        "simulation_extra_flags": raw.get("simulation_extra_flags", []),
+                        "generic_map": raw.get("generic_map", {})},
+        "inspector_job": {"files": inspector, "top": common["top"],
+                          "include_dirs": common["include_dirs"],
+                          "extra_flags": raw.get("extra_flags", []),
+                          "vhdl_generics": raw.get("rvbench_vhdl_generics") or {},
+                          "verilog_params": raw.get("rvbench_verilog_top_params") or {}},
+        "ntv_source_job": {"files": list(ntv), "top": common["top"],
+                           "two_memory": raw.get("two_memory", False)},
+        "perf_asic_job": dict(common),
+        "perf_fpga_job": dict(common),
+        "rvbench_job": {"normal_files": _paths(files or []),
+                        "simulation_files": _paths(sim or files or []),
+                        "top": common["top"],
+                        "extra_flags": raw.get("extra_flags", []),
+                        "simulation_extra_flags": raw.get("simulation_extra_flags", []),
+                        "include_dirs": common["include_dirs"],
+                        "two_memory": raw.get("two_memory", False),
+                        "generic_map": raw.get("generic_map", {})},
+    }
+
+
 def legacy_projection(raw: Mapping[str, Any], key: str) -> dict[str, Any]:
     """Small native projection; preserves source order and consumer precedence."""
     files = raw.get("files") or []
@@ -59,6 +101,7 @@ def legacy_projection(raw: Mapping[str, Any], key: str) -> dict[str, Any]:
                          list(raw.get("simulation_extra_flags", [])),
         "include_dirs": raw.get("include_dirs", []),
         "generic_map": raw.get("generic_map"),
+        **consumer_jobs(raw, key),
     }
 
 
@@ -76,6 +119,7 @@ def neutral_projection(shadow: Any, key: str) -> dict[str, Any]:
         "wrapper_flags": wrapper["simulation_flags"],
         "include_dirs": wrapper["include_dirs"],
         "generic_map": wrapper["generic_map"],
+        **consumer_jobs(shadow.raw, key),
     }
 
 

@@ -1,4 +1,4 @@
-"""Run a bounded read-only comparison against the accepted neutral package."""
+"""Run a read-only semantic comparison against the pinned legacy selection."""
 
 from __future__ import annotations
 
@@ -62,9 +62,13 @@ def run(corpus: Path, neutral_src: Path, baseline: Path, keys: list[str]) -> dic
         failures = [r.__dict__ for r in rows if r.status != "equal"]
         cases[key] = {"status": "blocker" if failures else "equal",
                       "equal_fields": len(rows) - len(failures), "differences": failures}
-    return {"status": "bounded_comparison", "cases": cases,
-            "unresolved": ["Inspector final job", "NTV bundle", "Perf ASIC/FPGA job",
-                           "RV-Bench frontend argv", "Wrapper final validation argv"]}
+    return {"status": "blocked", "projection_status": "semantic_projection",
+            "cases": cases,
+            "unresolved": ["Wrapper final validation argv requires generated HDL and tools",
+                           "Inspector final argv requires prepared Makefile and tool selection",
+                           "NTV bundle requires generated or curated Makefile and register map",
+                           "Perf synthesis argv requires selected ASIC/FPGA tool and staged sources",
+                           "RV-Bench frontend argv requires staged source tree and tool selection"]}
 
 
 def main() -> None:
@@ -72,9 +76,15 @@ def main() -> None:
     parser.add_argument("--corpus", required=True, type=Path)
     parser.add_argument("--neutral-src", required=True, type=Path)
     parser.add_argument("--baseline", required=True, type=Path)
-    parser.add_argument("keys", nargs="+", help="explicit bounded config keys")
+    parser.add_argument("keys", nargs="*", help="explicit config keys; omitted selects all pinned cases")
     args = parser.parse_args()
-    print(json.dumps(run(args.corpus, args.neutral_src, args.baseline, args.keys), indent=2))
+    keys = args.keys
+    if not keys and args.baseline.is_file():
+        try:
+            keys = sorted(json.loads(args.baseline.read_text(encoding="utf-8"))["cases"])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    print(json.dumps(run(args.corpus, args.neutral_src, args.baseline, keys), indent=2))
 
 
 if __name__ == "__main__":

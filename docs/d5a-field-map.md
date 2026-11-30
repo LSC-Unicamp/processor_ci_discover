@@ -41,3 +41,27 @@ Checkpoint command: `python -m processor_discover.compatibility.compare_pinned
 --baseline /home/gabcro/Code/Processor_CI/coordination/cfg02-legacy-baseline-v1.json
 ibex neorv32`. Both pinned digests matched; each case had 23 equal bounded
 fields/states and zero differences. No 202-case run was made at this checkpoint.
+
+## 5A-2 semantic projection checkpoint (2026-11-30)
+
+The adapter now records config-derived ordered jobs for Wrapper, Inspector,
+NTV source selection, Perf ASIC/FPGA branches, and RV-Bench. These rows retain
+source order, separate validation and simulation flags, top, includes, named
+parameters, and raw omission/null/presence. They are pre-execution inputs;
+generated Makefiles, elaborated HDL, tool-specific argv, and NTV bundles need
+independent evidence. Per-case `equal` means the named projection matched;
+the runner's top-level status is `blocked` while these inputs remain unresolved.
+
+The single all-202 checkpoint command was:
+
+`python -m processor_discover.compatibility.compare_pinned --corpus /home/gabcro/Code/Processor_CI/RV-Bench/config/cores --neutral-src /home/gabcro/Code/Processor_CI/processor_ci_configuration_contracts/src --baseline /home/gabcro/Code/Processor_CI/coordination/cfg02-legacy-baseline-v1.json > /tmp/d5a-all-202.json`
+
+Result: 202 selected; 200 projection-equal; two blocked. `NOEL-V` and `ReonV`
+both raise `unsupported_legacy_entry at $.files: Wrapper source selection
+expects path strings` in the accepted neutral adapter because their `files`
+contain library-tagged objects. No differences were marked intentional. Main
+CFG-02 review must decide how to represent these two cases and review any
+effective differences once their projections run. Final Wrapper validation
+argv, Inspector generated Makefile/argv, NTV bundle, Perf synthesis argv, and
+RV-Bench frontend argv remain blockers for 5A acceptance. Schema 2.0 and
+partner repos are unchanged.

@@ -1,6 +1,6 @@
 import unittest
 
-from processor_discover.compatibility.consumer_compare import compare, field_state
+from processor_discover.compatibility.consumer_compare import compare, consumer_jobs, field_state
 
 
 class Shadow:
@@ -50,6 +50,17 @@ class CompareTest(unittest.TestCase):
     def test_null_and_omitted_distinct(self):
         self.assertNotEqual(field_state({}, "generic_map"),
                             field_state({"generic_map": None}, "generic_map"))
+
+    def test_consumer_source_precedence_and_ordered_flags(self):
+        raw = {"files": ["a.sv", "b.sv"], "sim_files": ["c.sv"],
+               "prefer_sim_files": True, "extra_flags": ["-A", "-B"],
+               "simulation_extra_flags": ["-B", "-C"]}
+        jobs = consumer_jobs(raw, "cpu")
+        self.assertEqual(jobs["wrapper_job"]["files"], ["a.sv", "b.sv"])
+        self.assertEqual(jobs["inspector_job"]["files"], ["c.sv"])
+        self.assertEqual(jobs["ntv_source_job"]["files"], ["c.sv"])
+        self.assertEqual(jobs["wrapper_job"]["extra_flags"], ["-A", "-B"])
+        self.assertEqual(jobs["wrapper_job"]["simulation_extra_flags"], ["-B", "-C"])
 
 
 if __name__ == "__main__":
