@@ -34,19 +34,34 @@ class DraftTests(unittest.TestCase):
                     description="Exact  text\n", license="MIT", notes="")
         return report, args
 
+    def _attribution(self, name, repository_url):
+        """Return a valid attribution dict for the 7 metadata fields."""
+        return {
+            "config_key": {"source": "reviewed manifest", "evidence": "review:m001", "value": name},
+            "name": {"source": "reviewed manifest", "evidence": "review:m001", "value": name.upper()},
+            "folder": {"source": "reviewed manifest", "evidence": "review:m001", "value": name},
+            "repository": {"source": "reviewed manifest", "evidence": "review:m001", "value": repository_url},
+            "description": {"source": "reviewed manifest", "evidence": "review:m002",
+                            "value": "Exact  text\n"},
+            "license": {"source": "reviewed manifest", "evidence": "review:m003", "value": "MIT"},
+            "notes": {"source": "reviewed manifest", "evidence": "review:m004", "value": ""},
+        }
+
     def test_two_core_shapes_roundtrip_and_detachment(self):
         for family in ("ibex", "vexriscv"):
             with self.subTest(family=family):
                 report, args = self.fixture(family)
                 before = deepcopy(report)
-                result = build_curated_core_draft(report, **args)
+                result = build_curated_core_draft(report, **args, attribution=self._attribution(
+                    args["config_key"], args["repository"]))
                 draft = result["draft"]
                 self.assertEqual(report, before)
                 self.assertEqual(result["report_id"], report.to_dict()["report_id"])
                 self.assertEqual(result["candidate_id"], report.successful_candidate.candidate_id)
                 self.assertEqual(load_core(draft, config_key=args["config_key"]).raw, draft)
                 self.assertEqual(draft["source_sets"]["files"], report.successful_candidate.files)
-                self.assertEqual(draft["source_sets"]["source_files"], [report.successful_candidate.files[0]])
+                self.assertEqual(draft["source_sets"]["source_files"],
+                                 [report.successful_candidate.files[0]])
                 self.assertEqual(draft["source_sets"]["stages"]["simulation"]["exclude"],
                                  [report.successful_candidate.files[1]])
                 self.assertEqual(draft["description"], "Exact  text\n")
@@ -57,6 +72,10 @@ class DraftTests(unittest.TestCase):
                 self.assertEqual(projection["verilog_params"], {"P0": "2"})
                 draft["source_sets"]["files"].append("other.sv")
                 self.assertEqual(len(report.successful_candidate.files), 2)
+                # Attribution is detached and present
+                self.assertIn("attribution", result)
+                self.assertIn("config_key", result["attribution"])
+                self.assertEqual(result["attribution"]["config_key"]["source"], "reviewed manifest")
 
     def test_reviewed_patch_and_ordered_override(self):
         report, args = self.fixture("ibex")
@@ -72,6 +91,8 @@ class DraftTests(unittest.TestCase):
                   "reason": "needed", "evidence_ref": "review:2",
                   "review_target": "core"}
         draft = build_curated_core_draft(report, **args,
+                                         attribution=self._attribution(
+                                             args["config_key"], args["repository"]),
                                          preparation_records=(record,))["draft"]
         self.assertEqual(draft["source_sets"]["stages"]["simulation"]["ordered_override"]["files"],
                          list(reversed(source["files"])))
@@ -87,27 +108,109 @@ class DraftTests(unittest.TestCase):
             bad = deepcopy(report)
             change(bad)
             with self.assertRaises(ValueError):
-                build_curated_core_draft(bad, **args)
+                build_curated_core_draft(bad, **args, attribution=self._attribution(
+                    args["config_key"], args["repository"]))
         with self.assertRaises(ValueError):
-            build_curated_core_draft(report, **(args | {"config_key": "made_up"}))
+            build_curated_core_draft(report, **(args | {"config_key": "madeup"}),
+                                     attribution=self._attribution("madeup", args["repository"]))
         with self.assertRaises(ValueError):
-            build_curated_core_draft(report, **args, preparation_records=({"kind": "mystery"},))
+            build_curated_core_draft(report, **args, attribution=self._attribution(
+                args["config_key"], args["repository"]),
+                preparation_records=({"kind": "mystery"},))
         with self.assertRaises(ValueError):
-            build_curated_core_draft(report, **args, preparation_records=(
-                {"kind": "reviewed_patch", "value": {"path": "p.patch"}},))
+            build_curated_core_draft(report, **args, attribution=self._attribution(
+                args["config_key"], args["repository"]),
+                preparation_records=(
+                    {"kind": "reviewed_patch", "value": {"path": "p.patch"}},))
 
     def test_effective_sources_and_vhdl_library_must_have_evidence(self):
         report, args = self.fixture("ibex")
         report.successful_candidate.source_sets["simulation"]["effective_files"] = ["other.sv"]
         with self.assertRaisesRegex(ValueError, "simulation resolution differs"):
-            build_curated_core_draft(report, **args)
+            build_curated_core_draft(report, **args, attribution=self._attribution(
+                args["config_key"], args["repository"]))
 
         report, args = self.fixture("ibex")
         report.successful_candidate.source_sets["files"] = ["rtl/core.vhd"]
         report.successful_candidate.source_sets["simulation"] = {
             "exclude": [], "include": [], "effective_files": ["rtl/core.vhd"]}
         with self.assertRaisesRegex(ValueError, "VHDL library"):
-            build_curated_core_draft(report, **args)
+            build_curated_core_draft(report, **args, attribution=self._attribution(
+                args["config_key"], args["repository"]))
+
+    # --- Attribution-specific tests ---
+
+    def test_attribution_missing_required_field(self):
+        report, args = self.fixture("ibex")
+        bad_attribution = {k: v for k, v in self._attribution(
+            args["config_key"], args["repository"]).items() if k != "config_key"}
+        with self.assertRaisesRegex(ValueError, "missing attribution for required field"):
+            build_curated_core_draft(report, **args, attribution=bad_attribution)
+
+    def test_attribution_value_mismatch(self):
+        report, args = self.fixture("ibex")
+        bad_attribution = deepcopy(self._attribution(
+            args["config_key"], args["repository"]))
+        bad_attribution["name"]["value"] = "WRONG_NAME"
+        with self.assertRaisesRegex(ValueError, "attribution value.*does not match"):
+            build_curated_core_draft(report, **args, attribution=bad_attribution)
+
+    def test_attribution_unknown_field(self):
+        report, args = self.fixture("ibex")
+        bad_attribution = deepcopy(self._attribution(
+            args["config_key"], args["repository"]))
+        bad_attribution["bogus_field"] = {"source": "x", "evidence": "y", "value": None}
+        with self.assertRaisesRegex(ValueError, "unknown attribution field"):
+            build_curated_core_draft(report, **args, attribution=bad_attribution)
+
+    def test_attribution_missing_optional_field_when_present(self):
+        """When an optional field is in the draft, attribution must include it."""
+        report, args = self.fixture("ibex")
+        bad_attribution = {k: v for k, v in self._attribution(
+            args["config_key"], args["repository"]).items() if k != "notes"}
+        with self.assertRaisesRegex(ValueError, "missing attribution"):
+            build_curated_core_draft(report, **args, attribution=bad_attribution)
+
+    def test_attribution_empty_source(self):
+        report, args = self.fixture("ibex")
+        bad_attribution = deepcopy(self._attribution(
+            args["config_key"], args["repository"]))
+        bad_attribution["name"]["source"] = ""
+        with self.assertRaisesRegex(ValueError, "attribution source.*non-empty"):
+            build_curated_core_draft(report, **args, attribution=bad_attribution)
+
+    def test_attribution_empty_evidence(self):
+        report, args = self.fixture("ibex")
+        bad_attribution = deepcopy(self._attribution(
+            args["config_key"], args["repository"]))
+        bad_attribution["name"]["evidence"] = ""
+        with self.assertRaisesRegex(ValueError, "attribution evidence.*non-empty"):
+            build_curated_core_draft(report, **args, attribution=bad_attribution)
+
+    def test_attribution_detached_output(self):
+        """Modifying returned attribution must not affect future builds."""
+        report, args = self.fixture("ibex")
+        attr = self._attribution(args["config_key"], args["repository"])
+        result = build_curated_core_draft(report, **args, attribution=attr)
+        result["attribution"]["config_key"]["source"] = "mutated"
+        result2 = build_curated_core_draft(report, **args, attribution=attr)
+        self.assertEqual(result2["attribution"]["config_key"]["source"], "reviewed manifest")
+
+    def test_attribution_with_optional_fields_omitted(self):
+        """Omitting optional fields means no attribution entry needed."""
+        report, args = self.fixture("ibex")
+        # Build args without optional fields
+        minimal_args = {k: v for k, v in args.items()
+                        if k not in ("description", "license", "notes")}
+        minimal_attr = {k: v for k, v in self._attribution(
+            args["config_key"], args["repository"]).items()
+                        if k in ("config_key", "name", "folder", "repository")}
+        result = build_curated_core_draft(report, **minimal_args, attribution=minimal_attr)
+        draft = result["draft"]
+        self.assertNotIn("description", draft)
+        self.assertNotIn("license", draft)
+        self.assertNotIn("notes", draft)
+        self.assertEqual(result["attribution"], minimal_attr)
 
 
 if __name__ == "__main__":

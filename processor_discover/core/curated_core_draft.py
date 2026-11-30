@@ -13,6 +13,68 @@ from .api import DiscoveryReport
 
 _MISSING = object()
 _KINDS = {"generator", "environment", "submodule", "reviewed_patch"}
+_REQUIRED_METADATA = {"config_key", "name", "folder", "repository"}
+_OPTIONAL_METADATA = {"description", "license", "notes"}
+_ALL_METADATA = _REQUIRED_METADATA | _OPTIONAL_METADATA
+
+
+def _validate_metadata_attribution(
+    draft: dict[str, Any], attribution: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Validate and return a detached copy of *attribution* for the draft.
+
+    Every identity/metadata field present in the draft must have an
+    attribution entry; every attribution entry must correspond to a known
+    metadata field.  Required fields are checked explicitly so that an
+    empty dict is always rejected.  Each attribution entry must contain
+    ``source``, ``evidence`` and ``value`` as non-empty strings (except
+    ``value`` which must match the draft field).  Unknown field names or
+    mismatched values raise ``ValueError``.
+    """
+    if not isinstance(attribution, Mapping):
+        raise ValueError("attribution must be a mapping")
+    for field in _REQUIRED_METADATA:
+        if field not in attribution:
+            raise ValueError(f"missing attribution for required field: {field}")
+    # Attribution keys must only contain known metadata field names.
+    for field in attribution:
+        if field not in _ALL_METADATA:
+            raise ValueError(f"unknown attribution field: {field}")
+    # Every draft metadata field must have attribution.
+    for field in _ALL_METADATA:
+        if field in draft and field not in attribution:
+            raise ValueError(f"missing attribution for draft field: {field}")
+    for field, entry in attribution.items():
+        if not isinstance(entry, Mapping):
+            raise ValueError(f"attribution entry for {field} must be a mapping")
+        if "source" not in entry or "evidence" not in entry or "value" not in entry:
+            raise ValueError(
+                f"attribution entry for {field} must have source, evidence, value"
+            )
+        if not isinstance(entry["source"], str) or not entry["source"]:
+            raise ValueError(f"attribution source for {field} must be a non-empty string")
+        if not isinstance(entry["evidence"], str) or not entry["evidence"]:
+            raise ValueError(f"attribution evidence for {field} must be a non-empty string")
+        if not _values_match(entry["value"], draft[field]):
+            raise ValueError(
+                f"attribution value for {field} does not match draft value"
+            )
+    return deepcopy(dict(attribution))
+
+
+def _values_match(a: Any, b: Any) -> bool:
+    """Deep equality for attribution value vs draft field value."""
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        if set(a) != set(b):
+            return False
+        return all(_values_match(a[k], b[k]) for k in a)
+    if isinstance(a, list):
+        if len(a) != len(b):
+            return False
+        return all(_values_match(x, y) for x, y in zip(a, b))
+    return a == b
 
 
 def build_curated_core_draft(
@@ -21,12 +83,20 @@ def build_curated_core_draft(
     selected_values: Mapping[str, Any], description: Any = _MISSING,
     license: Any = _MISSING, notes: Any = _MISSING,
     preparation_records: tuple[Mapping[str, Any], ...] = (),
+    attribution: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Return ``{'draft': ..., 'report_id': ..., 'candidate_id': ...}``.
+    """Return ``{'draft': ..., 'report_id': ..., 'candidate_id': ..., 'attribution': ...}``.
 
     Preparation records have ``kind``, ``value``, ``reason``, ``evidence_ref``
     and ``review_target``; records for executed preparations also carry their
     actual ``invocation_id``. Their value is the reviewed neutral payload.
+
+    Attribution maps each draft identity/metadata field name to a mapping with
+    ``source``, ``evidence`` and ``value``.  Required fields (config_key, name,
+    folder, repository) must always have attribution entries.  Optional fields
+    (description, license, notes) only need attribution when present in the
+    draft.  Unknown field names, mismatched values, or missing attribution for
+    a required field raise ``ValueError`` before any draft is returned.
     """
     try:
         from processor_ci_configuration_contracts import (
@@ -99,6 +169,10 @@ def build_curated_core_draft(
         if value is not _MISSING:
             draft[key] = deepcopy(value)
 
+    if attribution is None:
+        attribution = {}
+    validated_attribution = _validate_metadata_attribution(draft, attribution)
+
     expected = {item["invocation_id"] for item in snapshot["preparation_invocations"]}
     covered: set[str] = set()
     preparation: dict[str, Any] = {}
@@ -151,4 +225,5 @@ def build_curated_core_draft(
                     resolved["vhdl_libraries"].get(path) != library:
                 raise ValueError("unreviewed or mismatched VHDL library")
     return {"draft": draft, "report_id": snapshot["report_id"],
-            "candidate_id": candidate["candidate_id"]}
+            "candidate_id": candidate["candidate_id"],
+            "attribution": validated_attribution}
