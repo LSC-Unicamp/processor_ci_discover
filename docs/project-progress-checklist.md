@@ -97,11 +97,14 @@ The [Phase 3 plan](phase3-implementation-plan.md) groups the unchanged eight D3-
 
 All five frozen subphases and the original D3-A–H acceptance are complete. Phase 3 is closed; Phase 4 preparation has not started.
 
-## Phase 4 — unified language and generator behavior (open; D4-A–F)
+## Phase 4 — unified language and generator behavior (functional subphases frozen)
 
-- [ ] Make Verilog/SV/VHDL and generated Chisel/Bluespec candidates use one comparable candidate, diagnostic and report contract. Existing adapters are partial; `D4-A/C` remains open.
-- [ ] Resolve VHDL library/generic assignments and preserve source-to-generated artifact provenance across all supported producers. `D4-B/D`.
-- [ ] Select targets explicitly in mixed repositories and document the boundary for genuinely mixed-language simulation. `D4-E/F`.
+The [Phase 4 plan](phase4-implementation-plan.md) preserves the six original D4-A–F requirements in four independently closable milestones. The original denominator and Phase 4 exit criterion remain unchanged.
+
+- [ ] **4A — Comparable HDL attempt evidence** (`D4-A`): same schema-valid candidate, ordered invocation, diagnostic and validation-level shape for Verilator and GHDL success/failure/unavailable outcomes. 4A-1 implementation ready.
+- [ ] **4B — VHDL library and generic bindings** (`D4-B`): opt-in audited default/exceptional VHDL libraries and typed selected generics, with pinned legacy ordered-command comparison and structured invalid-binding failure. Waits for 4A runner integration.
+- [ ] **4C — Generated candidates and artifact lineage** (`D4-C/D`): reviewed isolated Chisel/Bluespec preparation yields ordinary HDL-gated candidates and separate authored/generated source lists with stable digest/command edges; failed preparation publishes no usable config. Pure lineage adapter 4C-1 ready; assembled wiring follows.
+- [ ] **4D — Target-scoped language selection** (`D4-E/F`): independent SV/VHDL target closures, explicit target choice and exact `unsupported_mixed_language` evidence without language dropping or config publication. Pure target classifier 4D-1 ready; generator wiring follows.
 
 ## Phase 5 — consumer compatibility and publication (open; D5-A–F)
 
