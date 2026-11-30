@@ -73,7 +73,7 @@ from .file_manager import (
 )
 from .graph import plot_processor_graph, build_module_graph
 from .output import create_output_json, build_discovery_report, save_discovery_report
-from .candidate_export import candidate_identity, export_candidates
+from .candidate_export import candidate_identity, export_candidates, select_validated_candidate
 from ..lang.bluespec_manager import find_bsv_files
 from ..lang.chisel_manager import find_scala_files
 from ..utils.log import print_green, print_red, print_yellow
@@ -2787,8 +2787,8 @@ def generate_processor_config(
         source_plan = manifest_plan
         include_dirs = set(manifest_plan.ordered_include_dirs)
     elif files and not deps_fetched:
-        relative_files = [os.path.relpath(path, destination_path) if os.path.isabs(path)
-                          else path for path in files]
+        relative_files = sorted({os.path.relpath(path, destination_path) if os.path.isabs(path)
+                                 else path for path in files})
         source_plan = order_sources(destination_path, relative_files,
                                     include_dirs=sorted(include_dirs))
     else:
@@ -3211,28 +3211,20 @@ def generate_processor_config(
         is_simulable,
     )
 
-    # Blocker 6: is_simulable reflects actual simulation, not just compilation.
-    # The validation gate uses the validation level and evidence from candidates.
-    # Blocker 1 residual: pick the FIRST successful candidate, not the last tried
-    # (candidates[-1] would be wrong when early pass / later fail).
+    # Validate all successful attempts before applying requested/heuristic precedence.
     _validation_passed = False
     _validation_level: str | None = None
     _validation_evidence: str | None = None
     _best: CandidateResult | None = None
     if run_context.candidates:
-        # Prefer the first candidate that passed the tool and path checks.
         for _c in run_context.candidates:
             if _c.status == "compilation_success":
                 missing_inputs = missing_config_inputs(destination_path, _c.files, _c.include_dirs)
                 if missing_inputs:
                     _c.status = "failure"
                     _c.errors.extend(missing_inputs)
-                else:
-                    _best = _c
-                    break
-        if _best is None:
-            _best = run_context.candidates[-1]
-        if _best.status == "compilation_success":
+        _best = select_validated_candidate(run_context.candidates)
+        if _best is not None:
             _validation_passed = True
             output_json["top_module"] = _best.top_module
             output_json["sim_files"] = list(_best.files)
@@ -3242,6 +3234,7 @@ def generate_processor_config(
                 if actual_includes is not None:
                     _best.include_dirs = list(actual_includes)
             output_json["include_dirs"] = list(_best.include_dirs)
+            output_json["extra_flags"] = list(_best.extra_flags)
             _validation_level = "compilation_success"
             _validation_evidence = (
                 f"lint/compile succeeded for {_best.top_module}"

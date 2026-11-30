@@ -2,6 +2,7 @@
 
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 
 from .api import CandidateResult, compute_candidate_id
@@ -27,11 +28,37 @@ def candidate_identity(candidate: CandidateResult) -> tuple:
     )
 
 
+def _merge_candidates(attempts: list[CandidateResult]) -> list[CandidateResult]:
+    """Merge roles by identity without changing the ordered attempt history."""
+    merged = {}
+    for candidate in attempts:
+        identity = candidate_identity(candidate)
+        if identity not in merged:
+            merged[identity] = replace(candidate, roles=list(candidate.roles))
+        else:
+            prior = merged[identity]
+            roles = list(dict.fromkeys(prior.roles + candidate.roles))
+            if candidate.status == "compilation_success" and prior.status != "compilation_success":
+                merged[identity] = replace(candidate, roles=roles)
+            else:
+                prior.roles = roles
+                if candidate.heuristic_rank > 0:
+                    prior.heuristic_rank = min(filter(lambda rank: rank > 0,
+                                                      (prior.heuristic_rank, candidate.heuristic_rank)))
+    for candidate in merged.values():
+        candidate.roles = [role for role in ("requested", "first_heuristic", "fallback") if role in candidate.roles] + [
+            role for role in candidate.roles if role not in {"requested", "first_heuristic", "fallback"}
+        ]
+    return list(merged.values())
+
+
 def select_candidates(attempts: list[CandidateResult]) -> list[CandidateResult]:
-    """Promote requested, first heuristic, and first validated fallback in role order."""
-    requested = next((c for c in attempts if "requested" in c.roles), None)
-    heuristic = next((c for c in attempts if "first_heuristic" in c.roles), None)
-    fallback = next((c for c in attempts if c.status == "compilation_success" and "fallback" in c.roles), None)
+    """Export role evidence once per identity, retaining the strongest result."""
+    candidates = _merge_candidates(attempts)
+    requested = next((c for c in candidates if "requested" in c.roles), None)
+    heuristic = next((c for c in candidates if "first_heuristic" in c.roles), None)
+    fallback = next((c for c in sorted(candidates, key=lambda c: (c.heuristic_rank or float("inf"), c.candidate_id))
+                     if c.status == "compilation_success" and "fallback" in c.roles), None)
     selected = []
     identities = set()
     for candidate in (requested, heuristic, fallback):
@@ -42,6 +69,16 @@ def select_candidates(attempts: list[CandidateResult]) -> list[CandidateResult]:
             selected.append(candidate)
             identities.add(identity)
     return selected
+
+
+def select_validated_candidate(attempts: list[CandidateResult]) -> CandidateResult | None:
+    """Prefer a validated request, then validated heuristics by rank and ID."""
+    successful = [c for c in _merge_candidates(attempts) if c.status == "compilation_success"]
+    requested = [c for c in successful if "requested" in c.roles]
+    if requested:
+        return min(requested, key=lambda c: c.candidate_id)
+    heuristics = [c for c in successful if any(role in c.roles for role in ("first_heuristic", "fallback"))]
+    return min(heuristics, key=lambda c: (c.heuristic_rank or float("inf"), c.candidate_id)) if heuristics else None
 
 
 def export_candidates(config_path: str, repo_name: str, url: str, language_version: str, attempts: list[CandidateResult]) -> list[str]:
