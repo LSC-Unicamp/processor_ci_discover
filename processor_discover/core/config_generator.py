@@ -2010,7 +2010,8 @@ def generate_processor_config(
     """
     if legacy_input is not None:
         from .legacy_input import run_legacy_candidate
-        return run_legacy_candidate(url, config_path, local_repo, legacy_input, context)
+        return run_legacy_candidate(url, config_path, local_repo, legacy_input, context,
+                                    run_timeout=run_timeout)
     # Resolve caller choices before any clone, preparation, or HDL command.
     if define_mode not in {"legacy", "strict"}:
         raise ValueError("define_mode must be legacy or strict")

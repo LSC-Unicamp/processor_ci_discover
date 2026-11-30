@@ -634,8 +634,8 @@
                     "replay_fingerprint": "38d8cc6472a16a5ea88be4bc27fa736d7820c61c26472e35e95f7e14f2ea2464",
                     "invocation_index": 1,
                     "output_truncated": false,
-                    "output_bytes_seen": null,
-                    "output_limit_bytes": null,
+                    "output_bytes_seen": 35067,
+                    "output_limit_bytes": 1048576,
                     "cwd": "/tmp/discover-cfg02-ibex-source-9baae205",
                     "cleanup_limitation": null
                 }

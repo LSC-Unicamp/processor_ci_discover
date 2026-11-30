@@ -3,18 +3,18 @@
 import hashlib
 import json
 from pathlib import Path
-import shutil
 import subprocess
 
-from .api import CandidateInvocationRecord, CandidateResult, propose_source_sets
+from .api import CandidateResult, propose_source_sets
 from .output import build_discovery_report, save_discovery_report
-from ..runners.verilator_runner import _build_verilator_cmd
+from ..runners.verilator_runner import _build_verilator_cmd, _run
 
 _IBEX_CONFIG_SHA256 = '4bd90ca5fcb2b824fa41ce89616d113f8dcf261daa4e0c873edca06c55b12216'
 _IBEX_SOURCE_REVISION = '19592a1fc7ba7e85427906cd4d86b8356b91a45d'
 
 
-def run_legacy_candidate(url, config_path, local_repo, request, context=None):
+def run_legacy_candidate(url, config_path, local_repo, request, context=None,
+                         run_timeout=None):
     """Run one lint frontend on reviewed legacy simulation inputs.
 
     request requires config_path, config_sha256, and source_revision. The
@@ -74,23 +74,19 @@ def run_legacy_candidate(url, config_path, local_repo, request, context=None):
                                top, language, flags, preserve_order=True)
     if argv[-len(simulation):] != simulation:
         raise ValueError('Verilator frontend changed reviewed source order')
-    outcome, reason, code, log = 'skipped', '', None, ''
-    if shutil.which('verilator') is None:
-        outcome, reason = 'unavailable', 'Verilator executable unavailable'
-    else:
-        try:
-            completed = subprocess.run(argv, cwd=root, capture_output=True, text=True,
-                                       timeout=120, errors='replace')
-            code = completed.returncode
-            log = (completed.stdout + completed.stderr)[:1_000_000]
-            outcome = 'success' if code == 0 else 'failure'
-            reason = '' if code == 0 else f'Verilator exited with code {code}'
-        except subprocess.TimeoutExpired:
-            outcome, reason = 'timeout', 'Verilator exceeded 120 seconds'
-    invocation = CandidateInvocationRecord(command='verilator', argv=argv,
-        input_files=selected['rtl_files'], source_files=selected['rtl_files'],
-        include_dirs=selected['include_dirs'], cwd=str(root), raw_log=log,
-        exit_code=code, outcome=outcome, reason=reason)
+    timeout = min(120, run_timeout) if run_timeout is not None else 120
+    if context is not None:
+        timeout = context.command_timeout(timeout)
+    if timeout <= 0:
+        raise ValueError('legacy candidate command budget exhausted')
+    invocations = []
+    code, log = _run(argv, str(root), timeout=timeout, invocations=invocations,
+                     source_files=selected['rtl_files'])
+    invocation = invocations[0]
+    invocation.cwd = str(root)
+    outcome, reason = invocation.outcome, invocation.reason
+    if context is not None:
+        context.note_invocation(invocation)
     candidate = CandidateResult(top_module=top, top_file=next((p for p in simulation if p.endswith('/' + top + '.sv')), None),
         roles=['requested'], status='compilation_success' if outcome == 'success' else 'failure',
         files=simulation, include_dirs=selected['include_dirs'], extra_flags=flags,
@@ -101,14 +97,19 @@ def run_legacy_candidate(url, config_path, local_repo, request, context=None):
                            ('sim_files', 'source_files', 'include_dirs', 'extra_flags',
                             'simulation_extra_flags', 'parameters', 'generic_map')}},
         compile_command=argv, exit_code=code, errors=[reason] if reason else [],
-        invocations=[invocation], repo_root=str(root), source_sets=proposal)
+        invocations=invocations, repo_root=str(root), source_sets=proposal)
     report = build_discovery_report(repo_name=legacy.config_key, repository_url=url,
         candidates=[candidate], successful_candidate=candidate if outcome == 'success' else None,
         output_json=None, repo_root=str(root), core_input_path=str(config))
     report.source_plan = {'effective_files': simulation, 'ordered_include_dirs': selected['include_dirs'],
                           'ordered_defines': [], 'edges': [], 'diagnostics': []}
     report.core_input_digest = digest
-    report.stop_reason = 'command_timeout' if outcome == 'timeout' else 'none'
+    report.stop_reason = {
+        'timeout': 'command_timeout', 'output_limit': 'output_limit',
+        'resource_limit': 'resource_limit', 'interrupted': 'interrupted',
+    }.get(outcome, 'none')
+    if context is not None and context.stop_reason != 'none':
+        report.stop_reason = context.stop_reason
     report_path = save_discovery_report(report, str(Path(config_path) / 'discovery' / legacy.config_key), legacy.config_key)
     if context is not None:
         context.report_path = report_path

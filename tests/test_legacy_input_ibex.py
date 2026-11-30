@@ -31,7 +31,15 @@ def test_pinned_legacy_selection_and_revision_guards(tmp_path, monkeypatch):
                                   legacy_input={**request, 'source_revision': '0' * 40})
     from processor_discover.core.legacy_input import run_legacy_candidate
     # Exercise neutral resolution and schema-valid blocked evidence.
-    monkeypatch.setattr('processor_discover.core.legacy_input.shutil.which', lambda _: None)
+    from processor_discover.core.api import CandidateInvocationRecord
+    def unavailable(argv, cwd, timeout, invocations, source_files):
+        invocations.append(CandidateInvocationRecord(
+            command='verilator', argv=argv, input_files=list(source_files),
+            source_files=list(source_files), outcome='unavailable',
+            reason='Verilator executable unavailable', cwd=cwd,
+        ))
+        return 127, '[UNAVAILABLE] Verilator executable unavailable'
+    monkeypatch.setattr('processor_discover.core.legacy_input._run', unavailable)
     run_legacy_candidate(raw['repository'], str(tmp_path), str(checkout), request)
     report = json.loads((tmp_path / 'discovery/ibex/report.json').read_text())
     candidate = report['candidates'][0]
