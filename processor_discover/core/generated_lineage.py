@@ -66,7 +66,6 @@ class GeneratedLineage:
                 for e in self.edges
             ],
             "errors": list(self.errors),
-            "publishable": self.publishable,
         }
 
 

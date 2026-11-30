@@ -1855,7 +1855,12 @@ def emit_verilog(
             locations = [directory] + [os.path.join(directory, name) for name in
                                        ("rtl", "generated", "build", "verilog", "target")]
             candidates = [path for location in locations for path in glob.glob(os.path.join(location, "*.v"))]
-            candidates.sort(key=lambda path: os.path.getmtime(path), reverse=True)
+            candidates.sort(key=lambda path: os.path.relpath(path, repo_root or directory))
+            if candidates and invocation_evidence is not None and invocation_evidence:
+                invocation_evidence[-1]["generated_files"] = [
+                    os.path.relpath(path, repo_root or directory).replace(os.sep, "/")
+                    for path in candidates
+                ]
             return (True, candidates[0], log_output) if candidates else (False, "", log_output)
         except Exception as exc:
             if invocation_evidence is not None:

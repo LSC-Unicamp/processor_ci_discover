@@ -298,7 +298,7 @@ def _verify_generated_lineage(repo_root, stage, source_files, generated_files,
     records = []
     producer_evidence = [item for item in evidence if item.get("command") != "verilator"]
     successful = [item for item in producer_evidence if item.get("outcome") == "success"]
-    if successful:
+    if successful and producer_evidence[-1].get("outcome") == "success":
         producer_evidence = successful[-1:]
     for item in producer_evidence:
         if item.get("command") == "verilator":
@@ -311,11 +311,25 @@ def _verify_generated_lineage(repo_root, stage, source_files, generated_files,
             reason=item.get("reason", ""),
             artifact_digests=dict(item.get("artifact_digests", {})),
         ))
+    # The reviewed recipe version alone is insufficient: the selected main
+    # class, SBT/Mill command and retry order are effective recipe inputs.
+    # Normalize disposable paths before they enter the lineage identity.
+    recipe_commands = [
+        (item.get("command", ""), [
+            str(arg).replace(str(stage), "__WORKDIR__").replace(
+                str(repo_root), "__REPO__")
+            for arg in item.get("argv", [])
+        ])
+        for item in producer_evidence
+    ]
+    effective_recipe = hashlib.sha256(json.dumps(
+        [recipe_id, recipe_commands], sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")).hexdigest()
     lineage = build_lineage(
         authored_root=Path(repo_root), isolation_root=Path(stage),
         authored_sources=list(dict.fromkeys(source_files)),
         expected_generated_files=list(generated_files), invocations=records,
-        recipe_id=recipe_id,
+        recipe_id=effective_recipe,
     )
     return lineage
 
@@ -1836,7 +1850,6 @@ def generate_processor_config(
         raise ValueError("explicit defines require strict define mode")
     explicit_define_flags = [parse_define(raw) for raw in (explicit_defines or [])]
     if selected_values is not None:
-        import hashlib
         try:
             from processor_ci_configuration_contracts import project_selected_values
         except ImportError as exc:
@@ -2226,8 +2239,12 @@ def generate_processor_config(
                     if expected.is_absolute() or ".." in expected.parts or expected.name != artifact:
                         raise ArtifactRejected("unsafe generated output path")
                     invocation_evidence[-1]["artifact_digests"] = {expected.as_posix(): digest}
+                    bsv_sources = config.get("source_files") or [
+                        Path(name).relative_to(destination_path).as_posix()
+                        for name in find_bsv_files(destination_path)
+                    ]
                     lineage = _verify_generated_lineage(
-                        destination_path, stage, config.get("source_files", []),
+                        destination_path, stage, bsv_sources,
                         [expected.as_posix()], invocation_evidence,
                         "bluespec-reviewed-bsc-v1")
                     if not lineage.publishable:
@@ -2277,7 +2294,8 @@ def generate_processor_config(
                 "[WARNING] Failed to process Bluespec project or compilation failed"
             )
             if not config or preparation_blocked:
-                # Failed preparation must leave any previously published output intact.
+                if not preparation_blocked:
+                    _remove_stale_core_output(config_path, repo_name)
 
                 # Build a failed CandidateResult from the no-config result
                 candidate_result = CandidateResult(
@@ -2472,10 +2490,6 @@ def generate_processor_config(
                     files = list(config.get("files", []))
                     if not files:
                         raise ArtifactRejected("Chisel emitted no RTL")
-                    producer = next((item for item in reversed(invocation_evidence)
-                                     if item.get("outcome") == "success"), None)
-                    if producer is None:
-                        raise ArtifactRejected("missing successful generator invocation")
                     # The reviewed built-in sbt/mill path supplies the ordered recipe.
                     # Read actual bytes before the disposable stage is removed.
                     checked = []
@@ -2483,8 +2497,15 @@ def generate_processor_config(
                         relative = Path(name)
                         digest = digest_preparation_artifact(stage, name, max_bytes=16 * 1024 * 1024)
                         checked.append((relative, digest))
+                    producer = next((item for item in reversed(invocation_evidence)
+                                     if item.get("outcome") == "success"), None)
+                    if producer is None:
+                        raise ArtifactRejected("missing successful generator invocation")
                     producer["artifact_digests"] = {p.as_posix(): d for p, d in checked}
-                    sources = list(dict.fromkeys(config.get("source_files", [])))
+                    sources = list(dict.fromkeys(config.get("source_files") or [
+                        Path(name).relative_to(destination_path).as_posix()
+                        for name in find_scala_files(destination_path)
+                    ]))
                     lineage = _verify_generated_lineage(destination_path, stage, sources, files,
                                                         invocation_evidence, "chisel-reviewed-sbt-mill-v1")
                     if not lineage.publishable:
@@ -2535,7 +2556,9 @@ def generate_processor_config(
                         finally:
                             staged_output.unlink(missing_ok=True)
                 except (ArtifactRejected, OSError, ValueError) as exc:
-                    artifact_error = str(exc)
+                    artifact_error = (f"missing generated source: {files[0]}"
+                                      if files and not (stage / files[0]).exists()
+                                      else str(exc))
                     rejected_config = config
                     rejected_config["is_simulable"] = False
                     config = None
@@ -2556,7 +2579,9 @@ def generate_processor_config(
             # published config; ordinary generator failures retain the
             # established same-core stale-output invalidation behavior.
             incomplete = {"blocked", "unavailable", "timeout", "output_limit", "resource_limit", "interrupted", "skipped"}
-            # Failed preparation leaves any previously published output intact.
+            if (not artifact_error and run_context.stop_reason == "none"
+                    and not any(e.get("outcome") in incomplete for e in invocation_evidence)):
+                _remove_stale_core_output(config_path, repo_name)
 
             # Build a failed CandidateResult from invocation evidence
             invocations: List[CandidateInvocationRecord] = []

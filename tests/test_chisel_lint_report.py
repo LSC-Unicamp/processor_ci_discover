@@ -26,6 +26,13 @@ def _run_chisel(tmp_path, lint_code, *, generated_file=True, generator_attempts=
                     "outcome": "success" if code == 0 else "failure",
                     "reason": "generated RTL" if code == 0 else "bad App failed",
                 })
+        elif generated_file and invocation_evidence is not None:
+            invocation_evidence.append({
+                "command": "sbt", "argv": ["sbt", "runMain pkg.Cpu"],
+                "cwd": str(tmp_path), "input_files": ["Top.scala"],
+                "raw_log": "generated RTL\n", "exit_code": 0,
+                "outcome": "success", "reason": "generated RTL",
+            })
         if generated_file:
             (Path(_directory) / "Cpu.v").write_text("module Cpu; endmodule\n")
         return {
@@ -56,8 +63,8 @@ def _run_chisel(tmp_path, lint_code, *, generated_file=True, generator_attempts=
 def test_chisel_lint_failure_is_final_candidate_failure(tmp_path):
     config, output, candidate, lint_calls = _run_chisel(tmp_path, 1)
     assert len(lint_calls) == 1
-    assert len(candidate["invocations"]) == 1
-    lint = candidate["invocations"][0]
+    assert [inv["command"] for inv in candidate["invocations"]] == ["sbt", "verilator"]
+    lint = candidate["invocations"][-1]
     assert (lint["argv"], lint["cwd"]) == lint_calls[0]
     assert lint["command"] == "verilator"
     assert lint["input_files"] == ["Cpu.v"]
@@ -77,7 +84,7 @@ def test_chisel_lint_failure_is_final_candidate_failure(tmp_path):
 def test_chisel_lint_success_records_validation_level(tmp_path):
     config, output, candidate, lint_calls = _run_chisel(tmp_path, 0)
     assert len(lint_calls) == 1
-    assert [i["outcome"] for i in candidate["invocations"]] == ["success"]
+    assert [i["outcome"] for i in candidate["invocations"]] == ["success", "success"]
     assert candidate["status"] == "compilation_success"
     assert candidate["exit_code"] == 0
     assert config["discovery"]["validation_gate"]["level"] == "verilator_lint"
