@@ -1909,9 +1909,14 @@ def emit_verilog(
                     verilog_files.extend(recent_files)
 
             if verilog_files:
-                # Sort by modification time (most recent first)
-                verilog_files.sort(key=lambda f: os.path.getmtime(f), reverse=True)
+                # Preserve a reproducible producer order for multi-file RTL.
+                verilog_files.sort(key=lambda f: os.path.relpath(f, directory))
                 verilog_file = verilog_files[0]
+                if invocation_evidence is not None and invocation_evidence:
+                    invocation_evidence[-1]["generated_files"] = [
+                        os.path.relpath(f, repo_root or directory).replace(os.sep, "/")
+                        for f in verilog_files
+                    ]
                 print(f"[SUCCESS] Generated Verilog: {verilog_file}")
                 return True, verilog_file, log_output
 
@@ -2151,7 +2156,9 @@ def process_chisel_project(
     config = {
         "name": repo_name or os.path.basename(directory),
         "folder": os.path.basename(directory),
-        "files": [os.path.relpath(verilog_file, directory)] if verilog_file else [],
+        "files": (invocation_evidence[-1].get("generated_files", [])
+                  if invocation_evidence and invocation_evidence[-1].get("generated_files")
+                  else ([os.path.relpath(verilog_file, directory)] if verilog_file else [])),
         "source_files": [os.path.relpath(path, directory) for name, path in modules],
         "top_module": final_top_module,
         "repository": "",

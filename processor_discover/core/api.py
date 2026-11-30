@@ -537,6 +537,7 @@ class DiscoveryReport:
     repo_root: Optional[str] = field(default=None, repr=False)
     manifest_selection: Optional[Dict[str, Any]] = None
     source_plan: Optional[Dict[str, Any]] = None
+    generated_lineage: Optional[Dict[str, Any]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         import json
@@ -594,6 +595,11 @@ class DiscoveryReport:
             "untried_candidates": self.untried_candidates,
             "manifest_selection": self.manifest_selection,
             "source_plan": self.source_plan,
+            "generated_lineage": self.generated_lineage,
+            "source_sets": ({
+                "files": [f["path"] for f in self.generated_lineage["generated_files"]],
+                "source_files": [f["path"] for f in self.generated_lineage["authored_sources"]],
+            } if self.generated_lineage else None),
         }
         temporary_root = re.escape(tempfile.gettempdir().rstrip("/"))
         staged_path = re.compile(

@@ -78,6 +78,7 @@ from ..lang.bluespec_manager import find_bsv_files
 from ..lang.chisel_manager import find_scala_files
 from ..utils.log import print_green, print_red, print_yellow
 from .api import RunContext, CandidateResult, CandidateInvocationRecord
+from .generated_lineage import build_lineage
 from ..utils.runtime import build_run_context
 from .top_selection import (
     _find_cpu_core_in_soc,
@@ -289,6 +290,34 @@ def _capture_staged_artifacts(stage: Path, original: Path, evidence: Dict[str, A
             break
     if found:
         evidence.setdefault("artifact_digests", {}).update(found)
+
+
+def _verify_generated_lineage(repo_root, stage, source_files, generated_files,
+                              evidence, recipe_id):
+    """Verify scratch bytes and recorded producer digests before promotion."""
+    records = []
+    producer_evidence = [item for item in evidence if item.get("command") != "verilator"]
+    successful = [item for item in producer_evidence if item.get("outcome") == "success"]
+    if successful:
+        producer_evidence = successful[-1:]
+    for item in producer_evidence:
+        if item.get("command") == "verilator":
+            continue
+        records.append(CandidateInvocationRecord(
+            command=item.get("command", recipe_id), argv=list(item.get("argv", [])),
+            input_files=list(item.get("input_files", [])),
+            source_files=list(source_files), raw_log=item.get("raw_log", ""),
+            exit_code=item.get("exit_code"), outcome=item.get("outcome", "failure"),
+            reason=item.get("reason", ""),
+            artifact_digests=dict(item.get("artifact_digests", {})),
+        ))
+    lineage = build_lineage(
+        authored_root=Path(repo_root), isolation_root=Path(stage),
+        authored_sources=list(dict.fromkeys(source_files)),
+        expected_generated_files=list(generated_files), invocations=records,
+        recipe_id=recipe_id,
+    )
+    return lineage
 
 
 def _build_bluespec_candidate_result(
@@ -2120,6 +2149,7 @@ def generate_processor_config(
         print_green("[LOG] Processando projeto Bluespec\n")
         invocation_evidence: List[Dict[str, Any]] = []
         preparation_blocked = False
+        lineage = None
         # BSC sees only a disposable writable checkout. Its argv still uses
         # source-relative inputs, so the recorded command can be replayed.
         with tempfile.TemporaryDirectory(prefix="processor-ci-bluespec-") as work:
@@ -2195,6 +2225,13 @@ def generate_processor_config(
                     expected = Path(config["files"][0])
                     if expected.is_absolute() or ".." in expected.parts or expected.name != artifact:
                         raise ArtifactRejected("unsafe generated output path")
+                    invocation_evidence[-1]["artifact_digests"] = {expected.as_posix(): digest}
+                    lineage = _verify_generated_lineage(
+                        destination_path, stage, config.get("source_files", []),
+                        [expected.as_posix()], invocation_evidence,
+                        "bluespec-reviewed-bsc-v1")
+                    if not lineage.publishable:
+                        raise ArtifactRejected("; ".join(lineage.errors))
                     target = Path(destination_path) / expected
                     parent = target.parent
                     if not parent.is_dir() or not parent.resolve().is_relative_to(Path(destination_path).resolve()):
@@ -2221,6 +2258,16 @@ def generate_processor_config(
                                                 "exit_code": None, "outcome": "unavailable",
                                                 "reason": f"Bluespec staging blocked: {exc}", "raw_log": ""})
                 config = {}
+            if lineage is None and invocation_evidence:
+                try:
+                    authored = [Path(name).relative_to(destination_path).as_posix()
+                                for name in find_bsv_files(destination_path)]
+                    expected = [config["top_module"] + ".v"] if config and config.get("top_module") else []
+                    lineage = _verify_generated_lineage(destination_path, stage, authored,
+                                                        expected, invocation_evidence,
+                                                        "bluespec-reviewed-bsc-v1")
+                except (ValueError, OSError):
+                    pass
 
         preparation_blocked = preparation_blocked or any(
             evid.get("isolation_mode") == "blocked" for evid in invocation_evidence)
@@ -2230,8 +2277,7 @@ def generate_processor_config(
                 "[WARNING] Failed to process Bluespec project or compilation failed"
             )
             if not config or preparation_blocked:
-                if not preparation_blocked:
-                    _remove_stale_core_output(config_path, repo_name)
+                # Failed preparation must leave any previously published output intact.
 
                 # Build a failed CandidateResult from the no-config result
                 candidate_result = CandidateResult(
@@ -2263,6 +2309,7 @@ def generate_processor_config(
                     repo_root=destination_path,
                     preparation_invocations=preparation_invocations, core_input_path=core_input_path,
                 )
+                report.generated_lineage = lineage.to_dict() if lineage else None
                 report.stop_reason = run_context.stop_reason
                 try:
                     _save_report_with_context(
@@ -2359,6 +2406,7 @@ def generate_processor_config(
                 repo_root=destination_path,
                 preparation_invocations=preparation_invocations, core_input_path=core_input_path,
             )
+            report.generated_lineage = lineage.to_dict() if lineage else None
             report.stop_reason = run_context.stop_reason
             _save_report_with_context(report, os.path.join(config_path, "discovery", repo_name), repo_name, run_context)
         except Exception as exc:
@@ -2376,6 +2424,7 @@ def generate_processor_config(
         invocation_evidence: List[Dict[str, Any]] = []
         artifact_error = None
         rejected_config = None
+        lineage = None
         with tempfile.TemporaryDirectory(prefix="discover-chisel-") as temporary:
             stage = Path(temporary) / "source"
             shutil.copytree(destination_path, stage, symlinks=True,
@@ -2417,65 +2466,89 @@ def generate_processor_config(
             if (invocation_evidence and invocation_evidence[-1].get("outcome") == "failure"
                     and not invocation_evidence[-1].get("artifact_digests")):
                 _capture_staged_artifacts(stage, Path(destination_path), invocation_evidence[-1], (".v", ".sv"))
+            lineage = None
             if config:
                 try:
-                    files = config.get("files", [])
-                    if len(files) != 1:
-                        raise ArtifactRejected("Chisel must produce one RTL file")
-                    relative = Path(files[0])
-                    digest = digest_preparation_artifact(stage, relative, max_bytes=16 * 1024 * 1024)
-                    # Reopen through anchored no-follow dirfds after hashing;
-                    # a path swap must not turn promotion into an outside read.
-                    directory_fd = os.open(stage, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-                    try:
-                        for component in relative.parts[:-1]:
-                            next_fd = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
-                                              dir_fd=directory_fd)
-                            os.close(directory_fd)
-                            directory_fd = next_fd
-                        artifact_fd = os.open(relative.parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
-                                              dir_fd=directory_fd)
+                    files = list(config.get("files", []))
+                    if not files:
+                        raise ArtifactRejected("Chisel emitted no RTL")
+                    producer = next((item for item in reversed(invocation_evidence)
+                                     if item.get("outcome") == "success"), None)
+                    if producer is None:
+                        raise ArtifactRejected("missing successful generator invocation")
+                    # The reviewed built-in sbt/mill path supplies the ordered recipe.
+                    # Read actual bytes before the disposable stage is removed.
+                    checked = []
+                    for name in files:
+                        relative = Path(name)
+                        digest = digest_preparation_artifact(stage, name, max_bytes=16 * 1024 * 1024)
+                        checked.append((relative, digest))
+                    producer["artifact_digests"] = {p.as_posix(): d for p, d in checked}
+                    sources = list(dict.fromkeys(config.get("source_files", [])))
+                    lineage = _verify_generated_lineage(destination_path, stage, sources, files,
+                                                        invocation_evidence, "chisel-reviewed-sbt-mill-v1")
+                    if not lineage.publishable:
+                        raise ArtifactRejected("; ".join(lineage.errors))
+                    payloads = []
+                    for relative, digest in checked:
+                        directory_fd = os.open(stage, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
                         try:
-                            if not stat.S_ISREG(os.fstat(artifact_fd).st_mode):
-                                raise ArtifactRejected("generated RTL is not regular")
-                            data = bytearray()
-                            while len(data) <= 16 * 1024 * 1024:
-                                chunk = os.read(artifact_fd, min(65536, 16 * 1024 * 1024 + 1 - len(data)))
-                                if not chunk:
-                                    break
-                                data.extend(chunk)
-                            if len(data) > 16 * 1024 * 1024 or hashlib.sha256(data).hexdigest() != digest:
-                                raise ArtifactRejected("generated RTL changed or exceeded byte cap")
+                            for component in relative.parts[:-1]:
+                                next_fd = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                                                  dir_fd=directory_fd)
+                                os.close(directory_fd)
+                                directory_fd = next_fd
+                            artifact_fd = os.open(relative.parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                                                  dir_fd=directory_fd)
+                            try:
+                                if not stat.S_ISREG(os.fstat(artifact_fd).st_mode):
+                                    raise ArtifactRejected("generated RTL is not regular")
+                                data = bytearray()
+                                while len(data) <= 16 * 1024 * 1024:
+                                    chunk = os.read(artifact_fd, min(65536, 16 * 1024 * 1024 + 1 - len(data)))
+                                    if not chunk:
+                                        break
+                                    data.extend(chunk)
+                                if len(data) > 16 * 1024 * 1024 or hashlib.sha256(data).hexdigest() != digest:
+                                    raise ArtifactRejected("generated RTL changed or exceeded byte cap")
+                            finally:
+                                os.close(artifact_fd)
                         finally:
-                            os.close(artifact_fd)
-                    finally:
-                        os.close(directory_fd)
-                    target = Path(destination_path) / relative
-                    parent = target.parent
-                    if not parent.resolve().is_relative_to(Path(destination_path).resolve()):
-                        raise ArtifactRejected("RTL destination escapes checkout")
-                    if any(part.is_symlink() for part in (parent, *parent.parents)):
-                        raise ArtifactRejected("RTL destination parent is a symlink")
-                    parent.mkdir(parents=True, exist_ok=True)
-                    with tempfile.NamedTemporaryFile(dir=parent, delete=False) as output:
-                        staged_output = Path(output.name)
-                        output.write(data)
-                    try:
-                        if hashlib.sha256(staged_output.read_bytes()).hexdigest() != digest:
-                            raise ArtifactRejected("RTL changed after validation")
-                        os.replace(staged_output, target)
-                    finally:
-                        staged_output.unlink(missing_ok=True)
-                    for evidence in reversed(invocation_evidence):
-                        if evidence.get("outcome") == "success":
-                            evidence["artifact_digests"] = {relative.as_posix(): digest}
-                            break
+                            os.close(directory_fd)
+                        target = Path(destination_path) / relative
+                        parent = target.parent
+                        if not parent.resolve().is_relative_to(Path(destination_path).resolve()):
+                            raise ArtifactRejected("RTL destination escapes checkout")
+                        if any(part.is_symlink() for part in (parent, *parent.parents)):
+                            raise ArtifactRejected("RTL destination parent is a symlink")
+                        payloads.append((target, bytes(data), digest))
+                    # Every artifact is verified before any checkout write.
+                    for target, data, digest in payloads:
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as output:
+                            staged_output = Path(output.name)
+                            output.write(data)
+                        try:
+                            if hashlib.sha256(staged_output.read_bytes()).hexdigest() != digest:
+                                raise ArtifactRejected("RTL changed after validation")
+                            os.replace(staged_output, target)
+                        finally:
+                            staged_output.unlink(missing_ok=True)
                 except (ArtifactRejected, OSError, ValueError) as exc:
-                    artifact_error = (f"missing generated source: {files[0]}"
-                                      if files and not (stage / files[0]).exists() else str(exc))
+                    artifact_error = str(exc)
                     rejected_config = config
                     rejected_config["is_simulable"] = False
                     config = None
+            if lineage is None and invocation_evidence:
+                try:
+                    authored = [Path(name).relative_to(destination_path).as_posix()
+                                for name in find_scala_files(destination_path)]
+                    expected = list(rejected_config.get("files", [])) if rejected_config else []
+                    lineage = _verify_generated_lineage(destination_path, stage, authored,
+                                                        expected, invocation_evidence,
+                                                        "chisel-reviewed-sbt-mill-v1")
+                except (ValueError, OSError):
+                    pass
 
         if not config:
             print_red("[ERROR] Failed to process Chisel project")
@@ -2483,9 +2556,7 @@ def generate_processor_config(
             # published config; ordinary generator failures retain the
             # established same-core stale-output invalidation behavior.
             incomplete = {"blocked", "unavailable", "timeout", "output_limit", "resource_limit", "interrupted", "skipped"}
-            if (not artifact_error and run_context.stop_reason == "none"
-                    and not any(e.get("outcome") in incomplete for e in invocation_evidence)):
-                _remove_stale_core_output(config_path, repo_name)
+            # Failed preparation leaves any previously published output intact.
 
             # Build a failed CandidateResult from invocation evidence
             invocations: List[CandidateInvocationRecord] = []
@@ -2559,6 +2630,7 @@ def generate_processor_config(
                 preparation_invocations=preparation_invocations, core_input_path=core_input_path,
             )
             try:
+                report.generated_lineage = lineage.to_dict() if lineage else None
                 report.stop_reason = run_context.stop_reason
                 _save_report_with_context(report, os.path.join(config_path, "discovery", repo_name), repo_name, run_context)
             except Exception as exc:
@@ -2668,6 +2740,7 @@ def generate_processor_config(
                 repo_root=destination_path,
                 preparation_invocations=preparation_invocations, core_input_path=core_input_path,
             )
+            report.generated_lineage = lineage.to_dict() if lineage else None
             report.stop_reason = run_context.stop_reason
             _save_report_with_context(report, os.path.join(config_path, "discovery", repo_name), repo_name, run_context)
         except Exception:
