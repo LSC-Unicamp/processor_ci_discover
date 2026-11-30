@@ -13,8 +13,7 @@ from typing import Any, Mapping
 FIELDS = (
     "normal_rtl", "simulation_rtl", "authored_sources", "top_module",
     "march", "two_memory", "wrapper_rtl", "wrapper_top", "wrapper_flags",
-    "include_dirs", "generic_map", "wrapper_job", "inspector_job",
-    "ntv_source_job", "perf_asic_job", "perf_fpga_job", "rvbench_job",
+    "include_dirs", "generic_map",
 )
 RAW_FIELDS = (
     "files", "sim_files", "source_files", "top_module", "extra_flags",
@@ -101,7 +100,6 @@ def legacy_projection(raw: Mapping[str, Any], key: str) -> dict[str, Any]:
                          list(raw.get("simulation_extra_flags", [])),
         "include_dirs": raw.get("include_dirs", []),
         "generic_map": raw.get("generic_map"),
-        **consumer_jobs(raw, key),
     }
 
 
@@ -119,7 +117,6 @@ def neutral_projection(shadow: Any, key: str) -> dict[str, Any]:
         "wrapper_flags": wrapper["simulation_flags"],
         "include_dirs": wrapper["include_dirs"],
         "generic_map": wrapper["generic_map"],
-        **consumer_jobs(shadow.raw, key),
     }
 
 

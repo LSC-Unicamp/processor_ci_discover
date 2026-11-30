@@ -7,7 +7,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from .consumer_compare import compare
+from .consumer_compare import compare, consumer_jobs
 
 
 def run(corpus: Path, neutral_src: Path, baseline: Path, keys: list[str]) -> dict:
@@ -61,7 +61,8 @@ def run(corpus: Path, neutral_src: Path, baseline: Path, keys: list[str]) -> dic
             continue
         failures = [r.__dict__ for r in rows if r.status != "equal"]
         cases[key] = {"status": "blocker" if failures else "equal",
-                      "equal_fields": len(rows) - len(failures), "differences": failures}
+                      "equal_fields": len(rows) - len(failures), "differences": failures,
+                      "consumer_input_snapshot": consumer_jobs(raw, key)}
     return {"status": "blocked", "projection_status": "semantic_projection",
             "cases": cases,
             "unresolved": ["Wrapper final validation argv requires generated HDL and tools",

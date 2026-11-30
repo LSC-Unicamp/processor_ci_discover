@@ -44,12 +44,14 @@ fields/states and zero differences. No 202-case run was made at this checkpoint.
 
 ## 5A-2 semantic projection checkpoint (2026-11-30)
 
-The adapter now records config-derived ordered jobs for Wrapper, Inspector,
+The adapter now snapshots config-derived ordered jobs for Wrapper, Inspector,
 NTV source selection, Perf ASIC/FPGA branches, and RV-Bench. These rows retain
 source order, separate validation and simulation flags, top, includes, named
 parameters, and raw omission/null/presence. They are pre-execution inputs;
 generated Makefiles, elaborated HDL, tool-specific argv, and NTV bundles need
-independent evidence. Per-case `equal` means the named projection matched;
+independent evidence. The consumer snapshots are built from the same raw input
+and are **not** compared to an independent neutral or executed consumer job.
+Per-case `equal` means only the original 23 native/neutral fields matched;
 the runner's top-level status is `blocked` while these inputs remain unresolved.
 
 The single all-202 checkpoint command was:
