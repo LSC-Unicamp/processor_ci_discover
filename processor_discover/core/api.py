@@ -386,7 +386,8 @@ def propose_source_sets(repo_root: str, files: List[str], *,
                         library_overrides: Optional[Dict[str, str]] = None,
                         generated_files: Optional[List[str]] = None,
                         simulation_exclude: Optional[List[str]] = None,
-                        simulation_include: Optional[List[str]] = None) -> Dict[str, Any]:
+                        simulation_include: Optional[List[str]] = None,
+                        simulation_ordered_override: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Candidate-only ordered source proposal; never an operational config.
 
     Generated paths are trusted only after the caller verified lineage. All
@@ -430,7 +431,27 @@ def propose_source_sets(repo_root: str, files: List[str], *,
         if path in base:
             errors.append(f"duplicate_simulation_inclusion: {path}")
     effective = [path for path in base if path not in excluded] + included
-    if effective != simulation:
+    stage = {"exclude": excluded, "include": included, "effective_files": effective}
+    if simulation_ordered_override is not None:
+        override = simulation_ordered_override
+        required = {"files", "reason", "evidence_ref", "review_target"}
+        if not isinstance(override, dict) or set(override) != required:
+            errors.append("invalid_simulation_ordered_override: neutral metadata shape required")
+        elif not all(isinstance(override[key], str) and override[key]
+                     for key in required - {"files"}):
+            errors.append("invalid_simulation_ordered_override: review metadata required")
+        elif not isinstance(override["files"], list):
+            errors.append("invalid_simulation_ordered_override: files must be an ordered list")
+        else:
+            ordered = checked(override["files"], "simulation_override")
+            if len(ordered) != len(effective) or set(ordered) != set(effective):
+                errors.append("simulation_override_membership: override may change order only")
+            elif simulation_files is None or ordered != simulation:
+                errors.append("simulation_override_selection_mismatch: reviewed order must match selection")
+            else:
+                stage["ordered_override"] = {**override, "files": ordered}
+                stage["effective_files"] = ordered
+    elif effective != simulation:
         errors.append("simulation_order_unrepresentable: exact exclusion then ordered inclusion changes order")
     overrides = library_overrides or {}
     for path in overrides:
@@ -452,7 +473,7 @@ def propose_source_sets(repo_root: str, files: List[str], *,
         errors.append("unsupported_mixed_language: combined frontend unavailable")
     return {"status": "invalid" if errors else "proposed",
             "files": base, "source_files": authored,
-            "simulation": {"exclude": excluded, "include": included, "effective_files": effective},
+            "simulation": stage,
             "file_languages": file_languages, "vhdl": {"default_library": default_library,
                                                     "library_overrides": overrides},
             "errors": errors, "publication_gate": "CFG-02 effective-job comparison"}

@@ -130,7 +130,15 @@
               "simulation": {"type": "object", "required": ["exclude", "include", "effective_files"], "properties": {
                 "exclude": {"type": "array", "items": {"type": "string"}},
                 "include": {"type": "array", "items": {"type": "string"}},
-                "effective_files": {"type": "array", "items": {"type": "string"}}
+                "effective_files": {"type": "array", "items": {"type": "string"}},
+                "ordered_override": {"type": "object", "additionalProperties": false,
+                  "required": ["files", "reason", "evidence_ref", "review_target"],
+                  "properties": {
+                    "files": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+                    "reason": {"type": "string", "minLength": 1},
+                    "evidence_ref": {"type": "string", "minLength": 1},
+                    "review_target": {"type": "string", "minLength": 1}
+                  }}
               }},
               "file_languages": {"type": "array", "items": {"type": "object", "required": ["path", "language", "library"], "properties": {
                 "path": {"type": "string"}, "language": {"enum": ["verilog", "systemverilog", "vhdl", null]}, "library": {"type": ["string", "null"]}

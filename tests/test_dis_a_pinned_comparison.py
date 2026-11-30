@@ -18,15 +18,42 @@ def raw_case(name):
     return source, json.loads(config.read_text())
 
 
-def test_ibex_simulation_order_cannot_use_only_exclude_include():
+def test_ibex_reviewed_override_matches_native_source_selection(monkeypatch):
     root, raw = raw_case('ibex')
+    monkeypatch.syspath_prepend(str(_ROOT / 'src'))
+    from rv_bench.core.models import CoreConfig
+    native = CoreConfig(raw['name'], raw['folder'], raw['top_module'], raw['files'],
+                        raw, _ROOT / 'config/cores/ibex.json')
+    assert len(native.files) == 58 and len(native.all_files) == 8
+    assert native.all_files == raw['sim_files']
+    override = {'files': native.all_files,
+                'reason': 'Reviewed legacy simulation source order differs from base order',
+                'evidence_ref': 'coordination/cfg02-legacy-baseline-v1.json#cases/ibex',
+                'review_target': 'CFG-02 ibex simulation source selection'}
     proposal = propose_source_sets(str(root), raw['files'],
-                                   source_files=raw.get('source_files', []),
-                                   simulation_files=raw['sim_files'])
-    assert proposal['status'] == 'invalid'
-    assert any('simulation_order_unrepresentable' in e for e in proposal['errors'])
-    assert set(proposal['simulation']['effective_files']) == set(raw['sim_files'])
-    assert proposal['simulation']['effective_files'] != raw['sim_files']
+                                   simulation_files=native.all_files,
+                                   simulation_ordered_override=override)
+    assert proposal['status'] == 'proposed'
+    assert proposal['files'] == native.files
+    assert proposal['simulation']['effective_files'] == native.all_files
+    assert proposal['simulation']['ordered_override'] == override
+    ordinary = [path for path in proposal['files']
+                if path not in proposal['simulation']['exclude']]
+    ordinary += proposal['simulation']['include']
+    assert set(ordinary) == set(native.all_files) and ordinary != native.all_files
+
+    monkeypatch.syspath_prepend('/home/gabcro/Code/Processor_CI/processor_ci_configuration_contracts/src')
+    from processor_ci_configuration_contracts import resolve_core_sources
+    neutral = {'source_sets': {'files': proposal['files'],
+                              'stages': {'simulation': {key: proposal['simulation'][key]
+                                        for key in ('exclude', 'include', 'ordered_override')}}}}
+    assert resolve_core_sources(neutral, stage='simulation', source_root=root)['rtl_files'] == native.all_files
+
+    bad = propose_source_sets(str(root), raw['files'],
+                              simulation_files=native.all_files,
+                              simulation_ordered_override={**override, 'files': native.all_files[:-1]})
+    assert bad['status'] == 'invalid'
+    assert any('simulation_override_membership' in error for error in bad['errors'])
 
 
 def test_neorv32_library_and_order_are_representable_when_supplied():
