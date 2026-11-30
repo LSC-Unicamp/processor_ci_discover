@@ -123,6 +123,8 @@ The [Phase 5 plan](phase5-implementation-plan.md) maps the six original D5-A–F
 
 ## Cross-tool audit deliverables (open; DIS-01–04)
 
+Frozen implementation and finite acceptance: [cross-tool implementation plan](cross-tool-implementation-plan.md). The original four-ID denominator is unchanged; DIS-D publication retains the neutral contract, CFG-02 consumer comparison and deferred 5C-2 gate.
+
 - [ ] `DIS-01`: publish ordered RTL source roles separately from authored `source_files`, exact stage deltas and VHDL-only library proposals after CFG-01/02 effective-job comparison.
 - [ ] `DIS-02`: extract/review typed parameter declarations, catalog bindings, selected build values and preparation recipes without executing unreviewed commands.
 - [ ] `DIS-03`: report provisional top/ISA/clock clues with evidence and uncertainty; never promote `rv32i` or topology defaults to validated facts.
