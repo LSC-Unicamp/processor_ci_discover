@@ -638,6 +638,8 @@ class DiscoveryReport:
     source_plan: Optional[Dict[str, Any]] = None
     generated_lineage: Optional[Dict[str, Any]] = None
     provenance_records: Optional[List[Dict[str, Any]]] = None
+    catalog_proposals: Optional[Dict[str, Any]] = None
+    provisional_clues: Optional[List[Dict[str, Any]]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         import json
@@ -697,6 +699,8 @@ class DiscoveryReport:
             "source_plan": self.source_plan,
             "generated_lineage": self.generated_lineage,
             "provenance_records": self.provenance_records,
+            "catalog_proposals": self.catalog_proposals,
+            "provisional_clues": self.provisional_clues,
             "source_sets": ({
                 "files": [f["path"] for f in self.generated_lineage["generated_files"]],
                 "source_files": [f["path"] for f in self.generated_lineage["authored_sources"]],
@@ -762,6 +766,9 @@ class RunContext:
     top_file_override: Optional[Path] = None
     dependency_target: Optional[str] = None
     selected_projection: Optional[Dict[str, Any]] = None
+    selection_family: Optional[str] = None
+    selection_catalog: Optional[Dict[str, Any]] = None
+    selection_recipes: List[Dict[str, Any]] = field(default_factory=list)
     maximize_attempts: int = 6
     dry_run: bool = False
     seed: Optional[str] = None

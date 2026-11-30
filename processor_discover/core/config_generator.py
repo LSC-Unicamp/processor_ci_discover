@@ -280,6 +280,7 @@ def _save_report_with_context(
         report.ranking = ranking
         report.manifest_selection = run_context.cache.get("manifest_selection")
         report.source_plan = run_context.cache.get("source_plan")
+        _attach_dis_proposals(report, run_context)
         path = save_discovery_report(report, output_dir, repo_name)
         with open(path, "r", encoding="utf-8") as fh:
             run_context.report_data = _json.load(fh)
@@ -289,6 +290,69 @@ def _save_report_with_context(
         run_context.report_path = None
         run_context.report_data = None
         raise
+
+
+def _attach_dis_proposals(report: "DiscoveryReport", context: "RunContext") -> None:
+    """Attach review evidence only; no catalog search, command, or config mutation."""
+    from .catalog_proposals import extract_catalog_proposals
+    from .provisional_clues import Observation, build_provisional_clues
+
+    catalog = context.selection_catalog
+    family = context.selection_family
+    def recipe_dicts(proposals):
+        return [{**recipe.to_dict(), "source_files": list(recipe.source_files),
+                 "argv": list(recipe.argv)} for recipe in proposals.recipes]
+    if catalog is None or not family:
+        recipes = recipe_dicts(extract_catalog_proposals({}, recipes=context.selection_recipes))
+        report.catalog_proposals = {
+            "status": "unavailable", "reason": "caller_catalog_or_family_absent",
+            "declarations": [], "recipes": recipes, "selected_binding": None,
+        }
+    else:
+        proposals = extract_catalog_proposals(
+            {family: catalog}, recipes=context.selection_recipes)
+        report.catalog_proposals = {
+            "status": "proposed", "declarations": [d.to_dict() for d in proposals.declarations],
+            "recipes": recipe_dicts(proposals),
+            "selected_binding": ({"status": "projected", "projection": context.selected_projection}
+                                 if context.selected_projection is not None else None),
+        }
+
+    revision = report.provenance.get("repository_revision") or "unavailable"
+    observations = []
+    seen = set()
+
+    def add(kind, value, origin, reference):
+        if not isinstance(value, str) or not value or not reference:
+            return
+        key = (kind, value, origin, reference)
+        if key not in seen:
+            seen.add(key)
+            observations.append(Observation(kind, value, origin, reference, revision))
+
+    for candidate in report.candidates:
+        ref = f"candidate:{candidate.candidate_id}"
+        for path in (candidate.source_sets or {}).get("source_files", candidate.files):
+            add("source", path, "source_declaration", ref)
+        add("top", candidate.top_module, "source_declaration", ref)
+    for record in report.ranking:
+        if record.get("top_file"):
+            add("top", record.get("top_module"), "source_declaration",
+                f"ranking:{record['candidate_id']}:{record['top_file']}")
+    if context.top_module_override:
+        add("top", context.top_module_override, "user_claim", "request:top_module_override")
+    if context.selected_projection is not None:
+        add("top", context.selected_projection.get("top_module"), "user_claim",
+            "selection:selected_projection.top_module")
+    for record in report.provenance_records or []:
+        if record.get("origin") not in {"explicit_claim", "user_claim"}:
+            continue
+        kind = {"isa": "isa", "march": "isa", "clock": "clock", "clock_hz": "clock"}.get(record.get("property"))
+        if kind:
+            add(kind, record.get("value"), "user_claim",
+                record.get("evidence_reference") or f"claim:{record['property']}")
+    report.provisional_clues = [clue.to_dict() for clue in
+                                build_provisional_clues(observations, source_revision=revision)]
 
 
 def _capture_staged_artifacts(stage: Path, original: Path, evidence: Dict[str, Any],
@@ -1953,6 +2017,8 @@ def generate_processor_config(
         run_context.top_file_override = Path(top_file_override) if top_file_override else run_context.top_file_override
         run_context.dependency_target = dependency_target or run_context.dependency_target
     run_context.selected_projection = projection
+    run_context.selection_family = selection_family or run_context.selection_family
+    run_context.selection_catalog = selection_catalog if selection_catalog is not None else run_context.selection_catalog
     # API-only audited source request. The read-only neutral resolver is called
     # by the GHDL adapter against the actual checkout before any HDL command.
     if vhdl_source_contract is not None:

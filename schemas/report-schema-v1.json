@@ -280,6 +280,21 @@
           "evidence_reference": {"type": ["string", "null"]}
         }
       }
+    },
+    "catalog_proposals": {
+      "type": ["object", "null"],
+      "required": ["status", "declarations", "recipes", "selected_binding"],
+      "properties": {
+        "status": {"enum": ["proposed", "unavailable"]},
+        "reason": {"type": "string"},
+        "declarations": {"type": "array", "items": {"type": "object", "required": ["family", "name", "value_type", "default_status", "constraints", "binding", "source_ref", "confidence"], "properties": {"family": {"type": "string"}, "name": {"type": "string"}, "value_type": {"type": "string"}, "default_status": {"enum": ["known", "unknown", "omitted"]}, "constraints": {"type": "object"}, "binding": {"type": ["object", "null"]}, "source_ref": {"type": ["string", "null"]}, "confidence": {"type": "string"}}}},
+        "recipes": {"type": "array", "items": {"type": "object", "required": ["family", "language", "source_files", "argv", "review_state", "review_reference"], "properties": {"family": {"type": "string"}, "language": {"enum": ["chisel", "bluespec"]}, "source_files": {"type": "array", "items": {"type": "string"}}, "argv": {"type": "array", "items": {"type": "string"}}, "review_state": {"enum": ["reviewed", "unreviewed"]}, "review_reference": {"type": ["string", "null"]}}}},
+        "selected_binding": {"type": ["object", "null"], "properties": {"status": {"const": "projected"}, "projection": {"type": "object"}}}
+      }
+    },
+    "provisional_clues": {
+      "type": ["array", "null"],
+      "items": {"type": "object", "required": ["clue_type", "value", "origin", "status", "evidence_reference", "source_revision"], "properties": {"clue_type": {"enum": ["source", "top", "isa", "clock"]}, "value": {"type": ["string", "null"]}, "origin": {"enum": ["source_declaration", "user_claim", "lint", "unknown"]}, "status": {"enum": ["declared", "unknown", "conflicting"]}, "evidence_reference": {"type": ["string", "null"]}, "source_revision": {"type": "string"}}}
     }
   },
   "definitions": {
