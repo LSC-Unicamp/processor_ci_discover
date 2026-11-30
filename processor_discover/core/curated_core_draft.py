@@ -40,6 +40,8 @@ def _validate_metadata_attribution(
     for field in attribution:
         if field not in _ALL_METADATA:
             raise ValueError(f"unknown attribution field: {field}")
+        if field not in draft:
+            raise ValueError(f"attribution for omitted draft field: {field}")
     # Every draft metadata field must have attribution.
     for field in _ALL_METADATA:
         if field in draft and field not in attribution:

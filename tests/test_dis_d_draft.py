@@ -212,6 +212,16 @@ class DraftTests(unittest.TestCase):
         self.assertNotIn("notes", draft)
         self.assertEqual(result["attribution"], minimal_attr)
 
+    def test_attribution_for_omitted_optional_field_is_rejected(self):
+        report, args = self.fixture("ibex")
+        minimal_args = {k: v for k, v in args.items()
+                        if k not in ("description", "license", "notes")}
+        with self.assertRaisesRegex(ValueError, "attribution for omitted draft field"):
+            build_curated_core_draft(
+                report, **minimal_args,
+                attribution=self._attribution(args["config_key"], args["repository"]),
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
