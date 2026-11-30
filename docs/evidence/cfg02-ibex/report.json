@@ -1,0 +1,706 @@
+{
+    "report_schema_version": "1.0",
+    "report_kind": "discovery",
+    "producer": "processor_discover",
+    "producer_version": "dev",
+    "final_status": "no_success",
+    "source_revision": "19592a1fc7ba7e85427906cd4d86b8356b91a45d",
+    "source_dirty": false,
+    "core_input_digest": "4bd90ca5fcb2b824fa41ce89616d113f8dcf261daa4e0c873edca06c55b12216",
+    "tool_versions": {
+        "verilator": "Verilator 5.054 2026-11-01 rev v5.054",
+        "ghdl": "GHDL 6.0.0 (tarball) [Dunoon edition]"
+    },
+    "artifact_references": [],
+    "repo_name": "ibex",
+    "repository_url": "https://github.com/lowRISC/ibex",
+    "schema_version": "2.0",
+    "candidates": [
+        {
+            "top_module": "ibex_top",
+            "top_file": "rtl/ibex_top.sv",
+            "roles": [
+                "requested"
+            ],
+            "heuristic_rank": 0,
+            "status": "failure",
+            "validation_level": "lint",
+            "files": [
+                "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+                "rtl/ibex_pkg.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+                "rtl/ibex_top.sv"
+            ],
+            "source_sets": {
+                "status": "proposed",
+                "files": [
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+                    "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+                    "rtl/ibex_pkg.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_22_16_dec.sv",
+                    "rtl/ibex_fetch_fifo.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_enc.sv",
+                    "rtl/ibex_compressed_decoder.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_22_16_enc.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_check.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_39_32_dec.sv",
+                    "rtl/ibex_csr.sv",
+                    "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_clock_gating.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_28_22_dec.sv",
+                    "rtl/ibex_controller.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_39_32_dec.sv",
+                    "rtl/ibex_multdiv_fast.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_prince.sv",
+                    "rtl/ibex_alu.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_28_22_enc.sv",
+                    "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_22_16_enc.sv",
+                    "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_clock_mux2.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_lfsr.sv",
+                    "rtl/ibex_dummy_instr.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_22_16_dec.sv",
+                    "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_flop.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_count.sv",
+                    "rtl/ibex_branch_predict.sv",
+                    "rtl/ibex_pmp.sv",
+                    "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_and2.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_mux.sv",
+                    "rtl/ibex_decoder.sv",
+                    "rtl/ibex_counter.sv",
+                    "rtl/ibex_id_stage.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_subst_perm.sv",
+                    "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_buf.sv",
+                    "rtl/ibex_register_file_fpga.sv",
+                    "rtl/ibex_register_file_ff.sv",
+                    "rtl/ibex_register_file_latch.sv",
+                    "rtl/ibex_cs_registers.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_39_32_enc.sv",
+                    "rtl/ibex_icache.sv",
+                    "rtl/ibex_prefetch_buffer.sv",
+                    "rtl/ibex_if_stage.sv",
+                    "rtl/ibex_multdiv_slow.sv",
+                    "rtl/ibex_ex_block.sv",
+                    "rtl/ibex_load_store_unit.sv",
+                    "rtl/ibex_wb_stage.sv",
+                    "rtl/ibex_core.sv",
+                    "rtl/ibex_lockstep.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_39_32_enc.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_adv.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_scr.sv",
+                    "rtl/ibex_top.sv"
+                ],
+                "source_files": [],
+                "simulation": {
+                    "exclude": [
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_22_16_dec.sv",
+                        "rtl/ibex_fetch_fifo.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_enc.sv",
+                        "rtl/ibex_compressed_decoder.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_22_16_enc.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_check.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_39_32_dec.sv",
+                        "rtl/ibex_csr.sv",
+                        "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_clock_gating.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_28_22_dec.sv",
+                        "rtl/ibex_controller.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_39_32_dec.sv",
+                        "rtl/ibex_multdiv_fast.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_prince.sv",
+                        "rtl/ibex_alu.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_28_22_enc.sv",
+                        "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_22_16_enc.sv",
+                        "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_clock_mux2.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_lfsr.sv",
+                        "rtl/ibex_dummy_instr.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_22_16_dec.sv",
+                        "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_flop.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_count.sv",
+                        "rtl/ibex_branch_predict.sv",
+                        "rtl/ibex_pmp.sv",
+                        "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_and2.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_mux.sv",
+                        "rtl/ibex_decoder.sv",
+                        "rtl/ibex_counter.sv",
+                        "rtl/ibex_id_stage.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_subst_perm.sv",
+                        "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_buf.sv",
+                        "rtl/ibex_register_file_fpga.sv",
+                        "rtl/ibex_register_file_ff.sv",
+                        "rtl/ibex_register_file_latch.sv",
+                        "rtl/ibex_cs_registers.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_39_32_enc.sv",
+                        "rtl/ibex_icache.sv",
+                        "rtl/ibex_prefetch_buffer.sv",
+                        "rtl/ibex_if_stage.sv",
+                        "rtl/ibex_multdiv_slow.sv",
+                        "rtl/ibex_ex_block.sv",
+                        "rtl/ibex_load_store_unit.sv",
+                        "rtl/ibex_wb_stage.sv",
+                        "rtl/ibex_core.sv",
+                        "rtl/ibex_lockstep.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_39_32_enc.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_adv.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_scr.sv"
+                    ],
+                    "include": [],
+                    "effective_files": [
+                        "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+                        "rtl/ibex_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+                        "rtl/ibex_top.sv"
+                    ],
+                    "ordered_override": {
+                        "files": [
+                            "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+                            "vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+                            "vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+                            "vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+                            "vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+                            "rtl/ibex_pkg.sv",
+                            "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+                            "rtl/ibex_top.sv"
+                        ],
+                        "reason": "Reviewed legacy simulation source order differs from base order",
+                        "evidence_ref": "coordination/cfg02-legacy-baseline-v1.json#cases/ibex",
+                        "review_target": "CFG-02 ibex simulation source selection"
+                    }
+                },
+                "file_languages": [
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_pkg.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_22_16_dec.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_fetch_fifo.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_enc.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_compressed_decoder.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_22_16_enc.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_check.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_39_32_dec.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_csr.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_clock_gating.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_28_22_dec.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_controller.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_39_32_dec.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_multdiv_fast.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_prince.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_alu.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_28_22_enc.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_22_16_enc.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_clock_mux2.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_lfsr.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_dummy_instr.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_22_16_dec.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_flop.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_count.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_branch_predict.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_pmp.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_and2.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_mux.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_decoder.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_counter.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_id_stage.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_subst_perm.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_buf.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_register_file_fpga.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_register_file_ff.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_register_file_latch.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_cs_registers.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_39_32_enc.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_icache.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_prefetch_buffer.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_if_stage.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_multdiv_slow.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_ex_block.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_load_store_unit.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_wb_stage.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_core.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_lockstep.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_39_32_enc.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_adv.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_scr.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_top.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    }
+                ],
+                "vhdl": {
+                    "default_library": null,
+                    "library_overrides": {}
+                },
+                "errors": [],
+                "publication_gate": "CFG-02 effective-job comparison"
+            },
+            "include_dirs": [
+                "rtl",
+                "vendor/lowrisc_ip/ip/prim_generic/rtl",
+                "vendor/lowrisc_ip/ip/prim/rtl",
+                "vendor/lowrisc_ip/ip/prim_xilinx/rtl",
+                "vendor/lowrisc_ip/dv/sv/dv_utils"
+            ],
+            "extra_flags": [
+                "-DPIPELINED_WISHBONE"
+            ],
+            "parameters": {},
+            "build_context": {
+                "requested_stage": "simulation",
+                "legacy_config_path": "/home/gabcro/Code/Processor_CI/RV-Bench/config/cores/ibex.json",
+                "legacy_config_sha256": "4bd90ca5fcb2b824fa41ce89616d113f8dcf261daa4e0c873edca06c55b12216",
+                "legacy_canonical_digest": "6c38a359443709610de9a9f6ac1f4ea1e2a282b4e70cdeda8f388196588ab40a",
+                "source_revision": "19592a1fc7ba7e85427906cd4d86b8356b91a45d",
+                "field_states": {
+                    "sim_files": "present",
+                    "source_files": "omitted",
+                    "include_dirs": "present",
+                    "extra_flags": "present",
+                    "simulation_extra_flags": "present",
+                    "parameters": "present",
+                    "generic_map": "omitted"
+                }
+            },
+            "compile_command": [
+                "verilator",
+                "--lint-only",
+                "-Wall",
+                "--no-timing",
+                "-Wno-PROCASSWIRE",
+                "--relative-includes",
+                "-DEN_EXCEPT",
+                "-DEN_RVZICSR",
+                "--language",
+                "1800-2023",
+                "--sv",
+                "--top-module",
+                "ibex_top",
+                "-Irtl",
+                "-Ivendor/lowrisc_ip/ip/prim_generic/rtl",
+                "-Ivendor/lowrisc_ip/ip/prim/rtl",
+                "-Ivendor/lowrisc_ip/ip/prim_xilinx/rtl",
+                "-Ivendor/lowrisc_ip/dv/sv/dv_utils",
+                "-DPIPELINED_WISHBONE",
+                "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+                "rtl/ibex_pkg.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+                "rtl/ibex_top.sv"
+            ],
+            "exit_code": 1,
+            "errors": [
+                "Verilator exited with code 1"
+            ],
+            "log_file": null,
+            "invocations": [
+                {
+                    "command": "verilator",
+                    "argv": [
+                        "verilator",
+                        "--lint-only",
+                        "-Wall",
+                        "--no-timing",
+                        "-Wno-PROCASSWIRE",
+                        "--relative-includes",
+                        "-DEN_EXCEPT",
+                        "-DEN_RVZICSR",
+                        "--language",
+                        "1800-2023",
+                        "--sv",
+                        "--top-module",
+                        "ibex_top",
+                        "-Irtl",
+                        "-Ivendor/lowrisc_ip/ip/prim_generic/rtl",
+                        "-Ivendor/lowrisc_ip/ip/prim/rtl",
+                        "-Ivendor/lowrisc_ip/ip/prim_xilinx/rtl",
+                        "-Ivendor/lowrisc_ip/dv/sv/dv_utils",
+                        "-DPIPELINED_WISHBONE",
+                        "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+                        "rtl/ibex_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+                        "rtl/ibex_top.sv"
+                    ],
+                    "replay_argv": [
+                        "verilator",
+                        "--lint-only",
+                        "-Wall",
+                        "--no-timing",
+                        "-Wno-PROCASSWIRE",
+                        "--relative-includes",
+                        "-DEN_EXCEPT",
+                        "-DEN_RVZICSR",
+                        "--language",
+                        "1800-2023",
+                        "--sv",
+                        "--top-module",
+                        "ibex_top",
+                        "-Irtl",
+                        "-Ivendor/lowrisc_ip/ip/prim_generic/rtl",
+                        "-Ivendor/lowrisc_ip/ip/prim/rtl",
+                        "-Ivendor/lowrisc_ip/ip/prim_xilinx/rtl",
+                        "-Ivendor/lowrisc_ip/dv/sv/dv_utils",
+                        "-DPIPELINED_WISHBONE",
+                        "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+                        "rtl/ibex_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+                        "rtl/ibex_top.sv"
+                    ],
+                    "input_files": [
+                        "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+                        "rtl/ibex_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+                        "rtl/ibex_top.sv"
+                    ],
+                    "source_files": [
+                        "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+                        "rtl/ibex_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+                        "rtl/ibex_top.sv"
+                    ],
+                    "include_dirs": [
+                        "rtl",
+                        "vendor/lowrisc_ip/ip/prim_generic/rtl",
+                        "vendor/lowrisc_ip/ip/prim/rtl",
+                        "vendor/lowrisc_ip/ip/prim_xilinx/rtl",
+                        "vendor/lowrisc_ip/dv/sv/dv_utils"
+                    ],
+                    "raw_log": "%Warning-PINCONNECTEMPTY: rtl/ibex_top.sv:622:12: Instance pin connected by name with empty reference: 'gnt_o'\n  622 |           .gnt_o            (),\n      |            ^~~~~\n                          ... For warning description see https://verilator.org/warn/PINCONNECTEMPTY?v=5.054\n                          ... Use \"/* verilator lint_off PINCONNECTEMPTY */\" and lint_on around source to disable this message.\n%Warning-PINCONNECTEMPTY: rtl/ibex_top.sv:630:12: Instance pin connected by name with empty reference: 'rvalid_o'\n  630 |           .rvalid_o         (),\n      |            ^~~~~~~~\n%Warning-PINCONNECTEMPTY: rtl/ibex_top.sv:631:12: Instance pin connected by name with empty reference: 'raddr_o'\n  631 |           .raddr_o          (),\n      |            ^~~~~~~\n%Warning-PINCONNECTEMPTY: rtl/ibex_top.sv:632:12: Instance pin connected by name with empty reference: 'rerror_o'\n  632 |           .rerror_o         (),\n      |            ^~~~~~~~\n%Warning-PINCONNECTEMPTY: rtl/ibex_top.sv:635:12: Instance pin connected by name with empty reference: 'wr_collision_o'\n  635 |           .wr_collision_o   (),\n      |            ^~~~~~~~~~~~~~\n%Warning-PINCONNECTEMPTY: rtl/ibex_top.sv:636:12: Instance pin connected by name with empty reference: 'write_pending_o'\n  636 |           .write_pending_o  (),\n      |            ^~~~~~~~~~~~~~~\n%Warning-PINCONNECTEMPTY: rtl/ibex_top.sv:660:12: Instance pin connected by name with empty reference: 'gnt_o'\n  660 |           .gnt_o            (),\n      |            ^~~~~\n%Warning-PINCONNECTEMPTY: rtl/ibex_top.sv:668:12: Instance pin connected by name with empty reference: 'rvalid_o'\n  668 |           .rvalid_o         (),\n      |            ^~~~~~~~\n%Warning-PINCONNECTEMPTY: rtl/ibex_top.sv:669:12: Instance pin connected by name with empty reference: 'raddr_o'\n  669 |           .raddr_o          (),\n      |            ^~~~~~~\n%Warning-PINCONNECTEMPTY: rtl/ibex_top.sv:670:12: Instance pin connected by name with empty reference: 'rerror_o'\n  670 |           .rerror_o         (),\n      |            ^~~~~~~~\n%Warning-PINCONNECTEMPTY: rtl/ibex_top.sv:673:12: Instance pin connected by name with empty reference: 'wr_collision_o'\n  673 |           .wr_collision_o   (),\n      |            ^~~~~~~~~~~~~~\n%Warning-PINCONNECTEMPTY: rtl/ibex_top.sv:674:12: Instance pin connected by name with empty reference: 'write_pending_o'\n  674 |           .write_pending_o  (),\n      |            ^~~~~~~~~~~~~~~\n%Warning-PINCONNECTEMPTY: rtl/ibex_core.sv:918:8: Instance pin connected by name with empty reference: 'data_o'\n  918 |       .data_o    (),\n      |        ^~~~~~\n                          rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: rtl/ibex_core.sv:919:8: Instance pin connected by name with empty reference: 'syndrome_o'\n  919 |       .syndrome_o(),\n      |        ^~~~~~~~~~\n                          rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: rtl/ibex_core.sv:924:8: Instance pin connected by name with empty reference: 'data_o'\n  924 |       .data_o    (),\n      |        ^~~~~~\n                          rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: rtl/ibex_core.sv:925:8: Instance pin connected by name with empty reference: 'syndrome_o'\n  925 |       .syndrome_o(),\n      |        ^~~~~~~~~~\n                          rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_scr.sv:272:8: Instance pin connected by name with empty reference: 'valid_o'\n  272 |       .valid_o ( )\n      |        ^~~~~~~\n                          rtl/ibex_top.sv:614:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_scr.sv:505:6: Instance pin connected by name with empty reference: 'rvalid_o'\n  505 |     .rvalid_o ( ),\n      |      ^~~~~~~~\n                          rtl/ibex_top.sv:614:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: rtl/ibex_lockstep.sv:154:8: Instance pin connected by name with empty reference: 'cnt_after_commit_o'\n  154 |       .cnt_after_commit_o (                       ),\n      |        ^~~~~~~~~~~~~~~~~~\n                          rtl/ibex_top.sv:1066:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: rtl/ibex_if_stage.sv:244:8: Instance pin connected by name with empty reference: 'data_o'\n  244 |       .data_o     (),\n      |        ^~~~~~\n                          rtl/ibex_core.sv:446:1: ... note: In file included from 'ibex_core.sv'\n                          rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: rtl/ibex_if_stage.sv:245:8: Instance pin connected by name with empty reference: 'syndrome_o'\n  245 |       .syndrome_o (),\n      |        ^~~~~~~~~~\n                          rtl/ibex_core.sv:446:1: ... note: In file included from 'ibex_core.sv'\n                          rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: rtl/ibex_load_store_unit.sv:346:8: Instance pin connected by name with empty reference: 'data_o'\n  346 |       .data_o     (),\n      |        ^~~~~~\n                          rtl/ibex_core.sv:778:1: ... note: In file included from 'ibex_core.sv'\n                          rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: rtl/ibex_load_store_unit.sv:347:8: Instance pin connected by name with empty reference: 'syndrome_o'\n  347 |       .syndrome_o (),\n      |        ^~~~~~~~~~\n                          rtl/ibex_core.sv:778:1: ... note: In file included from 'ibex_core.sv'\n                          rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: rtl/ibex_cs_registers.sv:894:6: Instance pin connected by name with empty reference: 'rd_error_o'\n  894 |     .rd_error_o()\n      |      ^~~~~~~~~~\n                          rtl/ibex_core.sv:1075:1: ... note: In file included from 'ibex_core.sv'\n                          rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: rtl/ibex_cs_registers.sv:912:6: Instance pin connected by name with empty reference: 'rd_error_o'\n  912 |     .rd_error_o()\n      |      ^~~~~~~~~~\n                          rtl/ibex_core.sv:1075:1: ... note: In file included from 'ibex_core.sv'\n                          rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: rtl/ibex_cs_registers.sv:926:6: Instance pin connected by name with empty reference: 'rd_error_o'\n  926 |     .rd_error_o()\n      |      ^~~~~~~~~~\n                          rtl/ibex_core.sv:1075:1: ... note: In file included from 'ibex_core.sv'\n                          rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: rtl/ibex_cs_registers.sv:940:6: Instance pin connected by name with empty reference: 'rd_error_o'\n  940 |     .rd_error_o()\n      |      ^~~~~~~~~~\n                          rtl/ibex_core.sv:1075:1: ... note: In file included from 'ibex_core.sv'\n                          rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: rtl/ibex_cs_registers.sv:954:6: Instance pin connected by name with empty reference: 'rd_error_o'\n  954 |     .rd_error_o()\n      |      ^~~~~~~~~~\n                          rtl/ibex_core.sv:1075:1: ... note: In file included from 'ibex_core.sv'\n                          rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: rtl/ibex_cs_registers.sv:988:6: Instance pin connected by name with empty reference: 'rd_error_o'\n  988 |     .rd_error_o()\n      |      ^~~~~~~~~~\n                          rtl/ibex_core.sv:1075:1: ... note: In file included from 'ibex_core.sv'\n                          rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: rtl/ibex_cs_registers.sv:1002:6: Instance pin connected by name with empty reference: 'rd_error_o'\n 1002 |     .rd_error_o()\n      |      ^~~~~~~~~~\n                          rtl/ibex_core.sv:1075:1: ... note: In file included from 'ibex_core.sv'\n                          rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: rtl/ibex_cs_registers.sv:1016:6: Instance pin connected by name with empty reference: 'rd_error_o'\n 1016 |     .rd_error_o()\n      |      ^~~~~~~~~~\n                          rtl/ibex_core.sv:1075:1: ... note: In file included from 'ibex_core.sv'\n                          rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: rtl/ibex_cs_registers.sv:1030:6: Instance pin connected by name with empty reference: 'rd_error_o'\n 1030 |     .rd_error_o()\n      |      ^~~~~~~~~~\n                          rtl/ibex_core.sv:1075:1: ... note: In file included from 'ibex_core.sv'\n                          rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: rtl/ibex_cs_registers.sv:1045:6: Instance pin connected by name with empty reference: 'rd_error_o'\n 1045 |     .rd_error_o()\n      |      ^~~~~~~~~~\n                          rtl/ibex_core.sv:1075:1: ... note: In file included from 'ibex_core.sv'\n                          rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: rtl/ibex_cs_registers.sv:1059:6: Instance pin connected by name with empty reference: 'rd_error_o'\n 1059 |     .rd_error_o()\n      |      ^~~~~~~~~~\n                          rtl/ibex_core.sv:1075:1: ... note: In file included from 'ibex_core.sv'\n                          rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: rtl/ibex_cs_registers.sv:1073:6: Instance pin connected by name with empty reference: 'rd_error_o'\n 1073 |     .rd_error_o()\n      |      ^~~~~~~~~~\n                          rtl/ibex_core.sv:1075:1: ... note: In file included from 'ibex_core.sv'\n                          rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: rtl/ibex_cs_registers.sv:1338:6: Instance pin connected by name with empty reference: 'counter_val_upd_o'\n 1338 |     .counter_val_upd_o()\n      |      ^~~~~~~~~~~~~~~~~\n                          rtl/ibex_core.sv:1075:1: ... note: In file included from 'ibex_core.sv'\n                          rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: rtl/ibex_cs_registers.sv:1490:8: Instance pin connected by name with empty reference: 'rd_error_o'\n 1490 |       .rd_error_o()\n      |        ^~~~~~~~~~\n                          rtl/ibex_core.sv:1075:1: ... note: In file included from 'ibex_core.sv'\n                          rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: rtl/ibex_cs_registers.sv:1504:10: Instance pin connected by name with empty reference: 'rd_error_o'\n 1504 |         .rd_error_o()\n      |          ^~~~~~~~~~\n                          rtl/ibex_core.sv:1075:1: ... note: In file included from 'ibex_core.sv'\n                          rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: rtl/ibex_cs_registers.sv:1517:10: Instance pin connected by name with empty reference: 'rd_error_o'\n 1517 |         .rd_error_o()\n      |          ^~~~~~~~~~\n                          rtl/ibex_core.sv:1075:1: ... note: In file included from 'ibex_core.sv'\n                          rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_adv.sv:249:12: Instance pin connected by name with empty reference: 'syndrome_o'\n  249 |           .syndrome_o ( ),\n      |            ^~~~~~~~~~\n                          vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_scr.sv:498:1: ... note: In file included from 'prim_ram_1p_scr.sv'\n                          rtl/ibex_top.sv:614:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_adv.sv:260:12: Instance pin connected by name with empty reference: 'syndrome_o'\n  260 |           .syndrome_o ( ),\n      |            ^~~~~~~~~~\n                          vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_scr.sv:498:1: ... note: In file included from 'prim_ram_1p_scr.sv'\n                          rtl/ibex_top.sv:614:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_adv.sv:273:12: Instance pin connected by name with empty reference: 'syndrome_o'\n  273 |           .syndrome_o ( ),\n      |            ^~~~~~~~~~\n                          vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_scr.sv:498:1: ... note: In file included from 'prim_ram_1p_scr.sv'\n                          rtl/ibex_top.sv:614:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_adv.sv:284:12: Instance pin connected by name with empty reference: 'syndrome_o'\n  284 |           .syndrome_o ( ),\n      |            ^~~~~~~~~~\n                          vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_scr.sv:498:1: ... note: In file included from 'prim_ram_1p_scr.sv'\n                          rtl/ibex_top.sv:614:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: rtl/ibex_icache.sv:424:10: Instance pin connected by name with empty reference: 'data_o'\n  424 |         .data_o     (),\n      |          ^~~~~~\n                          rtl/ibex_if_stage.sv:282:1: ... note: In file included from 'ibex_if_stage.sv'\n                          rtl/ibex_core.sv:446:1: ... note: In file included from 'ibex_core.sv'\n                          rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: rtl/ibex_icache.sv:425:10: Instance pin connected by name with empty reference: 'syndrome_o'\n  425 |         .syndrome_o (),\n      |          ^~~~~~~~~~\n                          rtl/ibex_if_stage.sv:282:1: ... note: In file included from 'ibex_if_stage.sv'\n                          rtl/ibex_core.sv:446:1: ... note: In file included from 'ibex_core.sv'\n                          rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: rtl/ibex_icache.sv:436:10: Instance pin connected by name with empty reference: 'data_o'\n  436 |         .data_o     (),\n      |          ^~~~~~\n                          rtl/ibex_if_stage.sv:282:1: ... note: In file included from 'ibex_if_stage.sv'\n                          rtl/ibex_core.sv:446:1: ... note: In file included from 'ibex_core.sv'\n                          rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n%Warning-PINCONNECTEMPTY: rtl/ibex_icache.sv:437:10: Instance pin connected by name with empty reference: 'syndrome_o'\n  437 |         .syndrome_o (),\n      |          ^~~~~~~~~~\n                          rtl/ibex_if_stage.sv:282:1: ... note: In file included from 'ibex_if_stage.sv'\n                          rtl/ibex_core.sv:446:1: ... note: In file included from 'ibex_core.sv'\n                          rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv:153:31: Parameter is not used: 'PRESENT_PERM32'\n                                                                             : ... note: In instance 'ibex_top'\n  153 |   parameter logic [31:0][4:0] PRESENT_PERM32 = {5'd31, 5'd23, 5'd15, 5'd07,\n      |                               ^~~~~~~~~~~~~~\n                      ... For warning description see https://verilator.org/warn/UNUSEDPARAM?v=5.054\n                      ... Use \"/* verilator lint_off UNUSEDPARAM */\" and lint_on around source to disable this message.\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv:162:31: Parameter is not used: 'PRESENT_PERM32_INV'\n                                                                             : ... note: In instance 'ibex_top'\n  162 |   parameter logic [31:0][4:0] PRESENT_PERM32_INV = {5'd31, 5'd27, 5'd23, 5'd19,\n      |                               ^~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv:172:31: Parameter is not used: 'PRESENT_PERM64'\n                                                                             : ... note: In instance 'ibex_top'\n  172 |   parameter logic [63:0][5:0] PRESENT_PERM64 = {6'd63, 6'd47, 6'd31, 6'd15,\n      |                               ^~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv:189:31: Parameter is not used: 'PRESENT_PERM64_INV'\n                                                                             : ... note: In instance 'ibex_top'\n  189 |   parameter logic [63:0][5:0] PRESENT_PERM64_INV = {6'd63, 6'd59, 6'd55, 6'd51,\n      |                               ^~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:175:25: Parameter is not used: 'Secded2216ZeroEcc'\n                                                                             : ... note: In instance 'ibex_top'\n  175 |   parameter logic [5:0] Secded2216ZeroEcc = 6'h0;\n      |                         ^~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:176:26: Parameter is not used: 'Secded2216ZeroWord'\n                                                                             : ... note: In instance 'ibex_top'\n  176 |   parameter logic [21:0] Secded2216ZeroWord = 22'h0;\n      |                          ^~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:184:25: Parameter is not used: 'Secded2822ZeroEcc'\n                                                                             : ... note: In instance 'ibex_top'\n  184 |   parameter logic [5:0] Secded2822ZeroEcc = 6'h0;\n      |                         ^~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:185:26: Parameter is not used: 'Secded2822ZeroWord'\n                                                                             : ... note: In instance 'ibex_top'\n  185 |   parameter logic [27:0] Secded2822ZeroWord = 28'h0;\n      |                          ^~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:193:25: Parameter is not used: 'Secded3932ZeroEcc'\n                                                                             : ... note: In instance 'ibex_top'\n  193 |   parameter logic [6:0] Secded3932ZeroEcc = 7'h0;\n      |                         ^~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:194:26: Parameter is not used: 'Secded3932ZeroWord'\n                                                                             : ... note: In instance 'ibex_top'\n  194 |   parameter logic [38:0] Secded3932ZeroWord = 39'h0;\n      |                          ^~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:202:25: Parameter is not used: 'Secded6457ZeroEcc'\n                                                                             : ... note: In instance 'ibex_top'\n  202 |   parameter logic [6:0] Secded6457ZeroEcc = 7'h0;\n      |                         ^~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:203:26: Parameter is not used: 'Secded6457ZeroWord'\n                                                                             : ... note: In instance 'ibex_top'\n  203 |   parameter logic [63:0] Secded6457ZeroWord = 64'h0;\n      |                          ^~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:211:25: Parameter is not used: 'Secded7264ZeroEcc'\n                                                                             : ... note: In instance 'ibex_top'\n  211 |   parameter logic [7:0] Secded7264ZeroEcc = 8'h0;\n      |                         ^~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:212:26: Parameter is not used: 'Secded7264ZeroWord'\n                                                                             : ... note: In instance 'ibex_top'\n  212 |   parameter logic [71:0] Secded7264ZeroWord = 72'h0;\n      |                          ^~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:220:25: Parameter is not used: 'SecdedHamming2216ZeroEcc'\n                                                                             : ... note: In instance 'ibex_top'\n  220 |   parameter logic [5:0] SecdedHamming2216ZeroEcc = 6'h0;\n      |                         ^~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:221:26: Parameter is not used: 'SecdedHamming2216ZeroWord'\n                                                                             : ... note: In instance 'ibex_top'\n  221 |   parameter logic [21:0] SecdedHamming2216ZeroWord = 22'h0;\n      |                          ^~~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:229:25: Parameter is not used: 'SecdedHamming3932ZeroEcc'\n                                                                             : ... note: In instance 'ibex_top'\n  229 |   parameter logic [6:0] SecdedHamming3932ZeroEcc = 7'h0;\n      |                         ^~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:230:26: Parameter is not used: 'SecdedHamming3932ZeroWord'\n                                                                             : ... note: In instance 'ibex_top'\n  230 |   parameter logic [38:0] SecdedHamming3932ZeroWord = 39'h0;\n      |                          ^~~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:238:25: Parameter is not used: 'SecdedHamming7264ZeroEcc'\n                                                                             : ... note: In instance 'ibex_top'\n  238 |   parameter logic [7:0] SecdedHamming7264ZeroEcc = 8'h0;\n      |                         ^~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:239:26: Parameter is not used: 'SecdedHamming7264ZeroWord'\n                                                                             : ... note: In instance 'ibex_top'\n  239 |   parameter logic [71:0] SecdedHamming7264ZeroWord = 72'h0;\n      |                          ^~~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:247:25: Parameter is not used: 'SecdedHamming7668ZeroEcc'\n                                                                             : ... note: In instance 'ibex_top'\n  247 |   parameter logic [7:0] SecdedHamming7668ZeroEcc = 8'h0;\n      |                         ^~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:248:26: Parameter is not used: 'SecdedHamming7668ZeroWord'\n                                                                             : ... note: In instance 'ibex_top'\n  248 |   parameter logic [75:0] SecdedHamming7668ZeroWord = 76'h0;\n      |                          ^~~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:256:25: Parameter is not used: 'SecdedInv2216ZeroEcc'\n                                                                             : ... note: In instance 'ibex_top'\n  256 |   parameter logic [5:0] SecdedInv2216ZeroEcc = 6'h2A;\n      |                         ^~~~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:257:26: Parameter is not used: 'SecdedInv2216ZeroWord'\n                                                                             : ... note: In instance 'ibex_top'\n  257 |   parameter logic [21:0] SecdedInv2216ZeroWord = 22'h2A0000;\n      |                          ^~~~~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:265:25: Parameter is not used: 'SecdedInv2822ZeroEcc'\n                                                                             : ... note: In instance 'ibex_top'\n  265 |   parameter logic [5:0] SecdedInv2822ZeroEcc = 6'h2A;\n      |                         ^~~~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:266:26: Parameter is not used: 'SecdedInv2822ZeroWord'\n                                                                             : ... note: In instance 'ibex_top'\n  266 |   parameter logic [27:0] SecdedInv2822ZeroWord = 28'hA800000;\n      |                          ^~~~~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:274:25: Parameter is not used: 'SecdedInv3932ZeroEcc'\n                                                                             : ... note: In instance 'ibex_top'\n  274 |   parameter logic [6:0] SecdedInv3932ZeroEcc = 7'h2A;\n      |                         ^~~~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:283:25: Parameter is not used: 'SecdedInv6457ZeroEcc'\n                                                                             : ... note: In instance 'ibex_top'\n  283 |   parameter logic [6:0] SecdedInv6457ZeroEcc = 7'h2A;\n      |                         ^~~~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:284:26: Parameter is not used: 'SecdedInv6457ZeroWord'\n                                                                             : ... note: In instance 'ibex_top'\n  284 |   parameter logic [63:0] SecdedInv6457ZeroWord = 64'h5400000000000000;\n      |                          ^~~~~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:292:25: Parameter is not used: 'SecdedInv7264ZeroEcc'\n                                                                             : ... note: In instance 'ibex_top'\n  292 |   parameter logic [7:0] SecdedInv7264ZeroEcc = 8'hAA;\n      |                         ^~~~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:293:26: Parameter is not used: 'SecdedInv7264ZeroWord'\n                                                                             : ... note: In instance 'ibex_top'\n  293 |   parameter logic [71:0] SecdedInv7264ZeroWord = 72'hAA0000000000000000;\n      |                          ^~~~~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:301:25: Parameter is not used: 'SecdedInvHamming2216ZeroEcc'\n                                                                             : ... note: In instance 'ibex_top'\n  301 |   parameter logic [5:0] SecdedInvHamming2216ZeroEcc = 6'h2A;\n      |                         ^~~~~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:302:26: Parameter is not used: 'SecdedInvHamming2216ZeroWord'\n                                                                             : ... note: In instance 'ibex_top'\n  302 |   parameter logic [21:0] SecdedInvHamming2216ZeroWord = 22'h2A0000;\n      |                          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:310:25: Parameter is not used: 'SecdedInvHamming3932ZeroEcc'\n                                                                             : ... note: In instance 'ibex_top'\n  310 |   parameter logic [6:0] SecdedInvHamming3932ZeroEcc = 7'h2A;\n      |                         ^~~~~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:311:26: Parameter is not used: 'SecdedInvHamming3932ZeroWord'\n                                                                             : ... note: In instance 'ibex_top'\n  311 |   parameter logic [38:0] SecdedInvHamming3932ZeroWord = 39'h2A00000000;\n      |                          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:319:25: Parameter is not used: 'SecdedInvHamming7264ZeroEcc'\n                                                                             : ... note: In instance 'ibex_top'\n  319 |   parameter logic [7:0] SecdedInvHamming7264ZeroEcc = 8'hAA;\n      |                         ^~~~~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:320:26: Parameter is not used: 'SecdedInvHamming7264ZeroWord'\n                                                                             : ... note: In instance 'ibex_top'\n  320 |   parameter logic [71:0] SecdedInvHamming7264ZeroWord = 72'hAA0000000000000000;\n      |                          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:328:25: Parameter is not used: 'SecdedInvHamming7668ZeroEcc'\n                                                                             : ... note: In instance 'ibex_top'\n  328 |   parameter logic [7:0] SecdedInvHamming7668ZeroEcc = 8'hAA;\n      |                         ^~~~~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv:329:26: Parameter is not used: 'SecdedInvHamming7668ZeroWord'\n                                                                             : ... note: In instance 'ibex_top'\n  329 |   parameter logic [75:0] SecdedInvHamming7668ZeroWord = 76'hAA00000000000000000;\n      |                          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim_generic/rtl/prim_clock_gating.sv:11:17: Parameter is not used: 'NoFpgaGate'\n                                                                                      : ... note: In instance 'ibex_top.core_clock_gate_i'\n   11 |   parameter bit NoFpgaGate = 1'b0,  \n      |                 ^~~~~~~~~~\n                      rtl/ibex_top.sv:266:1: ... note: In file included from 'ibex_top.sv'\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim_generic/rtl/prim_clock_gating.sv:12:17: Parameter is not used: 'FpgaBufGlobal'\n                                                                                      : ... note: In instance 'ibex_top.core_clock_gate_i'\n   12 |   parameter bit FpgaBufGlobal = 1'b1  \n      |                 ^~~~~~~~~~~~~\n                      rtl/ibex_top.sv:266:1: ... note: In file included from 'ibex_top.sv'\n%Warning-UNUSEDPARAM: vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv:23:26: Parameter is not used: 'RAM_1P_CFG_DEFAULT'\n                                                                                    : ... note: In instance 'ibex_top.u_ibex_core.cs_registers_i'\n   23 |   parameter ram_1p_cfg_t RAM_1P_CFG_DEFAULT = '0;\n      |                          ^~~~~~~~~~~~~~~~~~\n%Warning-UNOPTFLAT: rtl/ibex_id_stage.sv:220:16: Signal unoptimizable: Circular combinational logic: 'ibex_top.u_ibex_core.id_stage_i.instr_executing_spec'\n  220 |   logic        instr_executing_spec;\n      |                ^~~~~~~~~~~~~~~~~~~~\n                    rtl/ibex_core.sv:565:1: ... note: In file included from 'ibex_core.sv'\n                    rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n                    ... For warning description see https://verilator.org/warn/UNOPTFLAT?v=5.054\n                    ... Use \"/* verilator lint_off UNOPTFLAT */\" and lint_on around source to disable this message.\n                    rtl/ibex_id_stage.sv:220:16:      Example path: ibex_top.u_ibex_core.id_stage_i.instr_executing_spec\n                    rtl/ibex_id_stage.sv:781:3:      Example path: ALWAYS\n                    rtl/ibex_id_stage.sv:269:16:      Example path: ibex_top.u_ibex_core.id_stage_i.stall_alu\n                    rtl/ibex_id_stage.sv:880:19:      Example path: ASSIGNW\n                    rtl/ibex_id_stage.sv:229:16:      Example path: ibex_top.u_ibex_core.id_stage_i.stall_id\n                    rtl/ibex_controller.sv:453:3:      Example path: ALWAYS\n                    rtl/ibex_controller.sv:136:9:      Example path: ibex_top.u_ibex_core.id_stage_i.controller_i.halt_if\n                    rtl/ibex_controller.sv:864:33:      Example path: ASSIGNW\n                    rtl/ibex_controller.sv:864:33:      Example path: __Vdfg_Regularize_10073\n                    rtl/ibex_controller.sv:453:3:      Example path: ALWAYS\n%Warning-UNOPTFLAT: rtl/ibex_controller.sv:864:33: Signal unoptimizable: Circular combinational logic: '__Vdfg_Regularize_10073'\n  864 |   assign id_in_ready_o = ~stall & ~halt_if & ~retain_id;\n      |                                 ^\n                    rtl/ibex_id_stage.sv:552:1: ... note: In file included from 'ibex_id_stage.sv'\n                    rtl/ibex_core.sv:565:1: ... note: In file included from 'ibex_core.sv'\n                    rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n                    rtl/ibex_controller.sv:864:33:      Example path: __Vdfg_Regularize_10073\n                    rtl/ibex_controller.sv:453:3:      Example path: ALWAYS\n                    rtl/ibex_controller.sv:136:9:      Example path: ibex_top.u_ibex_core.id_stage_i.controller_i.halt_if\n                    rtl/ibex_controller.sv:864:33:      Example path: ASSIGNW\n                    rtl/ibex_controller.sv:864:33:      Example path: __Vdfg_Regularize_10073\n%Warning-UNOPTFLAT: rtl/ibex_id_stage.sv:177:37: Signal unoptimizable: Circular combinational logic: 'ibex_top.u_ibex_core.id_stage_i.en_wb_o'\n  177 |   output  logic                     en_wb_o,\n      |                                     ^~~~~~~\n                    rtl/ibex_core.sv:565:1: ... note: In file included from 'ibex_core.sv'\n                    rtl/ibex_top.sv:346:1: ... note: In file included from 'ibex_top.sv'\n                    rtl/ibex_id_stage.sv:177:37:      Example path: ibex_top.u_ibex_core.id_stage_i.en_wb_o\n                    rtl/ibex_id_stage.sv:655:34:      Example path: ASSIGNW\n                    rtl/ibex_id_stage.sv:99:37:      Example path: ibex_top.u_ibex_core.id_stage_i.csr_op_en_o\n                    rtl/ibex_controller.sv:234:22:      Example path: ASSIGNW\n                    rtl/ibex_controller.sv:140:9:      Example path: ibex_top.u_ibex_core.id_stage_i.controller_i.special_req\n                    rtl/ibex_controller.sv:453:3:      Example path: ALWAYS\n                    rtl/ibex_controller.sv:136:9:      Example path: ibex_top.u_ibex_core.id_stage_i.controller_i.halt_if\n                    rtl/ibex_controller.sv:864:33:      Example path: ASSIGNW\n                    rtl/ibex_controller.sv:864:33:      Example path: __Vdfg_Regularize_10073\n                    rtl/ibex_controller.sv:453:3:      Example path: ALWAYS\n%Error: Exiting due to 92 warning(s)\n",
+                    "exit_code": 1,
+                    "outcome": "failure",
+                    "reason": "Verilator exited with code 1",
+                    "invocation_id": "053a208ff000680eff8febcc90c37b25e804da1728b1d383b9bd6cc210552025",
+                    "replay_fingerprint": "38d8cc6472a16a5ea88be4bc27fa736d7820c61c26472e35e95f7e14f2ea2464",
+                    "invocation_index": 1,
+                    "output_truncated": false,
+                    "output_bytes_seen": null,
+                    "output_limit_bytes": null,
+                    "cwd": "/tmp/discover-cfg02-ibex-source-9baae205",
+                    "cleanup_limitation": null
+                }
+            ],
+            "candidate_id": "4110199ecb697d7612e18f53892d1f2708321688eaec72a151da378b04e9aa2c",
+            "repo_root": "/tmp/discover-cfg02-ibex-source-9baae205",
+            "diagnostics": []
+        }
+    ],
+    "ranking": [],
+    "successful_candidate": null,
+    "output_json": null,
+    "provenance": {
+        "repository_revision": "19592a1fc7ba7e85427906cd4d86b8356b91a45d",
+        "repository_dirty": false,
+        "tool_versions": {
+            "verilator": "Verilator 5.054 2026-11-01 rev v5.054",
+            "ghdl": "GHDL 6.0.0 (tarball) [Dunoon edition]"
+        },
+        "discover_version": "dev",
+        "source_digests": {
+            "rtl/ibex_pkg.sv": "03d445cfa659f5872473dd04326a6777a729c76af2e9c64f99e1c166721c64fd",
+            "rtl/ibex_top.sv": "4ac2430fa4467bf9be66afc90465240c216f36d0158ec6d0f7064bb36d9a200e",
+            "vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv": "9cd66bdbc64020e3fe1f14a5baee30a93609b7887a9d21df7991929087b0973f",
+            "vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv": "8e465ed25b7d59f29faf0f315243a774cf0e50d178ec2068d8c71983cb2f18df",
+            "vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv": "11a2f1a16ddaf750d859c95e07fc48c54743fe6ad3b5c5eabe2e14a51d9fb1af",
+            "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv": "bcbd03333a30e7a1cb01195d1c40c7d0e736f91d9f73c2347ef5b0bd9dc3c82b",
+            "vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv": "f71235ef5b92eaa3d2ed5c676f76108082df93b8aae8f9baa816584d1d285208",
+            "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv": "c19507a6d8f38a0a8db0a01ed1bf26dd56eb03dc0e2638eba0cdbc8ce68b1bd8"
+        }
+    },
+    "preparation_invocations": [],
+    "stop_reason": "none",
+    "untried_candidates": [],
+    "manifest_selection": null,
+    "source_plan": {
+        "effective_files": [
+            "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+            "vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+            "vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+            "vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+            "vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+            "rtl/ibex_pkg.sv",
+            "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+            "rtl/ibex_top.sv"
+        ],
+        "ordered_include_dirs": [
+            "rtl",
+            "vendor/lowrisc_ip/ip/prim_generic/rtl",
+            "vendor/lowrisc_ip/ip/prim/rtl",
+            "vendor/lowrisc_ip/ip/prim_xilinx/rtl",
+            "vendor/lowrisc_ip/dv/sv/dv_utils"
+        ],
+        "ordered_defines": [],
+        "edges": [],
+        "diagnostics": []
+    },
+    "generated_lineage": null,
+    "provenance_records": null,
+    "catalog_proposals": null,
+    "provisional_clues": null,
+    "source_sets": null,
+    "report_id": "54e96c244887b149789c6ebff9b44c02a86e1590edcfef7d41af894c7a6d7dd0",
+    "wrapper_handoff": {
+        "path": "handoff-164f4b47dfd7df9baf6f804092f71e6e2bda816b8fad53623c94e4f901058d9e.json",
+        "digest": "164f4b47dfd7df9baf6f804092f71e6e2bda816b8fad53623c94e4f901058d9e"
+    }
+}

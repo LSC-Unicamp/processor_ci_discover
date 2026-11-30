@@ -1995,6 +1995,7 @@ def generate_processor_config(
     define_mode: str = "legacy",
     explicit_defines: List[str] | None = None,
     vhdl_source_contract: dict | None = None,
+    legacy_input: dict | None = None,
 ) -> dict:
     """
     Main function to generate a processor configuration.
@@ -2007,6 +2008,9 @@ def generate_processor_config(
         local_repo: Path to local repository (skips cloning if provided)
         max_candidates: Maximum number of distinct candidates to explore
     """
+    if legacy_input is not None:
+        from .legacy_input import run_legacy_candidate
+        return run_legacy_candidate(url, config_path, local_repo, legacy_input, context)
     # Resolve caller choices before any clone, preparation, or HDL command.
     if define_mode not in {"legacy", "strict"}:
         raise ValueError("define_mode must be legacy or strict")

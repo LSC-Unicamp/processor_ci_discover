@@ -1,0 +1,26 @@
+{
+    "handoff_version": "1.0",
+    "status": "unavailable",
+    "report_id": {
+        "state": "present",
+        "value": "54e96c244887b149789c6ebff9b44c02a86e1590edcfef7d41af894c7a6d7dd0"
+    },
+    "selected_candidate": null,
+    "source_revision": {
+        "state": "present",
+        "value": "19592a1fc7ba7e85427906cd4d86b8356b91a45d"
+    },
+    "source_dirty": {
+        "state": "present",
+        "value": false
+    },
+    "property_records": {
+        "state": "null",
+        "value": null
+    },
+    "connection_candidates": {
+        "state": "omitted"
+    },
+    "ambiguity": null,
+    "digest": "164f4b47dfd7df9baf6f804092f71e6e2bda816b8fad53623c94e4f901058d9e"
+}
