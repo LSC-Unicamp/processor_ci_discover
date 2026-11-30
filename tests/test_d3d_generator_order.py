@@ -257,6 +257,10 @@ def test_manifest_path_reuses_source_plan_without_resorting(tmp_path: Path):
     ms = report.get("manifest_selection")
     assert ms is not None
     assert ms["status"] == "supported"
+    roles = report["candidates"][0]["source_sets"]
+    assert roles["source_files"] == ms["source_files"]
+    assert roles["simulation"] == {"exclude": [], "include": [],
+                                    "effective_files": roles["files"]}
 
 
 # ---------------------------------------------------------------------------

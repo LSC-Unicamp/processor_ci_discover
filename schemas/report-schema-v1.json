@@ -136,7 +136,7 @@
                 "path": {"type": "string"}, "language": {"enum": ["verilog", "systemverilog", "vhdl", null]}, "library": {"type": ["string", "null"]}
               }}},
               "vhdl": {"type": "object", "required": ["default_library", "library_overrides"], "properties": {
-                "default_library": {"type": "string"}, "library_overrides": {"type": "object", "additionalProperties": {"type": "string"}}
+                "default_library": {"type": ["string", "null"]}, "library_overrides": {"type": "object", "additionalProperties": {"type": "string"}}
               }},
               "errors": {"type": "array", "items": {"type": "string"}},
               "publication_gate": {"const": "CFG-02 effective-job comparison"}

@@ -209,11 +209,24 @@ def _save_report_with_context(
             # A verified generator's authored inputs are provenance only; its
             # emitted RTL is the candidate's base closure.
             base = generated if generated else (planned or candidate.files)
-            simulation = generated if generated else candidate.files
+            # A lint closure is not a simulation-stage selection. Without an
+            # authored stage delta, the optional simulation delta is empty.
+            source_files = authored or manifest.get("source_files") or base
+            binding = candidate.build_context.get("vhdl_binding") or {}
+            libraries = binding.get("libraries") or {}
+            default_library = (run_context.cache.get("vhdl_source_contract") or {}) \
+                .get("source_sets", {}).get("vhdl", {}).get("default_library")
             candidate.source_sets = propose_source_sets(
-                str(run_context.repo_root), list(base), source_files=authored,
-                simulation_files=list(simulation), generated_files=generated,
+                str(run_context.repo_root), list(base), source_files=list(source_files),
+                default_library=default_library,
+                library_overrides={path: library for path, library in libraries.items()
+                                   if path in base and library != default_library},
+                generated_files=generated,
             )
+            if lineage.get("errors") and candidate.source_sets["status"] == "proposed":
+                candidate.source_sets["status"] = "invalid"
+                candidate.source_sets["errors"].extend(
+                    f"generated_lineage: {error}" for error in lineage["errors"])
         ranking = [dict(record) for record in run_context.cache.get("ranking", [])]
         repo_root = Path(run_context.repo_root).resolve()
 

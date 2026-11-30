@@ -445,7 +445,7 @@ def propose_source_sets(repo_root: str, files: List[str], *,
         if language is None:
             errors.append(f"unsupported_file_language: {path}")
         file_languages.append({"path": path, "language": language,
-                               "library": (overrides.get(path, default_library or "work")
+                               "library": (overrides.get(path, default_library)
                                            if language == "vhdl" else None)})
     if any(item["language"] == "vhdl" for item in file_languages) and any(
             item["language"] in {"verilog", "systemverilog"} for item in file_languages):
@@ -453,7 +453,7 @@ def propose_source_sets(repo_root: str, files: List[str], *,
     return {"status": "invalid" if errors else "proposed",
             "files": base, "source_files": authored,
             "simulation": {"exclude": excluded, "include": included, "effective_files": effective},
-            "file_languages": file_languages, "vhdl": {"default_library": default_library or "work",
+            "file_languages": file_languages, "vhdl": {"default_library": default_library,
                                                     "library_overrides": overrides},
             "errors": errors, "publication_gate": "CFG-02 effective-job comparison"}
 

@@ -43,7 +43,17 @@ def test_authored_generated_split_and_order_rejection(tmp_path):
                                 source_files=['Top.scala'])
     assert roles['source_files'] == ['Top.scala']
     assert roles['files'] == ['a.sv', 'b.sv']
+    assert roles['simulation'] == {'exclude': [], 'include': [],
+                                   'effective_files': ['a.sv', 'b.sv']}
     reordered = propose_source_sets(str(tmp_path), ['a.sv', 'b.sv'],
                                     simulation_files=['b.sv', 'a.sv'])
     assert reordered['status'] == 'invalid'
     assert any('simulation_order_unrepresentable' in e for e in reordered['errors'])
+
+
+def test_unbound_vhdl_library_remains_unknown(tmp_path):
+    (tmp_path / 'core.vhd').write_text('entity Cpu is end entity;')
+    roles = propose_source_sets(str(tmp_path), ['core.vhd'])
+    assert roles['vhdl']['default_library'] is None
+    assert roles['file_languages'] == [{'path': 'core.vhd', 'language': 'vhdl',
+                                        'library': None}]
