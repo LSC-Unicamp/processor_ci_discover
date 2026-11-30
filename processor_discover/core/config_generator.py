@@ -1777,8 +1777,6 @@ def generate_processor_config(
             family=selection_family, selected_values=selected_values,
             catalog=selection_catalog, original_top=top_module_override,
         )
-        if projection["generator_inputs"]:
-            raise ValueError("private recipe selections require a supported generator adapter")
         projection["catalog_sha256"] = hashlib.sha256(
             json.dumps(selection_catalog, sort_keys=True, separators=(",", ":"),
                        ensure_ascii=False).encode("utf-8")
@@ -1861,12 +1859,41 @@ def generate_processor_config(
     plot_graph = run_context.plot_graph
     add_to_config = run_context.add_to_config
 
-    # Use local repo if provided, otherwise clone.  Supplying -l is an explicit
-    # request not to clone, so a typo must be reported rather than silently
-    # changing the execution mode and accessing the network.
+    # An explicit local path must be valid even when the selected build cannot
+    # execute; otherwise a typo would be reported as an unsupported recipe.
     if local_repo and not os.path.exists(local_repo):
         raise FileNotFoundError(f"Local repository path does not exist: {local_repo}")
 
+    if projection is not None and projection["generator_inputs"]:
+        # The neutral contract can identify a selected generator build, but
+        # no reviewed private recipe adapter can execute it yet. Preserve a
+        # distinct, schema-valid candidate without running unbound inputs.
+        if local_repo and Path(local_repo).is_dir():
+            run_context.repo_root = Path(local_repo).resolve()
+        message = "private recipe selections require a reviewed generator adapter"
+        run_context.candidates.append(CandidateResult(
+            top_module=top_module_override, roles=["requested"],
+            status="inconclusive", errors=[message],
+            build_context={"dependency_target": run_context.dependency_target,
+                           "selected_binding": projection},
+            repo_root=str(run_context.repo_root),
+            invocations=[CandidateInvocationRecord(
+                command="generator", argv=[], input_files=[], outcome="skipped",
+                reason=message,
+            )],
+        ))
+        _remove_stale_core_output(config_path, repo_name)
+        report = build_discovery_report(
+            repo_name=repo_name, repository_url=url, candidates=run_context.candidates,
+            output_json=None, repo_root=str(run_context.repo_root),
+        )
+        _save_report_with_context(report, os.path.join(config_path, "discovery", repo_name),
+                                  repo_name, run_context)
+        return {}
+
+    # Use local repo if provided, otherwise clone.  Supplying -l is an explicit
+    # request not to clone, so a typo must be reported rather than silently
+    # changing the execution mode and accessing the network.
     if local_repo:
         # Check if local_repo is the actual repo or a parent directory containing it
         if os.path.isdir(os.path.join(local_repo, ".git")):

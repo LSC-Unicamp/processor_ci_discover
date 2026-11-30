@@ -94,3 +94,24 @@ def test_binding_for_wrong_frontend_cannot_publish_config(tmp_path):
     assert "do not apply to Verilator" in report["candidates"][0]["errors"][0]
     assert report["candidates"][0]["invocations"][0]["outcome"] == "skipped"
     assert not (tmp_path / "out" / "demo.json").exists()
+
+
+def test_private_recipe_selection_has_distinct_blocked_identity_without_execution(tmp_path):
+    repo = tmp_path / "rtl"
+    repo.mkdir()
+    catalog = {"parameters": [{"name": "STAGES", "type": "int",
+               "application": {"kind": "private_recipe", "recipe": "cpu"}}]}
+    ids = []
+    for stages in (2, 3):
+        out = tmp_path / f"out{stages}"
+        config, report = _run(repo, out, {"STAGES": stages}, catalog)
+        assert config == {}
+        assert report["final_status"] == "blocked"
+        candidate = report["candidates"][0]
+        assert candidate["status"] == "inconclusive"
+        assert candidate["build_context"]["selected_binding"]["generator_inputs"] == {"STAGES": stages}
+        assert candidate["invocations"][0]["outcome"] == "skipped"
+        assert not (out / "demo.json").exists()
+        ids.append(candidate["candidate_id"])
+    assert ids[0] != ids[1]
+    assert list(repo.iterdir()) == []
