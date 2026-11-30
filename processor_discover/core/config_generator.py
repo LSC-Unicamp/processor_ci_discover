@@ -58,6 +58,7 @@ import hashlib
 import tempfile
 from types import SimpleNamespace
 from pathlib import Path
+from .target_language import classify_target_closure
 from typing import Any, Dict, List
 from .config import (
     save_config,
@@ -1462,21 +1463,19 @@ def interactive_simulate_and_minimize(
         elif vhdl_files:
             vhdl_candidates.insert(0, (top_module_override, ""))
 
-    # Choose simulator based on the primary top candidate's file extension
-    # IMPORTANT: For mixed-language designs, the top module's language determines the simulator
-    # - If top is Verilog → use Verilator (GHDL cannot handle Verilog top modules)
-    # - If top is VHDL → use GHDL (Verilator cannot handle VHDL top modules)
+    # In an inferred repository, each ranked top selects its own language
+    # family. Other language files remain independent ranking candidates.
     prefer_ghdl = False
     if primary_ext is not None:
-        # Primary top module language takes precedence
-        prefer_ghdl = primary_ext in vhdl_exts
-        if primary_ext in verilog_exts and vhdl_files:
-            print_yellow(
-                f"[CORE] Mixed-language design detected: Verilog top '{primary_top}' with {len(vhdl_files)} VHDL files"
-            )
-            print_yellow(
-                f"[CORE] Using Verilator (GHDL cannot simulate Verilog top modules)"
-            )
+        required = vhdl_files if primary_ext in vhdl_exts else verilog_files
+        independent = verilog_files if primary_ext in vhdl_exts else vhdl_files
+        closure = classify_target_closure(
+            repo_root, primary_top, [os.path.relpath(f, repo_root) if os.path.isabs(f) else f
+                                     for f in required],
+            independent_files=[os.path.relpath(f, repo_root) if os.path.isabs(f) else f
+                               for f in independent],
+        )
+        prefer_ghdl = closure.status == "ready" and closure.closure.language == "vhd"
     else:
         # Fallback: if majority of candidates are VHDL, prefer GHDL
         prefer_ghdl = len(vhdl_candidates) >= len(verilog_candidates)
@@ -1536,39 +1535,6 @@ def interactive_simulate_and_minimize(
         print_green(
             f"[CORE] Selecting Verilator (Verilog/SV) | top={primary_top} verilog_candidates={len(verilog_candidates)} files={len(verilog_files)} includes={len(include_dirs)}"
         )
-
-        # If mixed-language (Verilog top + VHDL modules), convert VHDL to Verilog first
-        if primary_ext in verilog_exts and vhdl_files:
-            print_yellow(
-                f"[CORE] Attempting to convert {len(vhdl_files)} VHDL files to Verilog for mixed-language support..."
-            )
-            converted_v_files, conversion_success = convert_vhdl_to_verilog_with_ghdl(
-                vhdl_files=vhdl_files, repo_root=repo_root
-            )
-
-            if conversion_success and converted_v_files:
-                print_green(
-                    f"[CORE] ✓ Converted {len(converted_v_files)} VHDL files to Verilog"
-                )
-                # Add converted Verilog files to the file list
-                verilog_files.extend(converted_v_files)
-                candidate_files.extend(converted_v_files)
-                # Remove VHDL files from candidate list since we have Verilog versions
-                candidate_files = [
-                    f
-                    for f in candidate_files
-                    if os.path.splitext(f)[1].lower() not in vhdl_exts
-                ]
-                print_yellow(
-                    f"[CORE] Updated file list: {len(verilog_files)} Verilog files (including {len(converted_v_files)} converted)"
-                )
-            else:
-                print_yellow(
-                    f"[CORE] ⚠ VHDL conversion failed or incomplete - continuing with Verilog-only simulation"
-                )
-                print_yellow(
-                    f"[CORE] Note: VHDL modules will not be included in simulation"
-                )
 
         print_green(f"[CORE] Trying incremental bottom-up approach first...")
         final_files, final_includes, last_log, top_module, is_simulable = (
@@ -2657,6 +2623,43 @@ def generate_processor_config(
         source_plan = None
     if source_plan is not None:
         run_context.cache["source_plan"] = _source_plan_record(source_plan)
+        if manifest_plan is not None:
+            target_language = classify_target_closure(
+                destination_path, run_context.dependency_target or "manifest",
+                source_plan.effective_files,
+            )
+            if target_language.status == "unsupported_mixed_language":
+                evidence = target_language.unsupported_mixed
+                assert evidence is not None
+                message = ("unsupported_mixed_language: required closure needs "
+                           + evidence.missing_capability)
+                run_context.candidates.append(CandidateResult(
+                    top_module=run_context.top_module_override,
+                    roles=["requested"], status="failure",
+                    files=list(evidence.required_files), repo_root=destination_path,
+                    build_context={
+                        "dependency_target": run_context.dependency_target,
+                        "target_language_status": "unsupported_mixed_language",
+                        "required_sv_files": list(evidence.required_sv_files),
+                        "required_vhd_files": list(evidence.required_vhd_files),
+                        "missing_capability": evidence.missing_capability,
+                    }, errors=[message],
+                ))
+                _remove_stale_core_output(config_path, repo_name)
+                report = build_discovery_report(
+                    repo_name=repo_name, repository_url=url,
+                    candidates=run_context.candidates, output_json=None,
+                    repo_root=destination_path,
+                    preparation_invocations=preparation_invocations,
+                    core_input_path=core_input_path,
+                )
+                _save_report_with_context(
+                    report, os.path.join(config_path, "discovery", repo_name),
+                    repo_name, run_context,
+                )
+                if not local_repo:
+                    remove_repo(repo_name)
+                return {}
         fatal_codes = {"path_escape", "missing_source_file", "missing_include",
                        "missing_include_dir", "unreadable_source", "cycle_detected",
                        "ambiguous_package"}
