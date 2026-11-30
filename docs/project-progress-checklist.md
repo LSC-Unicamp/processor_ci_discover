@@ -125,7 +125,7 @@ The [Phase 5 plan](phase5-implementation-plan.md) maps the six original D5-A–F
 
 Frozen implementation and finite acceptance: [cross-tool implementation plan](cross-tool-implementation-plan.md). The original four-ID denominator is unchanged; DIS-D publication retains the neutral contract, CFG-02 consumer comparison and deferred 5C-2 gate.
 
-- [ ] `DIS-01`: publish ordered RTL source roles separately from authored `source_files`, exact stage deltas and VHDL-only library proposals after CFG-01/02 effective-job comparison.
+- [ ] `DIS-01`: publish ordered RTL source roles separately from authored `source_files`, exact stage deltas and VHDL-only library proposals after CFG-01/02 effective-job comparison. Candidate/report proposal `3791782` and review correction `7ff89c6` accepted; pinned ibex, neorv32 and generated VexRiscv effective-job comparison and publication gate remain open.
 - [ ] `DIS-02`: extract/review typed parameter declarations, catalog bindings, selected build values and preparation recipes without executing unreviewed commands.
 - [ ] `DIS-03`: report provisional top/ISA/clock clues with evidence and uncertainty; never promote `rv32i` or topology defaults to validated facts.
 - [ ] `DIS-04`: publish one reviewed operational core/preset JSON with identity, metadata, selected values and separate generated report references only after neutral contract and consumer comparison gates.
