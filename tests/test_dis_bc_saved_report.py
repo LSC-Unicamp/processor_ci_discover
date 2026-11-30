@@ -44,3 +44,20 @@ def test_unavailable_no_command_and_conflicting_claims(tmp_path):
     assert data["candidates"] == [] and data["output_json"] is None
     assert {c["value"] for c in data["provisional_clues"] if c["clue_type"] == "isa"} == {"rv64", "rv32e"}
     assert {c["status"] for c in data["provisional_clues"] if c["clue_type"] == "isa"} == {"conflicting"}
+
+
+def test_failed_unknown_top_and_invalid_optional_catalog_do_not_claim_a_fact(tmp_path):
+    report = DiscoveryReport(repo_name="failed", provenance={"repository_revision": "rev3"},
+                             candidates=[CandidateResult(top_module="Unknown", top_file=None,
+                                                         files=[], status="failure")])
+    context = RunContext(repo_root=tmp_path)
+    context.selection_family = "family"
+    context.selection_catalog = {"parameters": [{"name": "X"}, {"name": "X"}]}
+    context.selected_projection = {"top_module": "Original", "bindings": {}}
+    _attach_dis_proposals(report, context)
+    data = json.loads(open(save_discovery_report(report, str(tmp_path / "out"), "failed")).read())
+    assert data["catalog_proposals"]["status"] == "invalid"
+    assert data["final_status"] == "no_success" and data["output_json"] is None
+    assert [c for c in data["provisional_clues"] if c["clue_type"] == "top"] == [{
+        "clue_type": "top", "value": None, "origin": "unknown", "status": "unknown",
+        "evidence_reference": None, "source_revision": "rev3"}]

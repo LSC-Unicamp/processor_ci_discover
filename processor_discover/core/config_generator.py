@@ -302,27 +302,37 @@ def _attach_dis_proposals(report: "DiscoveryReport", context: "RunContext") -> N
     def recipe_dicts(proposals):
         return [{**recipe.to_dict(), "source_files": list(recipe.source_files),
                  "argv": list(recipe.argv)} for recipe in proposals.recipes]
-    if catalog is None or not family:
-        recipes = recipe_dicts(extract_catalog_proposals({}, recipes=context.selection_recipes))
+    try:
+        proposals = extract_catalog_proposals(
+            {family: catalog} if catalog is not None and family else {},
+            recipes=context.selection_recipes)
+    except ValueError as exc:
+        # Report-only extraction must not suppress a failed/no-command report.
         report.catalog_proposals = {
-            "status": "unavailable", "reason": "caller_catalog_or_family_absent",
-            "declarations": [], "recipes": recipes, "selected_binding": None,
+            "status": "invalid", "reason": str(exc),
+            "declarations": [], "recipes": [], "selected_binding": None,
         }
     else:
-        proposals = extract_catalog_proposals(
-            {family: catalog}, recipes=context.selection_recipes)
-        report.catalog_proposals = {
-            "status": "proposed", "declarations": [d.to_dict() for d in proposals.declarations],
-            "recipes": recipe_dicts(proposals),
-            "selected_binding": ({"status": "projected", "projection": context.selected_projection}
-                                 if context.selected_projection is not None else None),
-        }
+        if catalog is None or not family:
+            report.catalog_proposals = {
+                "status": "unavailable", "reason": "caller_catalog_or_family_absent",
+                "declarations": [], "recipes": recipe_dicts(proposals), "selected_binding": None,
+            }
+        else:
+            report.catalog_proposals = {
+                "status": "proposed", "declarations": [d.to_dict() for d in proposals.declarations],
+                "recipes": recipe_dicts(proposals),
+                "selected_binding": ({"status": "projected", "projection": context.selected_projection}
+                                     if context.selected_projection is not None else None),
+            }
 
     revision = report.provenance.get("repository_revision") or "unavailable"
     observations = []
     seen = set()
 
     def add(kind, value, origin, reference):
+        if kind == "clock" and isinstance(value, (int, float)) and not isinstance(value, bool):
+            value = str(value)
         if not isinstance(value, str) or not value or not reference:
             return
         key = (kind, value, origin, reference)
@@ -334,14 +344,17 @@ def _attach_dis_proposals(report: "DiscoveryReport", context: "RunContext") -> N
         ref = f"candidate:{candidate.candidate_id}"
         for path in (candidate.source_sets or {}).get("source_files", candidate.files):
             add("source", path, "source_declaration", ref)
-        add("top", candidate.top_module, "source_declaration", ref)
+        if candidate.top_file:
+            add("top", candidate.top_module, "source_declaration", ref)
     for record in report.ranking:
         if record.get("top_file"):
             add("top", record.get("top_module"), "source_declaration",
                 f"ranking:{record['candidate_id']}:{record['top_file']}")
     if context.top_module_override:
         add("top", context.top_module_override, "user_claim", "request:top_module_override")
-    if context.selected_projection is not None:
+    if (context.selected_projection is not None and
+            any(binding.get("kind") == "top_module" for binding in
+                context.selected_projection.get("bindings", {}).values())):
         add("top", context.selected_projection.get("top_module"), "user_claim",
             "selection:selected_projection.top_module")
     for record in report.provenance_records or []:

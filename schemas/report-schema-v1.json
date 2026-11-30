@@ -285,7 +285,7 @@
       "type": ["object", "null"],
       "required": ["status", "declarations", "recipes", "selected_binding"],
       "properties": {
-        "status": {"enum": ["proposed", "unavailable"]},
+        "status": {"enum": ["proposed", "unavailable", "invalid"]},
         "reason": {"type": "string"},
         "declarations": {"type": "array", "items": {"type": "object", "required": ["family", "name", "value_type", "default_status", "constraints", "binding", "source_ref", "confidence"], "properties": {"family": {"type": "string"}, "name": {"type": "string"}, "value_type": {"type": "string"}, "default_status": {"enum": ["known", "unknown", "omitted"]}, "constraints": {"type": "object"}, "binding": {"type": ["object", "null"]}, "source_ref": {"type": ["string", "null"]}, "confidence": {"type": "string"}}}},
         "recipes": {"type": "array", "items": {"type": "object", "required": ["family", "language", "source_files", "argv", "review_state", "review_reference"], "properties": {"family": {"type": "string"}, "language": {"enum": ["chisel", "bluespec"]}, "source_files": {"type": "array", "items": {"type": "string"}}, "argv": {"type": "array", "items": {"type": "string"}}, "review_state": {"enum": ["reviewed", "unreviewed"]}, "review_reference": {"type": ["string", "null"]}}}},
