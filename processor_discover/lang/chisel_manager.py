@@ -1965,6 +1965,7 @@ def process_chisel_project(
     invocation_evidence: List[Dict[str, Any]] | None = None,
     context=None,
     execution_runner=None,
+    reviewed_sbt_recipe=None,
 ) -> Dict:
     """Process a Chisel/SpinalHDL project end-to-end.
 
@@ -2008,6 +2009,18 @@ def process_chisel_project(
 
     # Step 5: Configure build file (build.sbt or build.sc) - passing modules to find correct build file
     build_file, build_tool = configure_build_file(directory, top_module, modules)
+    if reviewed_sbt_recipe is not None:
+        import hashlib
+        sbt_file = Path(directory) / "build.sbt"
+        properties = Path(directory) / "project" / "build.properties"
+        expected = reviewed_sbt_recipe
+        if (set(expected) != {"build_sbt_sha256", "build_properties_sha256", "main_class", "provenance"}
+                or not sbt_file.is_file() or not properties.is_file()
+                or hashlib.sha256(sbt_file.read_bytes()).hexdigest() != expected["build_sbt_sha256"]
+                or hashlib.sha256(properties.read_bytes()).hexdigest() != expected["build_properties_sha256"]
+                or properties.read_text().strip() != "sbt.version=1.6.0"):
+            raise ValueError("reviewed SBT recipe does not match pinned project inputs")
+        build_file, build_tool = str(sbt_file), "sbt"
 
     # Get the directory where build file is located - this is where we need to run the build tool
     build_directory = os.path.dirname(build_file)
@@ -2020,6 +2033,11 @@ def process_chisel_project(
 
     # Step 7: Try to find existing main Apps (get ALL candidates)
     app_candidates = find_all_main_apps(directory, top_module, hdl_type, repo_name)
+    if reviewed_sbt_recipe is not None:
+        app_candidates = [candidate for candidate in app_candidates
+                          if candidate[2] == reviewed_sbt_recipe["main_class"]]
+        if not app_candidates:
+            raise ValueError("reviewed SBT main class was not discovered")
 
     success = False
     verilog_file = None
@@ -2074,6 +2092,8 @@ def process_chisel_project(
                         print(f"[DEBUG] Error: {error_lines[0][:200]}")
 
         if not success:
+            if reviewed_sbt_recipe is not None:
+                return None
             print("[WARNING] All App candidates failed, will try generating new App")
     else:
         print(f"[INFO] No existing Apps found")

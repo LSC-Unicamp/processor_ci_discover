@@ -1996,6 +1996,7 @@ def generate_processor_config(
     explicit_defines: List[str] | None = None,
     vhdl_source_contract: dict | None = None,
     legacy_input: dict | None = None,
+    reviewed_chisel_sbt: dict | None = None,
 ) -> dict:
     """
     Main function to generate a processor configuration.
@@ -2012,6 +2013,23 @@ def generate_processor_config(
         from .legacy_input import run_legacy_candidate
         return run_legacy_candidate(url, config_path, local_repo, legacy_input, context,
                                     run_timeout=run_timeout)
+    if reviewed_chisel_sbt is not None:
+        import subprocess
+        if not local_repo or not core_name or not isinstance(reviewed_chisel_sbt, dict):
+            raise ValueError("reviewed SBT selection requires local_repo, core_name and recipe")
+        revision = subprocess.run(["git", "-C", local_repo, "rev-parse", "HEAD"],
+                                  capture_output=True, text=True, check=True).stdout.strip()
+        if revision != reviewed_chisel_sbt.get("source_revision"):
+            raise ValueError("reviewed SBT source revision mismatch")
+        config_file = Path(reviewed_chisel_sbt.get("config_path", ""))
+        if (not config_file.is_file() or
+                hashlib.sha256(config_file.read_bytes()).hexdigest() != reviewed_chisel_sbt.get("config_sha256")):
+            raise ValueError("reviewed SBT legacy config digest mismatch")
+        pinned = json.loads(config_file.read_text())
+        if (pinned.get("name") != core_name or
+                hashlib.sha256(pinned.get("pre_script", "").encode()).hexdigest() != reviewed_chisel_sbt.get("recipe_sha256") or
+                pinned.get("pre_script", "").split('"runMain ')[-1].rstrip('"') != reviewed_chisel_sbt.get("main_class")):
+            raise ValueError("reviewed SBT recipe differs from legacy config")
     # Resolve caller choices before any clone, preparation, or HDL command.
     if define_mode not in {"legacy", "strict"}:
         raise ValueError("define_mode must be legacy or strict")
@@ -2660,8 +2678,17 @@ def generate_processor_config(
             config = process_chisel_project(
                 str(stage), repo_name, invocation_evidence=invocation_evidence,
                 execution_runner=execute_chisel,
+                **({"reviewed_sbt_recipe": {key: reviewed_chisel_sbt[key] for key in
+                    ("build_sbt_sha256", "build_properties_sha256", "main_class", "provenance")}}
+                    if reviewed_chisel_sbt is not None else {}),
                 **({"context": run_context} if run_context.deadline is not None else {})
             )
+            if reviewed_chisel_sbt is not None:
+                for entry in invocation_evidence:
+                    entry["reason"] += ("; reviewed SBT override: " + reviewed_chisel_sbt["provenance"]
+                        + "; source=" + reviewed_chisel_sbt["source_revision"]
+                        + "; config_sha256=" + reviewed_chisel_sbt["config_sha256"]
+                        + "; recipe_sha256=" + reviewed_chisel_sbt["recipe_sha256"])
             if (invocation_evidence and invocation_evidence[-1].get("outcome") == "failure"
                     and not invocation_evidence[-1].get("artifact_digests")):
                 _capture_staged_artifacts(stage, Path(destination_path), invocation_evidence[-1], (".v", ".sv"))
