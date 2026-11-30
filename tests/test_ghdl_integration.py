@@ -28,6 +28,7 @@ def test_real_ghdl_analyze_and_elaborate(tmp_path):
     candidate = report["successful_candidate"]
     assert candidate["status"] == "compilation_success"
     assert candidate["validation_level"] == "analyze_elaborate"
+    assert candidate["source_sets"]["vhdl"]["default_library"] == "work"
     assert [inv["argv"][1] for inv in candidate["invocations"]] == ["-a", "-e"]
     from jsonschema import validate
     validate(report, json.loads(Path("schemas/report-schema-v1.json").read_text()))

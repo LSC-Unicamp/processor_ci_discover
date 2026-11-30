@@ -213,9 +213,32 @@ def _save_report_with_context(
             # authored stage delta, the optional simulation delta is empty.
             source_files = authored or manifest.get("source_files") or base
             binding = candidate.build_context.get("vhdl_binding") or {}
-            libraries = binding.get("libraries") or {}
+            libraries = dict(binding.get("libraries") or {})
+            if not libraries:
+                # Legacy GHDL records its effective library in each analyze
+                # argv. Infer only for files actually analyzed by this run.
+                root = Path(run_context.repo_root).resolve()
+                for invocation in candidate.invocations:
+                    if invocation.command != "ghdl" or "-a" not in invocation.argv:
+                        continue
+                    work = next((arg.split("=", 1)[1] for arg in invocation.argv
+                                 if arg.startswith("--work=")), "work")
+                    for source in invocation.source_files:
+                        path = Path(source)
+                        if path.is_absolute():
+                            try:
+                                path = path.relative_to(root)
+                            except ValueError:
+                                continue
+                        if path.suffix.lower() in {".vhd", ".vhdl"}:
+                            libraries[path.as_posix()] = work
             default_library = (run_context.cache.get("vhdl_source_contract") or {}) \
                 .get("source_sets", {}).get("vhdl", {}).get("default_library")
+            vhdl_base = [path for path in base if Path(path).suffix.lower() in {".vhd", ".vhdl"}]
+            if default_library is None and vhdl_base and all(path in libraries for path in vhdl_base):
+                known = {libraries[path] for path in vhdl_base}
+                if len(known) == 1:
+                    default_library = next(iter(known))
             candidate.source_sets = propose_source_sets(
                 str(run_context.repo_root), list(base), source_files=list(source_files),
                 default_library=default_library,
@@ -227,6 +250,11 @@ def _save_report_with_context(
                 candidate.source_sets["status"] = "invalid"
                 candidate.source_sets["errors"].extend(
                     f"generated_lineage: {error}" for error in lineage["errors"])
+        if report.successful_candidate is not None and report.successful_candidate.source_sets is None:
+            matching = next((candidate for candidate in report.candidates
+                             if candidate.candidate_id == report.successful_candidate.candidate_id), None)
+            if matching is not None:
+                report.successful_candidate.source_sets = matching.source_sets
         ranking = [dict(record) for record in run_context.cache.get("ranking", [])]
         repo_root = Path(run_context.repo_root).resolve()
 
