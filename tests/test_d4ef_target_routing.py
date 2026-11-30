@@ -61,3 +61,30 @@ def test_explicit_vhdl_target_uses_only_authored_closure(tmp_path):
     assert report['manifest_selection']['effective_files'] == ['rtl/peripheral.vhd']
     assert all('rtl/cpu.sv' not in ' '.join(inv['argv'])
                for candidate in report['candidates'] for inv in candidate['invocations'])
+
+
+def test_inferred_sv_top_requiring_vhdl_entity_is_not_sv_only_success(tmp_path):
+    root = tmp_path / 'repo'
+    (root / 'rtl').mkdir(parents=True)
+    (root / 'rtl/cpu.sv').write_text(
+        'module cpu; peripheral u_peripheral(); endmodule\n'
+    )
+    (root / 'rtl/peripheral.vhd').write_text(
+        'entity peripheral is end entity; architecture rtl of peripheral is begin end architecture;\n'
+    )
+    out = tmp_path / 'out'
+    out.mkdir()
+    result = generate_processor_config(
+        'https://example.invalid/demo', str(out), local_repo=str(root),
+        top_module_override='cpu', max_candidates=1,
+    )
+    report = json.loads((out / 'discovery/demo/report.json').read_text())
+    schema = json.loads((Path(__file__).parents[1] / 'schemas/report-schema-v1.json').read_text())
+    jsonschema.validate(report, schema)
+    cpu = next(c for c in report['candidates'] if c['top_module'] == 'cpu')
+    assert result['discovery']['has_successful_candidate'] is False
+    assert cpu['build_context']['target_language_status'] == 'unsupported_mixed_language'
+    assert set(cpu['build_context']['required_sv_files']) == {'rtl/cpu.sv'}
+    assert set(cpu['build_context']['required_vhd_files']) == {'rtl/peripheral.vhd'}
+    assert cpu['invocations'] == []
+    assert not (out / 'demo.json').exists()

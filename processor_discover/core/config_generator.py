@@ -1463,6 +1463,80 @@ def interactive_simulate_and_minimize(
         elif vhdl_files:
             vhdl_candidates.insert(0, (top_module_override, ""))
 
+    # The graph can expose a cross-language dependency even when there is no
+    # manifest. A same-language lint of that top would omit a required entity.
+    # Keep unrelated candidates available, but record each mixed pair before
+    # asking either single-language frontend to run.
+    available_files = {
+        os.path.relpath(path, repo_root) if os.path.isabs(path) else path
+        for path in candidate_files
+    }
+
+    def _mixed_required_files(top_name: str, top_file: str) -> tuple[str, ...]:
+        reachable = [top_name]
+        seen: set[str] = set()
+        required = {top_file}
+        while reachable:
+            name = reachable.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            if name != top_name:
+                required.update(
+                    os.path.relpath(path, repo_root) if os.path.isabs(path) else path
+                    for path in module_to_file.get(name, ())
+                )
+            reachable.extend(module_graph.get(name, ()))
+        return tuple(
+            os.path.relpath(path, repo_root) if os.path.isabs(path) else path
+            for path in candidate_files
+            if (os.path.relpath(path, repo_root) if os.path.isabs(path) else path)
+            in required & available_files
+        )
+
+    active_pairs = set(verilog_candidates) | set(vhdl_candidates)
+    ranked_pairs = [pair for pair in candidates if pair in active_pairs]
+    blocked_pairs: set[tuple[str, str]] = set()
+    for rank, (name, top_file) in enumerate(ranked_pairs, 1):
+        if not top_file or (name, top_file) in blocked_pairs:
+            continue
+        required = _mixed_required_files(name, top_file)
+        if not required:
+            continue
+        closure = classify_target_closure(repo_root, name, required)
+        if closure.status != "unsupported_mixed_language":
+            continue
+        blocked_pairs.add((name, top_file))
+        evidence = closure.unsupported_mixed
+        assert evidence is not None
+        if context is not None:
+            context.candidates.append(CandidateResult(
+                top_module=name, top_file=top_file,
+                roles=["requested" if name == top_module_override else
+                       "first_heuristic" if rank == 1 else "fallback"],
+                heuristic_rank=rank,
+                status="failure", files=list(evidence.required_files),
+                repo_root=repo_root,
+                build_context={
+                    "target_language_status": "unsupported_mixed_language",
+                    "required_sv_files": list(evidence.required_sv_files),
+                    "required_vhd_files": list(evidence.required_vhd_files),
+                    "missing_capability": evidence.missing_capability,
+                },
+                errors=["unsupported_mixed_language: required closure needs "
+                        + evidence.missing_capability],
+            ))
+    if blocked_pairs:
+        verilog_candidates = [pair for pair in verilog_candidates if pair not in blocked_pairs]
+        vhdl_candidates = [pair for pair in vhdl_candidates if pair not in blocked_pairs]
+        if top_module_override and any(pair[0] == top_module_override for pair in blocked_pairs):
+            return [], set(), "unsupported_mixed_language", top_module_override, False
+        remaining = [pair for pair in ranked_pairs if pair not in blocked_pairs]
+        if not remaining:
+            return [], set(), "unsupported_mixed_language", primary_top, False
+        primary_top = remaining[0][0]
+        primary_ext = os.path.splitext(remaining[0][1])[1].lower()
+
     # In an inferred repository, each ranked top selects its own language
     # family. Other language files remain independent ranking candidates.
     prefer_ghdl = False
