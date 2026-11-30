@@ -3,7 +3,7 @@
 import json
 
 from processor_discover.core.api import CandidateResult, DiscoveryReport, RunContext
-from processor_discover.core.config_generator import _attach_dis_proposals
+from processor_discover.core.config_generator import _attach_dis_proposals, _record_recipe_proposals
 from processor_discover.core.output import save_discovery_report
 
 
@@ -61,3 +61,14 @@ def test_failed_unknown_top_and_invalid_optional_catalog_do_not_claim_a_fact(tmp
     assert [c for c in data["provisional_clues"] if c["clue_type"] == "top"] == [{
         "clue_type": "top", "value": None, "origin": "unknown", "status": "unknown",
         "evidence_reference": None, "source_revision": "rev3"}]
+
+
+def test_reviewed_recipe_requires_matching_sandbox_launch(tmp_path):
+    context = RunContext(repo_root=tmp_path)
+    evidence = [{"argv": ["sbt", "runMain", "Cpu"]},
+                {"argv": ["sbt", "runMain", "Other"]}]
+    _record_recipe_proposals(context, "cpu", "chisel", ["Top.scala"], evidence,
+                             [(["sbt", "runMain", "Cpu"], True)],
+                             "chisel-reviewed-sbt-mill-v1")
+    assert [item.get("review_reference") for item in context.selection_recipes] == [
+        "chisel-reviewed-sbt-mill-v1", None]
