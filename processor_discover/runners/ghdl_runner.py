@@ -1195,6 +1195,53 @@ def _selected_generic_cmd(
              "--stop-time=0ns"])
 
 
+def _compile_bound_vhdl(repo_root, top_entity, top_entity_file, flags, timeout,
+                        context, invocations, workdir):
+    """Analyze an audited ordered closure one file at a time in its library."""
+    from .vhdl_binding import resolve_binding
+    from ..core.api import CandidateInvocationRecord
+    try:
+        binding = resolve_binding(context.cache["vhdl_source_contract"], repo_root,
+                                  top_entity_file)
+    except (ValueError, ImportError) as exc:
+        reason = f"vhdl_binding_input: {exc}"
+        invocations.append(CandidateInvocationRecord(
+            command="ghdl", argv=[], input_files=[], source_files=[],
+            outcome="skipped", reason=reason))
+        return 1, reason, [], [], []
+    context.cache["vhdl_binding_evidence"] = binding
+    files = binding["files"]
+    libraries = binding["libraries"]
+    last_cmd = []
+    log = ""
+    for path in files:
+        cmd = _build_ghdl_cmd([path], top_entity, workdir, flags,
+                              libraries[path], repo_root)
+        # All analyzed libraries share this isolated work directory.
+        cmd.insert(4, f"-P{workdir}")
+        last_cmd = cmd
+        limit = context.command_timeout(timeout)
+        if limit <= 0:
+            return 1, "[TIMEOUT] Run deadline exhausted", files, [], last_cmd
+        rc, output = _run(cmd, repo_root, limit, invocations=invocations,
+                          source_files=[path])
+        log += output
+        if context.note_invocation(invocations[-1], run_budget_limited=context.deadline is not None and limit < timeout) or rc:
+            return rc or 1, log, files, [], last_cmd
+    cmd = _build_elab_cmd(top_entity, workdir, flags, binding["top_library"],
+                          files, repo_root)
+    cmd.insert(4, f"-P{workdir}")
+    cmd = _selected_generic_cmd(cmd, top_entity, context)
+    last_cmd = cmd
+    limit = context.command_timeout(timeout)
+    if limit <= 0:
+        return 1, log + "\n[TIMEOUT] Run deadline exhausted", files, [], last_cmd
+    rc, output = _run(cmd, repo_root, limit, invocations=invocations,
+                      source_files=files)
+    context.note_invocation(invocations[-1], run_budget_limited=context.deadline is not None and limit < timeout)
+    return rc, log + output, files, [], last_cmd
+
+
 def compile_incremental(
     repo_root: str,
     repo_name: str,
@@ -1235,6 +1282,10 @@ def compile_incremental(
     workdir = tempfile.mkdtemp(prefix="ghdl_work_", dir=repo_root)
 
     try:
+        if context is not None and "vhdl_source_contract" in context.cache:
+            return _compile_bound_vhdl(repo_root, top_entity, top_entity_file,
+                                       ghdl_extra_flags, timeout, context,
+                                       invocations if invocations is not None else [], workdir)
         # --- source-plan integration (D3-D) --------------------------------
         source_plan: Dict[str, object] | None = None
         if context is not None:
@@ -2126,6 +2177,8 @@ def incremental_compilation(
         }
         if context and context.selected_projection is not None:
             build_context["selected_binding"] = context.selected_projection
+        if context and "vhdl_binding_evidence" in context.cache:
+            build_context["vhdl_binding"] = context.cache["vhdl_binding_evidence"]
         identity_files = normalized_files
         attempt_key = candidate_identity(CandidateResult(
             top_module=candidate, top_file=top_entity_file, files=identity_files,

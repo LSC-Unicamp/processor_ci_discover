@@ -1747,6 +1747,7 @@ def generate_processor_config(
     selection_catalog: dict | None = None,
     define_mode: str = "legacy",
     explicit_defines: List[str] | None = None,
+    vhdl_source_contract: dict | None = None,
 ) -> dict:
     """
     Main function to generate a processor configuration.
@@ -1838,6 +1839,14 @@ def generate_processor_config(
         run_context.top_file_override = Path(top_file_override) if top_file_override else run_context.top_file_override
         run_context.dependency_target = dependency_target or run_context.dependency_target
     run_context.selected_projection = projection
+    # API-only audited source request. The read-only neutral resolver is called
+    # by the GHDL adapter against the actual checkout before any HDL command.
+    if vhdl_source_contract is not None:
+        if not top_module_override:
+            raise ValueError("VHDL source contract requires an explicit top")
+        run_context.cache["vhdl_source_contract"] = vhdl_source_contract
+    else:
+        run_context.cache.pop("vhdl_source_contract", None)
 
     run_context.report_path = None
     run_context.report_data = None
