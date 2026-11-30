@@ -49,6 +49,7 @@ def test_bound_package_and_invalid_override(tmp_path: Path):
 
 def test_legacy_ordered_argv_baseline():
     from processor_discover.runners.ghdl_runner import _build_ghdl_cmd, _build_elab_cmd
+    # Exact default command arrays captured from pre-4B revision e219bff.
     workdir = "/tmp/ghdl_work_BASELINE"
     assert _build_ghdl_cmd(["pkg.vhd", "top.vhd"], "Cpu", workdir) == [
         "ghdl", "-a", "--std=08", "--workdir=/tmp/ghdl_work_BASELINE",
@@ -109,3 +110,14 @@ def test_opt_in_binding_is_reported_by_generator_and_invalid_override_cannot_pub
     assert "invalid_library_override" in bad["candidates"][0]["errors"][0]
     assert bad["candidates"][0]["invocations"][0]["argv"] == []
     assert not (bad_out / "demo.json").exists()
+
+    mismatch_out = tmp_path / "mismatch"
+    with pytest.raises(ValueError, match="invalid_value"):
+        generate_processor_config(
+            "https://example.invalid/demo", str(mismatch_out), local_repo=str(repo),
+            top_module_override="Cpu",
+            vhdl_source_contract={"source_sets": {"files": ["pkg.vhd", "top.vhd"]}},
+            selected_values={"WIDTH": "wide"}, selection_family="cpu",
+            selection_catalog=catalog,
+        )
+    assert not mismatch_out.exists()
