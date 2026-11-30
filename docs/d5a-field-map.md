@@ -88,7 +88,49 @@ input difference was reviewed as an intentional migration change.
 | Perf `processor_ci_perf/tests/test_rvbench_contract.py`; `python -m pytest -q tests/test_rvbench_contract.py` (30 passed) | Executable generated-file assertions cover ASIC filelist and `DEPTH=16` top parameter; FPGA Tcl retains `/src/a.sv`, `/src/b.sv` order, `top=core`, includes, defines, and named `chparam`/`-G` parameters. **Equal** to fixture inputs at generated-job stage. | Pinned ASIC/FPGA generated jobs and synthesis subprocess argv **unavailable**. |
 | RV-Bench native GHDL `src/rv_bench/builtin_tools/synthesis/vhdl.py:107-145`; direct `PYTHONPATH=src python` mocked `convert_vhdl_to_verilog` call | **Executable fixture capture:** ordered `pkg.vhd` then `cpu.vhd` produced `ghdl -a --std=08 --work=grlib ... pkg.vhd`, then `ghdl -a --std=08 --work=cpu ... cpu.vhd`; synthesis used `ghdl --synth --out=verilog --std=08 --work=cpu ... top`. This is **equal** to the synthetic raw ordered path-library pairs. Existing `tests/test_named_core_parameters.py:test_synthesis_respects_declared_vhdl_libraries` statically asserts the reverse order fixture. | Named-parameter module **unavailable** locally: collection failed because `elftools` is missing. Pinned NOEL-V/ReonV actual GHDL argv **unavailable**. |
 
-Original 5A acceptance remains blocked: two reviewed Wrapper object entries
-cannot produce its final job, and independent pinned effective-job/argv
-coverage for every consumer field and all 202 cases is absent. The fixture
-results do not extend the 200 bounded equal projections to full jobs.
+The two reviewed Wrapper object entries cannot produce its job. The fixture
+results do not extend the 200 bounded equal projections to full consumer
+effective inputs; main's later closure decision does not require final argv
+for all 202 cases.
+
+## 5A-2 corrected read-site rule audit (2026-11-30)
+
+Commit `65d9a1f`'s 20,804 purported equal consumer rows were invalid: most
+compared a projection of raw input with the same projection of
+`LegacyCoreDocument.raw`, a JSON copy of that input. The corrected
+machine-readable reviewed report is `/tmp/d5a-reviewed-202.json`,
+produced by `compare_pinned` with the pinned all-202 command above. It records
+1,808 equal rows supported by independent neutral methods, 3,442 unavailable
+consumer-field rows, and two reviewed Wrapper source blockers. Case totals are
+200 partial and two blocked (NOEL-V, ReonV); the 200 are **not**
+full per-consumer effective-job equivalence. No intentional migration change
+was asserted.
+
+Every `consumer_fields` row now states its native read site, evidence kind,
+neutral value if supported, and a reason. Native Wrapper default-mode
+`selected_rtl`, `selected_top`, combined conditional `simulation_flags`,
+`generic_map`, and `include_dirs` are checked against the accepted shadow
+`wrapper_pre_discovery` API, anchored by the neorv32 actual call-boundary
+capture above. Wrapper override mode and generated HDL are unavailable.
+RV-Bench `CoreConfig.files`, `all_files`, `source_files`, and `two_memory` are
+checked against neutral `rtl_paths`, `authored_source_paths`, and
+`compatibility_value`; the accepted ordered GHDL library capture anchors the
+object case. Native diagnostics `build_core_inputs` sources/flags/generic map
+retain ordered objects and flags, but have no independent neutral diagnostics
+projection; those rows are unavailable beyond their native rule.
+
+Inspector `src/config.py:67-72` mutates `files` under truthy
+`prefer_sim_files` or missing `files`, while explicit null and empty lists
+remain distinct. The neutral API has no Inspector normalization or prepared
+Makefile projection; native read-site rows are unavailable and the accepted
+Inspector Makefile/generic captures above remain representative only. NTV
+`bundle.py:35-36` uses `prefer_sim_files` for native VHDL wrapper detection;
+`CoreConfig.all_files` separately uses truthy `sim_files`. Its bundle and
+frontend stages are unavailable despite the fixture capture above. Perf
+`main.py:208,223-239` starts top from CLI or `processorci_top`, optionally
+uses the config override, and can force `fpga_top`; without a selected mode
+and CLI input, its effective top and generated ASIC/FPGA jobs are unavailable.
+No final compiler argv is claimed outside the representative captures above.
+The `elftools`-dependent RV-Bench test collection remains unavailable. The
+neutral API cannot independently establish these missing consumer semantics,
+so this audit does not close Phase 5A or authorize migration/publication.

@@ -1,6 +1,6 @@
 import unittest
 
-from processor_discover.compatibility.consumer_compare import compare, consumer_jobs, field_state
+from processor_discover.compatibility.consumer_compare import compare, consumer_rule_rows, field_state
 
 
 class Shadow:
@@ -51,16 +51,46 @@ class CompareTest(unittest.TestCase):
         self.assertNotEqual(field_state({}, "generic_map"),
                             field_state({"generic_map": None}, "generic_map"))
 
-    def test_consumer_source_precedence_and_ordered_flags(self):
-        raw = {"files": ["a.sv", "b.sv"], "sim_files": ["c.sv"],
-               "prefer_sim_files": True, "extra_flags": ["-A", "-B"],
-               "simulation_extra_flags": ["-B", "-C"]}
-        jobs = consumer_jobs(raw, "cpu")
-        self.assertEqual(jobs["wrapper_job"]["files"], ["a.sv", "b.sv"])
-        self.assertEqual(jobs["inspector_job"]["files"], ["c.sv"])
-        self.assertEqual(jobs["ntv_source_job"]["files"], ["c.sv"])
-        self.assertEqual(jobs["wrapper_job"]["extra_flags"], ["-A", "-B"])
-        self.assertEqual(jobs["wrapper_job"]["simulation_extra_flags"], ["-B", "-C"])
+    def test_conditional_wrapper_flags_and_mode_limits(self):
+        raw = {"files": ["pkg.vhd"], "extra_flags": ["-A"],
+               "simulation_extra_flags": ["-B"]}
+        rows = consumer_rule_rows(raw, Shadow(raw), "cpu")
+        self.assertEqual(next(r["native"] for r in rows if r["consumer"] == "wrapper" and r["field"] == "simulation_flags"), ["-A", "-B"])
+        self.assertEqual(next(r["status"] for r in rows if r["consumer"] == "perf_fpga" and r["field"] == "effective_top"), "unavailable")
+
+    def test_rule_rows_cover_states_flags_parameters_and_objects(self):
+        raw = {"files": [{"file": "pkg.vhd", "library": "grlib"}],
+               "sim_files": ["sim.vhd"], "prefer_sim_files": True,
+               "extra_flags": ["-A"], "simulation_extra_flags": ["-B"],
+               "rvbench_vhdl_generics": {"WIDTH": 8}, "generic_map": None}
+        class ObjectShadow(Shadow):
+            def wrapper_pre_discovery(self, processor):
+                raise ValueError("unsupported_legacy_entry")
+        rows = consumer_rule_rows(raw, ObjectShadow(raw), "NOEL-V")
+        self.assertTrue(any(r["consumer"] == "wrapper" and r["status"] == "blocker" for r in rows))
+        self.assertEqual({r["field"] for r in rows if r["consumer"] == "wrapper" and r["status"] == "unavailable"},
+                         {"selected_top", "simulation_flags", "generic_map", "include_dirs",
+                          "override_hdl_type simulation_flags"})
+        self.assertEqual(next(r["native"] for r in rows if r["consumer"] == "rvbench" and r["field"] == "diagnostic_files"), raw["sim_files"])
+        self.assertEqual(next(r["native"] for r in rows if r["consumer"] == "inspector" and r["field"] == "normalized_files"), ["sim.vhd"])
+        self.assertEqual(next(r["status"] for r in rows if r["consumer"] == "inspector" and r["field"] == "normalized_files"), "unavailable")
+
+    def test_independent_shadow_mismatch_is_blocker(self):
+        class Changed(Shadow):
+            def rtl_paths(self, stage="normal"):
+                return ["different.v"]
+        rows = consumer_rule_rows({"files": ["real.v"]}, Changed({"files": ["real.v"]}), "cpu")
+        self.assertEqual(next(r["status"] for r in rows if r["consumer"] == "rvbench" and r["field"] == "files"), "blocker")
+
+    def test_changed_native_read_site_rule_is_detected(self):
+        class ChangedNative(dict):
+            def get(self, name, default=None):
+                if name == "files":
+                    return ["wrong.v"]
+                return super().get(name, default)
+
+        rows = consumer_rule_rows(ChangedNative(files=["real.v"]), Shadow({"files": ["real.v"]}), "cpu")
+        self.assertEqual(next(r["status"] for r in rows if r["consumer"] == "rvbench" and r["field"] == "files"), "blocker")
 
 
 if __name__ == "__main__":

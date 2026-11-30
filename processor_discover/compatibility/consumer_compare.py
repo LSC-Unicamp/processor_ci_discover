@@ -41,45 +41,102 @@ def _paths(entries: Any) -> list[str]:
     return [entry["file"] if isinstance(entry, dict) else entry for entry in entries]
 
 
-def consumer_jobs(raw: Mapping[str, Any], key: str) -> dict[str, Any]:
-    """Config-derived inputs at current partner read sites, before filesystem work.
+# These are pre-execution read-site rules. The neutral side below is obtained
+# through the accepted shadow API, independently of consumer_jobs(raw).
+CONSUMER_SITES = {
+    "wrapper": "processor_ci_wrapper/main.py:201-204,341,374-375",
+    "inspector": "processor_ci_inspector/src/config.py:67-72; src/simulate.py:95-97; src/main.py:212-215",
+    "ntv": "RV-Bench/src/rv_bench/integrations/ntv/bundle.py:35-36",
+    "perf_asic": "processor_ci_perf/main.py:223-227",
+    "perf_fpga": "processor_ci_perf/main.py:229-234",
+    "rvbench": "RV-Bench/src/rv_bench/core/models.py:45-65; diagnostics/wrappers.py:200-239,421",
+}
 
-    Lists retain order and values retain null. The raw state rows in compare()
-    separately distinguish omitted fields from explicit nulls.
+
+def consumer_rule_rows(raw: Mapping[str, Any], shadow: Any, key: str) -> list[dict[str, Any]]:
+    """Native read-site rules against supported independent neutral methods.
+
+    `shadow.raw` is deliberately never used as an expected effective value:
+    it is only a copy of `raw`. Unsupported rule/mode combinations are
+    unavailable, including direct pass-through fields without a neutral API.
     """
-    files = raw.get("files")
-    sim = raw.get("sim_files")
-    selected = files or sim or []
-    inspector = list(sim) if raw.get("prefer_sim_files") and sim else (
-        list(sim) if "files" not in raw and "sim_files" in raw else files)
-    ntv = (sim if raw.get("prefer_sim_files") else None) or files or []
-    common = {"files": files if files is not None else [],
-              "include_dirs": raw.get("include_dirs", []),
-              "top": raw.get("top_module", key)}
-    return {
-        "wrapper_job": {"files": list(selected), "top": common["top"],
-                        "include_dirs": common["include_dirs"],
-                        "extra_flags": raw.get("extra_flags", []),
-                        "simulation_extra_flags": raw.get("simulation_extra_flags", []),
-                        "generic_map": raw.get("generic_map", {})},
-        "inspector_job": {"files": inspector, "top": common["top"],
-                          "include_dirs": common["include_dirs"],
-                          "extra_flags": raw.get("extra_flags", []),
-                          "vhdl_generics": raw.get("rvbench_vhdl_generics") or {},
-                          "verilog_params": raw.get("rvbench_verilog_top_params") or {}},
-        "ntv_source_job": {"files": list(ntv), "top": common["top"],
-                           "two_memory": raw.get("two_memory", False)},
-        "perf_asic_job": dict(common),
-        "perf_fpga_job": dict(common),
-        "rvbench_job": {"normal_files": _paths(files or []),
-                        "simulation_files": _paths(sim or files or []),
-                        "top": common["top"],
-                        "extra_flags": raw.get("extra_flags", []),
-                        "simulation_extra_flags": raw.get("simulation_extra_flags", []),
-                        "include_dirs": common["include_dirs"],
-                        "two_memory": raw.get("two_memory", False),
-                        "generic_map": raw.get("generic_map", {})},
-    }
+    rows: list[dict[str, Any]] = []
+
+    def add(consumer: str, field: str, native: Any, expected: Any = None,
+            *, available: bool = False, reason: str = "neutral API has no consumer-specific effective projection") -> None:
+        rows.append({"consumer": consumer, "field": field,
+                     "status": ("equal" if native == expected else "blocker") if available else "unavailable",
+                     "native": native, "neutral": expected if available else None,
+                     "evidence_kind": ("reviewed_consumer_blocker" if reason.startswith("reviewed Wrapper") else
+                                       "independent_neutral_api" if available else "native_read_site_only"),
+                     "read_site": CONSUMER_SITES[consumer], "reason": reason})
+
+    files = raw.get("files") or raw.get("sim_files") or []
+    source_is_vhdl = any(isinstance(x, str) and x.endswith((".vhd", ".vhdl")) for x in files)
+    is_vhdl = source_is_vhdl  # default mode only; override mode is a separate unavailable stage.
+    flags = list(raw.get("extra_flags", []) if is_vhdl or not source_is_vhdl else []) + list(raw.get("simulation_extra_flags", []))
+    try:
+        wrapper = shadow.wrapper_pre_discovery(processor=key)
+    except Exception as exc:
+        if key not in ("NOEL-V", "ReonV") or "unsupported_legacy_entry" not in str(exc):
+            raise
+        wrapper = None
+    if wrapper is None:
+        add("wrapper", "selected_rtl", files, available=True, expected=None,
+            reason="reviewed Wrapper library-object blocker")
+        for field in ("selected_top", "simulation_flags", "generic_map", "include_dirs"):
+            add("wrapper", field, None,
+                reason="Wrapper pre-discovery projection stopped on reviewed library-object blocker")
+    else:
+        for field, native in (("selected_rtl", list(files)),
+                              ("selected_top", raw.get("top_module", key)),
+                              ("simulation_flags", flags),
+                              ("generic_map", raw.get("generic_map")),
+                              ("include_dirs", raw.get("include_dirs", []))):
+            add("wrapper", field, native, wrapper[field], available=True,
+                reason="default mode; accepted Wrapper pre-discovery capture")
+    add("wrapper", "override_hdl_type simulation_flags", None,
+        reason="mode-specific generated HDL/call boundary unavailable except representative capture")
+
+    inspector_files = (list(raw["sim_files"]) if raw.get("prefer_sim_files") and raw.get("sim_files") else
+                       list(raw["sim_files"]) if "files" not in raw and "sim_files" in raw else raw.get("files"))
+    add("inspector", "normalized_files", inspector_files,
+        reason="config.py mutation has no neutral Inspector projection; null and empty files preserved")
+    for field in ("include_dirs", "extra_flags", "rvbench_vhdl_generics", "rvbench_verilog_top_params"):
+        add("inspector", field, raw.get(field), reason="direct pass-through; no neutral Inspector effective-job API")
+
+    ntv_detect = (raw.get("sim_files") if raw.get("prefer_sim_files") else None) or raw.get("files") or []
+    add("ntv", "native_vhdl_wrapper_detection_files", ntv_detect,
+        reason="bundle.py detection only; wrapper availability and bundle stage unavailable")
+    add("ntv", "bundle_all_files", [x.get("file", "") if isinstance(x, dict) else str(x)
+                                    for x in (raw.get("sim_files") or raw.get("files") or [])],
+        reason="CoreConfig.all_files selection; prepared bundle unavailable")
+
+    for consumer in ("perf_asic", "perf_fpga"):
+        add(consumer, "config_files", raw.get("files", []),
+            reason="direct pass-through; neutral API has paths only, not Perf mode/staging")
+        add(consumer, "config_include_dirs", raw.get("include_dirs", []),
+            reason="direct pass-through; generated job unavailable")
+        add(consumer, "effective_top", raw.get("top_module"),
+            reason="CLI top or processorci_top precedes config override; use_pci_wrapper forces fpga_top; mode unavailable")
+
+    normal = [x.get("file", "") if isinstance(x, dict) else str(x) for x in raw.get("files") or []]
+    sim_entries = raw.get("sim_files") or raw.get("files") or []
+    simulation = [x.get("file", "") if isinstance(x, dict) else str(x) for x in sim_entries]
+    add("rvbench", "files", normal, shadow.rtl_paths(), available=True,
+        reason="CoreConfig.files and neutral rtl_paths; ordered library objects retained in raw")
+    add("rvbench", "all_files", simulation, shadow.rtl_paths("simulation"), available=True,
+        reason="CoreConfig.all_files and neutral rtl_paths(simulation)")
+    add("rvbench", "source_files", [str(x) for x in raw.get("source_files") or []],
+        shadow.authored_source_paths(), available=True, reason="CoreConfig.source_files")
+    add("rvbench", "two_memory", bool(raw.get("two_memory", False)),
+        shadow.compatibility_value("two_memory")[0], available=True, reason="CoreConfig.two_memory")
+    for field, value in (("diagnostic_files", sim_entries),
+                         ("diagnostic_flags", list(raw.get("extra_flags") or []) + list(raw.get("simulation_extra_flags") or [])),
+                         ("diagnostic_generic_map", raw.get("generic_map") or {})):
+        add("rvbench", field, value,
+            reason="diagnostics/wrappers.py pre-execution rule; no neutral diagnostics projection")
+    return rows
 
 
 def legacy_projection(raw: Mapping[str, Any], key: str) -> dict[str, Any]:
