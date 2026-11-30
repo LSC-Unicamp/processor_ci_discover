@@ -1856,6 +1856,7 @@ def generate_processor_config(
     run_context.cache.pop("manifest_selection", None)
     run_context.cache.pop("bender_defines", None)
     run_context.cache.pop("source_plan", None)
+    run_context.cache.pop("vhdl_binding_evidence", None)
 
     run_context.start_deadline()
 

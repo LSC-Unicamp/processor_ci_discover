@@ -1200,10 +1200,17 @@ def _compile_bound_vhdl(repo_root, top_entity, top_entity_file, flags, timeout,
     """Analyze an audited ordered closure one file at a time in its library."""
     from .vhdl_binding import resolve_binding
     from ..core.api import CandidateInvocationRecord
+    context.cache.pop("vhdl_binding_evidence", None)
     try:
         binding = resolve_binding(context.cache["vhdl_source_contract"], repo_root,
                                   top_entity_file)
-    except (ValueError, ImportError) as exc:
+    except ImportError as exc:
+        reason = f"vhdl_binding_dependency_unavailable: {exc}"
+        invocations.append(CandidateInvocationRecord(
+            command="ghdl", argv=[], input_files=[], source_files=[],
+            outcome="unavailable", reason=reason))
+        return 1, reason, [], [], []
+    except ValueError as exc:
         reason = f"vhdl_binding_input: {exc}"
         invocations.append(CandidateInvocationRecord(
             command="ghdl", argv=[], input_files=[], source_files=[],

@@ -1,10 +1,15 @@
 """Audited VHDL library route and unchanged legacy effective argv."""
 import shutil
+import contextlib
+import io
+import json
 from pathlib import Path
 
+import jsonschema
 import pytest
 
 from processor_discover.core.api import RunContext
+from processor_discover.core.config_generator import generate_processor_config
 from processor_discover.runners.ghdl_runner import compile_incremental
 
 
@@ -30,7 +35,7 @@ def test_bound_package_and_invalid_override(tmp_path: Path):
     assert calls[-1].argv[1] == "-e"
     assert context.cache["vhdl_binding_evidence"]["libraries"] == {"pkg.vhd": "special", "top.vhd": "work"}
 
-    bad = RunContext(repo_root=tmp_path, top_module_override="Cpu")
+    bad = context
     bad.cache["vhdl_source_contract"] = {"source_sets": {"files": ["pkg.vhd", "top.vhd"],
         "vhdl": {"library_overrides": {"missing.sv": "special"}}}}
     blocked = []
@@ -39,6 +44,7 @@ def test_bound_package_and_invalid_override(tmp_path: Path):
         invocations=blocked)
     assert rc != 0 and "invalid_library_override" in log
     assert len(blocked) == 1 and blocked[0].outcome == "skipped"
+    assert "vhdl_binding_evidence" not in bad.cache
 
 
 def test_legacy_ordered_argv_baseline():
@@ -50,3 +56,56 @@ def test_legacy_ordered_argv_baseline():
     assert _build_elab_cmd("Cpu", workdir) == [
         "ghdl", "-e", "--std=08", "--workdir=/tmp/ghdl_work_BASELINE",
         "--warn-error=binding", "-Wno-hide", "Cpu"]
+
+
+@pytest.mark.skipif(shutil.which("ghdl") is None, reason="GHDL unavailable")
+def test_opt_in_binding_is_reported_by_generator_and_invalid_override_cannot_publish(tmp_path):
+    pytest.importorskip("processor_ci_configuration_contracts")
+    repo = tmp_path / "rtl"
+    repo.mkdir()
+    (repo / "pkg.vhd").write_text("package p is\n constant N : integer := 2;\nend package p;\n")
+    (repo / "top.vhd").write_text(
+        "library special;\nuse special.p.all;\nentity Cpu is\n"
+        "  generic (WIDTH : integer := 2);\nend entity Cpu;\n"
+        "architecture rtl of Cpu is\nconstant C : integer := N;\n"
+        "begin\nend architecture rtl;\n"
+    )
+    catalog = {"parameters": [{"name": "WIDTH", "type": "int",
+               "application": {"kind": "vhdl_generic", "target": "WIDTH"}}]}
+    schema = json.loads((Path(__file__).parents[1] / "schemas/report-schema-v1.json").read_text())
+
+    def run(label, overrides, default_library="work"):
+        out = tmp_path / label
+        contract = {"source_sets": {"files": ["pkg.vhd", "top.vhd"],
+                    "vhdl": {"default_library": default_library,
+                             "library_overrides": overrides}}}
+        with contextlib.redirect_stdout(io.StringIO()):
+            generate_processor_config(
+                "https://example.invalid/demo", str(out), local_repo=str(repo),
+                top_module_override="Cpu", vhdl_source_contract=contract,
+                selected_values={"WIDTH": 2}, selection_family="cpu", selection_catalog=catalog,
+            )
+        report = json.loads((out / "discovery/demo/report.json").read_text())
+        jsonschema.validate(report, schema)
+        return out, report
+
+    good_out, good = run("good", {"pkg.vhd": "special"})
+    candidate = good["candidates"][0]
+    assert good["final_status"] == "success" and (good_out / "demo.json").is_file()
+    assert candidate["build_context"]["vhdl_binding"]["libraries"] == {
+        "pkg.vhd": "special", "top.vhd": "work"}
+    assert "--work=special" in candidate["invocations"][0]["argv"]
+    assert candidate["invocations"][-1]["argv"][1] == "-r"
+    assert "-gWIDTH=2" in candidate["invocations"][-1]["argv"]
+
+    _, alternate = run("alternate", {"pkg.vhd": "special"}, "special")
+    assert alternate["final_status"] == "success"
+    assert alternate["candidates"][0]["candidate_id"] != candidate["candidate_id"]
+    assert "--work=special" in alternate["candidates"][0]["invocations"][-1]["argv"]
+
+    bad_out, bad = run("bad", {"missing.sv": "special"})
+    assert bad["final_status"] == "no_success"
+    assert bad["candidates"][0]["status"] == "failure"
+    assert "invalid_library_override" in bad["candidates"][0]["errors"][0]
+    assert bad["candidates"][0]["invocations"][0]["argv"] == []
+    assert not (bad_out / "demo.json").exists()
