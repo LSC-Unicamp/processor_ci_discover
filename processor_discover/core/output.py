@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 from ..core.api import DiscoveryReport
+from ..core.default_provenance import build_provenance_report, property_records_to_dict
 
 _CHUNK_SIZE = 1 << 20  # 1 MiB
 
@@ -151,6 +152,7 @@ def build_discovery_report(
     repo_root: str | None = None,
     preparation_invocations: list["CandidateInvocationRecord"] | None = None,
     core_input_path: str | None = None,
+    provenance_records: list[dict] | None = None,
 ) -> DiscoveryReport:
     """Build a ``DiscoveryReport`` from the collected candidate results.
 
@@ -172,6 +174,15 @@ def build_discovery_report(
         carry their own ``repo_root`` for ``candidate_id`` normalisation.
     preparation_invocations : list[CandidateInvocationRecord] or None
         Ordered preparation commands run before candidate selection.
+    core_input_path : str or None
+        Optional path to a core input file for digest computation.
+    provenance_records : list[dict] or None
+        Optional pre-built provenance records (from
+        ``property_records_to_dict(build_provenance_report(...))``).
+        When omitted and ``output_json`` is present the adapter builds
+        them automatically; when ``output_json`` is absent the field is
+        left ``None`` so that failed/no-config reports do not fabricate
+        effective-config facts.
     """
     provenance: dict
     if repo_root:
@@ -218,6 +229,18 @@ def build_discovery_report(
         preparation_invocations=list(preparation_invocations or []),
         repo_root=str(Path(repo_root).resolve()) if repo_root else None,
     )
+
+    # Wire additive provenance records: build from output_json flat config
+    # when no explicit records were supplied by the caller.  When
+    # output_json is absent (failed / no-config report) leave the field
+    # None so that no effective-config facts are fabricated.
+    if provenance_records is None and output_json is not None:
+        raw = build_provenance_report(
+            config=output_json,
+        )
+        report.provenance_records = property_records_to_dict(raw)
+    else:
+        report.provenance_records = provenance_records
     if core_input_path and repo_root:
         root = Path(repo_root).resolve()
         core_path = Path(core_input_path)

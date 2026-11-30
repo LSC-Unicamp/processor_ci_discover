@@ -234,6 +234,21 @@
         "edges": {"type": "array", "items": {"type": "object", "required": ["prerequisite", "consumer", "kind", "evidence"], "properties": {"prerequisite": {"type": "string"}, "consumer": {"type": "string"}, "kind": {"type": "string"}, "evidence": {"type": "string"}}}},
         "diagnostics": {"type": "array", "items": {"type": "object", "required": ["code", "path", "details"], "properties": {"code": {"type": "string"}, "path": {"type": "string"}, "details": {"type": "string"}}}}
       }
+    },
+    "provenance_records": {
+      "type": ["array", "null"],
+      "description": "Additive default/claim provenance records (D5-B). Each item has property, value, origin, status and optional evidence_reference.",
+      "items": {
+        "type": "object",
+        "required": ["property", "value", "origin", "status"],
+        "properties": {
+          "property": {"type": "string", "description": "Canonical property name (e.g. \"march\", \"two_memory\")."},
+          "value": {},
+          "origin": {"type": "string", "enum": ["bootstrap_assumption", "explicit_claim", "user_claim", "evidence", "conflicting"]},
+          "status": {"type": "string", "enum": ["declared", "conflicting", "unknown"]},
+          "evidence_reference": {"type": ["string", "null"]}
+        }
+      }
     }
   },
   "definitions": {

@@ -538,6 +538,7 @@ class DiscoveryReport:
     manifest_selection: Optional[Dict[str, Any]] = None
     source_plan: Optional[Dict[str, Any]] = None
     generated_lineage: Optional[Dict[str, Any]] = None
+    provenance_records: Optional[List[Dict[str, Any]]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         import json
@@ -596,6 +597,7 @@ class DiscoveryReport:
             "manifest_selection": self.manifest_selection,
             "source_plan": self.source_plan,
             "generated_lineage": self.generated_lineage,
+            "provenance_records": self.provenance_records,
             "source_sets": ({
                 "files": [f["path"] for f in self.generated_lineage["generated_files"]],
                 "source_files": [f["path"] for f in self.generated_lineage["authored_sources"]],
