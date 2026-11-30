@@ -104,6 +104,19 @@ class TestSuccessPath:
         assert march["origin"] == "bootstrap_assumption"
         assert march["status"] == "declared"
 
+    def test_generated_defaults_are_labeled_as_assumptions(self):
+        report = build_discovery_report(
+            repo_name="test-repo",
+            repository_url="https://example.invalid/test",
+            candidates=[_make_candidate()],
+            successful_candidate=_make_candidate(),
+            output_json={"is_simulable": True, "march": "rv32i", "two_memory": False,
+                         "discovery": {"defaults": {"march": "default", "two_memory": "default"}}},
+        )
+        assert {r["property"]: r["origin"] for r in report.provenance_records} == {
+            "march": "bootstrap_assumption", "two_memory": "bootstrap_assumption",
+        }
+
 
 # ---------------------------------------------------------------------------
 # 2. No-output path – output_json absent -> provenance_records is None
@@ -129,6 +142,16 @@ class TestNoOutputPath:
         report = _minimal_report(successful_candidate=None, output_json=None)
         data = report.to_dict()
         assert data["provenance_records"] is None
+
+    def test_failed_generated_config_does_not_claim_effective_facts(self):
+        report = build_discovery_report(
+            repo_name="test-repo",
+            repository_url="https://example.invalid/test",
+            candidates=[_make_candidate(status="failure")],
+            successful_candidate=None,
+            output_json={"is_simulable": False, "march": "rv32i", "two_memory": False},
+        )
+        assert report.provenance_records is None
 
 
 # ---------------------------------------------------------------------------

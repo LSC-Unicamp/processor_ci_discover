@@ -45,6 +45,9 @@ def test_real_validated_fallback_text_and_legacy_consumer(tmp_path):
     assert machine["validation_level"] == "compilation_success"
     report = json.loads(report_path.read_text())
     assert report["successful_candidate"]["top_module"] == "Top"
+    assert {row["property"]: row["origin"] for row in report["provenance_records"]} == {
+        "march": "bootstrap_assumption", "two_memory": "bootstrap_assumption",
+    }
     assert machine["selected_candidate_id"] == report["successful_candidate"]["candidate_id"]
     assert machine["diagnostic_count"] == sum(len(c["diagnostics"]) for c in report["candidates"])
 
@@ -79,6 +82,7 @@ def test_real_no_success_blocked_and_stale_cleanup(tmp_path):
     failed = _result(_run(repo, output, "json", "-a"), "no_success", 10)
     assert failed["canonical_config_path"] is None
     assert failed["report_path"] == str(output / "discovery/tiny/report.json")
+    assert json.loads((output / "discovery/tiny/report.json").read_text())["provenance_records"] is None
     assert not (output / "tiny.json").exists()
     assert not (output / "config.json/tiny.json").exists()
     failed_text = _run(repo, output, "text")

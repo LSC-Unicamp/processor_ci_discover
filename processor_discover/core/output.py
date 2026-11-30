@@ -234,9 +234,19 @@ def build_discovery_report(
     # when no explicit records were supplied by the caller.  When
     # output_json is absent (failed / no-config report) leave the field
     # None so that no effective-config facts are fabricated.
-    if provenance_records is None and output_json is not None:
+    usable_output = bool(
+        output_json is not None
+        and successful_candidate is not None
+        and output_json.get("is_simulable", True)
+    )
+    if provenance_records is None and usable_output:
+        config_values = dict(output_json)
+        default_labels = output_json.get("discovery", {}).get("defaults", {})
+        for property_name in ("march", "two_memory"):
+            if default_labels.get(property_name) == "default":
+                config_values.pop(property_name, None)
         raw = build_provenance_report(
-            config=output_json,
+            config=config_values,
         )
         report.provenance_records = property_records_to_dict(raw)
     else:
