@@ -112,10 +112,10 @@ All four frozen Phase 4 subphases and original D4-A–F acceptance are complete.
 
 The [Phase 5 plan](phase5-implementation-plan.md) maps the six original D5-A–F requirements one-to-one to six independently closable subphases. Flat config schema `2.0` remains the default; major migration is opt-in only after reviewed all-202 semantic effective-input comparison.
 
-- [ ] **5A — Consumer effective-input comparison** (`D5-A`): read-only semantic ordered-source/top/flag/parameter/default/null comparison with Wrapper, Inspector, NTV, Perf and RV-Bench over the pinned 202 configs; every difference has a reviewed disposition before publication.
-- [ ] **5B — Default and claim provenance** (`D5-B`): report-only value/origin/status/evidence for compatibility defaults and explicit claims, preserving omitted/null states and never declaring Discover ISA or topology validation.
+- [ ] **5A — Consumer effective-input comparison** (`D5-A`): read-only semantic ordered-source/top/flag/parameter/default/null comparison with Wrapper, Inspector, NTV, Perf and RV-Bench over the pinned 202 configs; every difference has a reviewed disposition before publication. Bounded neutral/legacy comparison and consumer field map accepted in `8deb680`; all-202 and final consumer job/argv dispositions remain.
+- [ ] **5B — Default and claim provenance** (`D5-B`): report-only value/origin/status/evidence for compatibility defaults and explicit claims, preserving omitted/null states and never declaring Discover ISA or topology validation. Pure adapter accepted in `3d5522d` with correction `a96dc76`; additive report wiring remains.
 - [ ] **5C — Versioned API/CLI and migration** (`D5-C`): preserve legacy CLI/result/config behavior, reject unknown required major versions clearly and make any post-comparison migration opt-in.
-- [ ] **5D — Deterministic validated selection** (`D5-D`): requested-then-stable-ranked validated candidate policy, merged duplicate roles, honest timeout/unavailable ordering and stale-output cleanup.
+- [x] **5D — Deterministic validated selection** (`D5-D`): requested-then-stable-ranked validated candidate policy, merged duplicate roles, honest timeout/unavailable ordering and stale-output cleanup. Accepted `6b358a9`; assembled reversal/fallback, timeout and stale-output focused checks passed.
 - [ ] **5E — Pinned RV-Bench regression and scale** (`D5-E`): immutable representative cases, local-only per-core comparison, explicit missing-tool/repo skips and median/p95 timing at the established checkpoint.
 - [ ] **5F — Immutable Wrapper handoff** (`D5-F`): selected candidate/source/top/parameter reference and explicit unknown/conflicting/null facts, with `two_memory=false` labeled a bootstrap assumption and no topology verdict.
 
