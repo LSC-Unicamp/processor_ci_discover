@@ -427,8 +427,17 @@ class CandidateResult:
     repo_root: Optional[str] = None
     diagnostics: List[DiagnosticRecord] = field(default_factory=list)
     define_evidence: List[Dict[str, str]] = field(default_factory=list)
+    validation_level: Optional[str] = None
 
     def __post_init__(self) -> None:
+        if self.validation_level is None:
+            # Keep legacy construction sites compatible while giving both HDL
+            # frontends the same explicit report field.
+            commands = [inv.command.split(" ", 1)[0].lower() for inv in self.invocations]
+            if "ghdl" in commands or any(str(path).lower().endswith(('.vhd', '.vhdl')) for path in self.files + ([self.top_file] if self.top_file else [])):
+                self.validation_level = "analyze_elaborate"
+            elif "verilator" in commands or any(str(path).lower().endswith(('.v', '.sv')) for path in self.files + ([self.top_file] if self.top_file else [])):
+                self.validation_level = "lint"
         if not self.candidate_id:
             self.candidate_id = compute_candidate_id(
                 self.top_module,
@@ -445,6 +454,16 @@ class CandidateResult:
             invocation.invocation_id = sha256(
                 f"{self.candidate_id}:{index}".encode("utf-8")
             ).hexdigest()
+        if not self.diagnostics and self.invocations and self.errors:
+            skipped = self.invocations[0]
+            if skipped.outcome == "skipped" and self.errors[0].startswith((
+                "Missing source file:", "Entity '",
+            )):
+                self.diagnostics.append(DiagnosticRecord(
+                    category="unknown", raw_message=self.errors[0],
+                    candidate_id=self.candidate_id,
+                    invocation_id=skipped.invocation_id,
+                ))
 
     def to_dict(self) -> Dict[str, Any]:
         result = {
@@ -453,6 +472,7 @@ class CandidateResult:
             "roles": self.roles,
             "heuristic_rank": self.heuristic_rank,
             "status": self.status,
+            "validation_level": self.validation_level,
             "files": self.files,
             "include_dirs": self.include_dirs,
             "extra_flags": self.extra_flags,

@@ -1,8 +1,31 @@
 from pathlib import Path
 from unittest.mock import patch
 
-from processor_discover.core.api import CandidateInvocationRecord, RunContext
+from processor_discover.core.api import CandidateInvocationRecord, CandidateResult, RunContext
 from processor_discover.runners.ghdl_runner import incremental_compilation
+
+
+def test_missing_source_candidate_contract_matches_frontends(tmp_path):
+    import json
+    from jsonschema import validate
+
+    schema = json.loads(Path("schemas/report-schema-v1.json").read_text())
+    for tool, source, level in (("verilator", "Missing.sv", "lint"),
+                                ("ghdl", "Missing.vhd", "analyze_elaborate")):
+        message = f"Missing source file: {source}"
+        candidate = CandidateResult(
+            top_module="Missing", top_file=source, files=[source],
+            errors=[message], status="failure",
+            invocations=[CandidateInvocationRecord(
+                command=tool, outcome="skipped", reason=message,
+                raw_log=message, exit_code=-1,
+            )],
+        ).to_dict()
+        validate({"report_schema_version": "1.0", "repo_name": "demo",
+                  "candidates": [candidate]}, schema)
+        assert candidate["validation_level"] == level
+        assert candidate["diagnostics"][0]["raw_message"] == message
+        assert candidate["diagnostics"][0]["invocation_id"] == candidate["invocations"][0]["invocation_id"]
 
 
 def test_ghdl_preserves_failed_requested_attempt_and_first_heuristic(tmp_path):
@@ -132,6 +155,10 @@ def test_missing_requested_vhdl_entity_has_partial_result(tmp_path):
     assert result[0] is True
     missing = context.candidates[0]
     assert missing.roles == ["requested"]
+    assert missing.to_dict()["validation_level"] == "analyze_elaborate"
+    assert missing.status == "failure"
+    assert missing.diagnostics[0].raw_message == missing.errors[0]
+    assert missing.diagnostics[0].invocation_id == missing.invocations[0].invocation_id
     assert missing.compile_command == "" and missing.exit_code is None
     assert Path(missing.log_path).is_file()
     assert (tmp_path / "configs/discovery/demo/candidates/demo_Missing_attempt1.json").is_file()

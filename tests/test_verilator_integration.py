@@ -22,6 +22,7 @@ def test_real_verilator_failure_preserves_source_set_and_log(tmp_path):
     report = json.loads((output / "discovery/demo/report.json").read_text())
     failed = report["candidates"][0]
     assert failed["status"] == "failure"
+    assert failed["validation_level"] == "lint"
     assert failed["files"] == ["CpuCore.sv"]
     assert failed["compile_command"][:2] == ["verilator", "--lint-only"]
     assert "error" in Path(failed["log_file"]).read_text().lower()

@@ -100,6 +100,11 @@
             "enum": ["compilation_success", "failure", "partial", "inconclusive"],
             "description": "Build status of this candidate."
           },
+          "validation_level": {
+            "type": ["string", "null"],
+            "enum": ["lint", "analyze_elaborate", null],
+            "description": "HDL validation attempted; lint and analyze/elaborate do not establish simulation."
+          },
           "files": {
             "type": "array",
             "items": { "type": "string" }

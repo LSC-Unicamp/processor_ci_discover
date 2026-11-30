@@ -1893,10 +1893,17 @@ def _diagnostics_for_invocations(candidate: CandidateResult, repo_root: str) -> 
     diagnostics: List[DiagnosticRecord] = []
     for invocation in candidate.invocations:
         if invocation.raw_log:
-            diagnostics.extend(build_ghdl_diagnostics(
+            parsed = build_ghdl_diagnostics(
                 invocation.raw_log, candidate.candidate_id,
                 invocation.invocation_id, repo_root,
-            ))
+            )
+            if not parsed and invocation.outcome != "success":
+                parsed = [DiagnosticRecord(
+                    category="unknown", raw_message=line.strip(),
+                    candidate_id=candidate.candidate_id,
+                    invocation_id=invocation.invocation_id,
+                ) for line in invocation.raw_log.splitlines() if line.strip()]
+            diagnostics.extend(parsed)
     return diagnostics
 
 
@@ -2031,6 +2038,7 @@ def incremental_compilation(
                     context.candidates.append(CandidateResult(
                         top_module=candidate, roles=roles, status="failure",
                         errors=[message], log_path=log_path,
+                        validation_level="analyze_elaborate",
                         build_context=({"selected_binding": context.selected_projection}
                                        if context.selected_projection is not None else {}),
                         repo_root=repo_root,
@@ -2086,6 +2094,7 @@ def incremental_compilation(
                 context.candidates.append(CandidateResult(
                     top_module=candidate, top_file=top_entity_file, roles=roles,
                     status="failure", files=[top_entity_file], errors=[message], log_path=log_path,
+                    validation_level="analyze_elaborate",
                     build_context=({"selected_binding": context.selected_projection}
                                    if context.selected_projection is not None else {}),
                     repo_root=repo_root,
