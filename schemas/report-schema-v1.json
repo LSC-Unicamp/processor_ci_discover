@@ -121,7 +121,7 @@
               "required": ["flag", "origin"],
               "properties": {
                 "flag": {"type": "string"},
-                "origin": {"enum": ["frontend_default", "provisional_core_name", "verified_manifest", "legacy_flist", "explicit"]}
+                "origin": {"enum": ["provisional_legacy_global", "provisional_core_name", "verified_manifest", "legacy_flist", "explicit"]}
               },
               "additionalProperties": false
             }

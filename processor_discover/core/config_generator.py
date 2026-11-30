@@ -103,7 +103,7 @@ from .preparation_execution import run_preparation_command
 from .preparation_isolation import ArtifactRejected, digest_preparation_artifact
 from .manifest_proposals import propose_manifest
 from .source_order import SourcePlan, order_sources
-from .define_policy import FRONTEND_DEFAULTS, define_record, parse_define
+from .define_policy import LEGACY_GLOBAL_DEFINES, define_record, parse_define
 
 
 def _static_manifest_selection(
@@ -963,7 +963,7 @@ def try_incremental_approach(
         }
         if context and context.selected_projection is not None:
             build_context["selected_binding"] = context.selected_projection
-        if context and context.cache.get("define_evidence"):
+        if context and (context.cache.get("define_mode") == "strict" or context.cache.get("define_evidence")):
             build_context["define_mode"] = context.cache["define_mode"]
             build_context["define_evidence"] = context.cache["define_evidence"]
         attempt_key = candidate_identity(CandidateResult(
@@ -2886,8 +2886,8 @@ def generate_processor_config(
         "-Wno-SELRANGE",
     ]
 
-    define_evidence = [define_record(flag, "frontend_default")
-                       for flag in FRONTEND_DEFAULTS]
+    define_evidence = ([define_record(flag, "provisional_legacy_global")
+                        for flag in LEGACY_GLOBAL_DEFINES] if define_mode == "legacy" else [])
     if define_mode == "legacy":
         # Preserve the exact historical argv, including flist order and the
         # core-name injection; its source is recorded as provisional.
@@ -2912,7 +2912,7 @@ def generate_processor_config(
     run_context.cache["define_mode"] = define_mode
     # The default legacy context remains byte-for-byte identity compatible.
     run_context.cache["define_evidence"] = (
-        define_evidence if define_mode == "strict" or len(define_evidence) > len(FRONTEND_DEFAULTS)
+        define_evidence if define_mode == "strict" or len(define_evidence) > len(LEGACY_GLOBAL_DEFINES)
         else []
     )
 
@@ -3109,7 +3109,7 @@ def generate_processor_config(
                    if run_context.selected_projection is not None else {}),
                 **({"define_mode": run_context.cache["define_mode"],
                     "define_evidence": run_context.cache["define_evidence"]}
-                   if run_context.cache.get("define_evidence") else {}),
+                   if define_mode == "strict" or run_context.cache.get("define_evidence") else {}),
             },
             compile_command="verilator --top-module " + top_module if top_module else "",
             exit_code=0 if fallback_succeeded else 1,

@@ -1468,6 +1468,7 @@ def _build_verilator_cmd(
     module_graph: Dict[str, Dict] = None,
     *,
     preserve_order: bool = False,
+    legacy_global_defines: bool = True,
 ) -> List[str]:
     """Build the Verilator command line.
 
@@ -1483,9 +1484,9 @@ def _build_verilator_cmd(
         "--no-timing",
         "-Wno-PROCASSWIRE",
         "--relative-includes",
-        "-DEN_EXCEPT",
-        "-DEN_RVZICSR",
     ]
+    if legacy_global_defines:
+        cmd.extend(("-DEN_EXCEPT", "-DEN_RVZICSR"))
 
     # Dynamically detect language for current file set AND their dependencies from module graph
     # Also check files in include directories
@@ -1599,6 +1600,7 @@ def _try_package_candidates(
             top_module,
             language_version,
             extra_flags,
+            legacy_global_defines=not context or context.cache.get("define_mode") != "strict",
         )
         test_rc, test_output = _run_dependency_probe(
             test_cmd, repo_root, timeout, context, invocations, test_files)
@@ -1730,6 +1732,7 @@ def _try_module_candidates(
                 language_version,
                 extra_flags,
                 module_graph,
+                legacy_global_defines=not context or context.cache.get("define_mode") != "strict",
             )
             test_rc, test_output = _run_dependency_probe(
                 test_cmd, repo_root, timeout, context, invocations, test_files)
@@ -1837,6 +1840,7 @@ def _try_module_candidates(
                     language_version,
                     extra_flags,
                     module_graph,
+                    legacy_global_defines=not context or context.cache.get("define_mode") != "strict",
                 )
                 test_rc, test_output = _run_dependency_probe(
                     test_cmd, repo_root, timeout, context, invocations, test_files)
@@ -2526,6 +2530,7 @@ def compile_incremental(
             extra_flags,
             module_graph,
             preserve_order=use_manifest_order,
+            legacy_global_defines=not context or context.cache.get("define_mode") != "strict",
         )
         last_cmd = cmd
 
@@ -2560,6 +2565,7 @@ def compile_incremental(
                         extra_flags,
                         module_graph,
                         preserve_order=use_manifest_order,
+                        legacy_global_defines=not context or context.cache.get("define_mode") != "strict",
                     )
                     last_cmd = cmd
                     print_blue(f"[INCREMENTAL] Retrying with Verilog mode")

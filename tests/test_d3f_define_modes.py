@@ -44,17 +44,21 @@ def test_pinned_legacy_argv_and_strict_failure_are_honest(tmp_path):
         "flag": "-DFPGA", "origin": "provisional_core_name",
     }
     assert legacy_candidate["define_evidence"] == legacy_candidate["build_context"]["define_evidence"]
+    assert legacy_candidate["define_evidence"][:2] == [
+        {"flag": "-DEN_EXCEPT", "origin": "provisional_legacy_global"},
+        {"flag": "-DEN_RVZICSR", "origin": "provisional_legacy_global"},
+    ]
 
     strict, strict_candidate, strict_argv = _run(
         repo, tmp_path / "strict", define_mode="strict",
     )
-    assert strict_argv == [arg for arg in pin["legacy_argv"] if arg != "-DFPGA"]
+    assert strict_argv == [arg for arg in pin["legacy_argv"]
+                           if arg not in {"-DEN_EXCEPT", "-DEN_RVZICSR", "-DFPGA"}]
     assert strict["is_simulable"] is False
     assert strict_candidate["status"] == "failure"
     assert strict_candidate["build_context"]["define_mode"] == "strict"
-    assert all(record["origin"] != "provisional_core_name"
-               for record in strict_candidate["build_context"]["define_evidence"])
-    assert strict_candidate["define_evidence"] == strict_candidate["build_context"]["define_evidence"]
+    assert strict_candidate["build_context"]["define_evidence"] == []
+    assert strict_candidate.get("define_evidence", []) == []
     assert not (tmp_path / "strict" / "orv64.json").exists()
     assert any("missing_hard_macro" in error for error in strict_candidate["errors"])
 

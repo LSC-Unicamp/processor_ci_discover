@@ -6,7 +6,9 @@ import re
 
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 _VALUE = re.compile(r"[^\s\x00-\x1f\x7f]+\Z")
-FRONTEND_DEFAULTS = ("-DEN_EXCEPT", "-DEN_RVZICSR")
+# Historical repository-wide feature switches. They are compatibility inputs,
+# not standardized Verilator defaults, so strict mode omits them.
+LEGACY_GLOBAL_DEFINES = ("-DEN_EXCEPT", "-DEN_RVZICSR")
 
 
 def parse_define(raw: str) -> str:
