@@ -127,7 +127,7 @@ Frozen implementation and finite acceptance: [cross-tool implementation plan](cr
 
 - [ ] `DIS-01`: publish ordered RTL source roles separately from authored `source_files`, exact stage deltas and VHDL-only library proposals after CFG-01/02 effective-job comparison. Candidate/report proposal `3791782` and review correction `7ff89c6` accepted; pinned ibex, neorv32 and generated VexRiscv effective-job comparison and publication gate remain open.
 - [ ] `DIS-02`: extract/review typed parameter declarations, catalog bindings, selected build values and preparation recipes without executing unreviewed commands.
-- [ ] `DIS-03`: report provisional top/ISA/clock clues with evidence and uncertainty; never promote `rv32i` or topology defaults to validated facts.
+- [ ] `DIS-03`: report provisional top/ISA/clock clues with evidence and uncertainty; never promote `rv32i` or topology defaults to validated facts. Pure evidence-only adapter `40beabd`/`ecdc552` accepted; saved-report route/schema remain open.
 - [ ] `DIS-04`: publish one reviewed operational core/preset JSON with identity, metadata, selected values and separate generated report references only after neutral contract and consumer comparison gates.
 
 ## Deferred scope
