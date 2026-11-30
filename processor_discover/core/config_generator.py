@@ -1976,6 +1976,21 @@ def _reject_top_selection(
     )
 
 
+def _reviewed_sbt_report_provenance(report, request, invocation_evidence):
+    """Record verified external legacy input and the executed SBT banner."""
+    if request is None:
+        return
+    report.core_input_digest = request["config_sha256"]
+    for item in invocation_evidence:
+        if item.get("command") != "sbt":
+            continue
+        banner = re.search(r"(?m)^\[info\] welcome to sbt (1\.6\.0) \(",
+                           item.get("raw_log", ""))
+        if banner:
+            report.provenance.setdefault("tool_versions", {})["sbt"] = f"sbt {banner.group(1)}"
+            break
+
+
 def generate_processor_config(
     url: str,
     config_path: str,
@@ -2021,12 +2036,17 @@ def generate_processor_config(
                                   capture_output=True, text=True, check=True).stdout.strip()
         if revision != reviewed_chisel_sbt.get("source_revision"):
             raise ValueError("reviewed SBT source revision mismatch")
+        tracked_changes = subprocess.run(
+            ["git", "-C", local_repo, "status", "--porcelain", "--untracked-files=no"],
+            capture_output=True, text=True, check=True).stdout
+        if tracked_changes:
+            raise ValueError("reviewed SBT source has tracked changes")
         config_file = Path(reviewed_chisel_sbt.get("config_path", ""))
         if (not config_file.is_file() or
                 hashlib.sha256(config_file.read_bytes()).hexdigest() != reviewed_chisel_sbt.get("config_sha256")):
             raise ValueError("reviewed SBT legacy config digest mismatch")
         pinned = json.loads(config_file.read_text())
-        if (pinned.get("name") != core_name or
+        if (pinned.get("name") != core_name or pinned.get("repository") != url or
                 hashlib.sha256(pinned.get("pre_script", "").encode()).hexdigest() != reviewed_chisel_sbt.get("recipe_sha256") or
                 pinned.get("pre_script", "").split('"runMain ')[-1].rstrip('"') != reviewed_chisel_sbt.get("main_class")):
             raise ValueError("reviewed SBT recipe differs from legacy config")
@@ -2870,6 +2890,7 @@ def generate_processor_config(
             try:
                 report.generated_lineage = lineage.to_dict() if lineage else None
                 report.stop_reason = run_context.stop_reason
+                _reviewed_sbt_report_provenance(report, reviewed_chisel_sbt, invocation_evidence)
                 _save_report_with_context(report, os.path.join(config_path, "discovery", repo_name), repo_name, run_context)
             except Exception as exc:
                 print(f"[ERROR] Failed to save discovery report: {exc}", file=sys.stderr)
@@ -2980,6 +3001,7 @@ def generate_processor_config(
             )
             report.generated_lineage = lineage.to_dict() if lineage else None
             report.stop_reason = run_context.stop_reason
+            _reviewed_sbt_report_provenance(report, reviewed_chisel_sbt, invocation_evidence)
             _save_report_with_context(report, os.path.join(config_path, "discovery", repo_name), repo_name, run_context)
         except Exception:
             pass

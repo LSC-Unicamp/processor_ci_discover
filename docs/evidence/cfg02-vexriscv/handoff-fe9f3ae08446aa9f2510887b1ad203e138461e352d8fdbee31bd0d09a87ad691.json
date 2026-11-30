@@ -1,0 +1,54 @@
+{
+    "handoff_version": "1.0",
+    "status": "available",
+    "report_id": {
+        "state": "present",
+        "value": "0ca63799074dc050f5ec7eb7fce4882d3377e6c889054dd040e410e1658e0f04"
+    },
+    "selected_candidate": {
+        "candidate_id": "9bef24ef9aaac268176f4a49a78c939186ca42c61a30663f67f0e00e5a4de685",
+        "top_module": "VexRiscv",
+        "top_file": {
+            "state": "present",
+            "value": ""
+        },
+        "effective_files": [
+            "VexRiscv.v"
+        ],
+        "include_dirs": [],
+        "extra_flags": [],
+        "parameters": []
+    },
+    "source_revision": {
+        "state": "present",
+        "value": "2130484fe93c04edc0f17a4991108fdef9db89b3"
+    },
+    "source_dirty": {
+        "state": "present",
+        "value": true
+    },
+    "property_records": {
+        "state": "present",
+        "value": [
+            {
+                "property": "march",
+                "value": "rv32i",
+                "origin": "bootstrap_assumption",
+                "status": "declared",
+                "evidence_reference": null
+            },
+            {
+                "property": "two_memory",
+                "value": false,
+                "origin": "bootstrap_assumption",
+                "status": "declared",
+                "evidence_reference": null
+            }
+        ]
+    },
+    "connection_candidates": {
+        "state": "omitted"
+    },
+    "ambiguity": null,
+    "digest": "fe9f3ae08446aa9f2510887b1ad203e138461e352d8fdbee31bd0d09a87ad691"
+}

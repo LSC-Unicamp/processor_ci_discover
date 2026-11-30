@@ -1,0 +1,792 @@
+{
+    "report_schema_version": "1.0",
+    "report_kind": "discovery",
+    "producer": "processor_discover",
+    "producer_version": "dev",
+    "final_status": "success",
+    "source_revision": "2130484fe93c04edc0f17a4991108fdef9db89b3",
+    "source_dirty": true,
+    "core_input_digest": "0b93b78d9e513a3dc690a4b1ab4616cf1e240725966b4d42f13a3f72b9c05ce6",
+    "tool_versions": {
+        "verilator": "Verilator 5.054 2026-11-01 rev v5.054",
+        "ghdl": "GHDL 6.0.0 (tarball) [Dunoon edition]",
+        "sbt": "sbt 1.6.0"
+    },
+    "artifact_references": [
+        {
+            "invocation_id": "825e35f1bb82cf9a0794b2ae310dadd075142846cbbdb039fe4e92a2b342c7d1",
+            "path": "VexRiscv.v",
+            "sha256": "465818cbe2ff15dce9fc73f1508b9513eb5eefdaa8700ed75757ca7001167b8f",
+            "source_inputs": [
+                "src/main/scala/vexriscv/demo/VexRiscvCachedWishboneForSim.scala",
+                "build.sbt",
+                "project/build.properties"
+            ]
+        }
+    ],
+    "repo_name": "VexRiscv",
+    "repository_url": "https://github.com/SpinalHDL/VexRiscv",
+    "schema_version": "2.0",
+    "candidates": [
+        {
+            "top_module": "VexRiscv",
+            "top_file": "",
+            "roles": [
+                "first_heuristic"
+            ],
+            "heuristic_rank": 1,
+            "status": "compilation_success",
+            "validation_level": "lint",
+            "files": [
+                "VexRiscv.v"
+            ],
+            "source_sets": {
+                "status": "proposed",
+                "files": [
+                    "VexRiscv.v"
+                ],
+                "source_files": [
+                    "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/Apb3GCDCtrl.scala",
+                    "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/GCDCtrl.scala",
+                    "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/GCDData.scala",
+                    "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/GCDTop.scala",
+                    "src/main/scala/vexriscv/VexRiscv.scala",
+                    "src/main/scala/vexriscv/demo/Briey.scala",
+                    "src/main/scala/vexriscv/demo/MuraxUtiles.scala",
+                    "src/main/scala/vexriscv/demo/smp/VexRiscvSmpCluster.scala",
+                    "src/main/scala/vexriscv/ip/DataCache.scala",
+                    "src/main/scala/vexriscv/ip/InstructionCache.scala",
+                    "src/main/scala/vexriscv/plugin/PmpPluginNapot.scala"
+                ],
+                "simulation": {
+                    "exclude": [],
+                    "include": [],
+                    "effective_files": [
+                        "VexRiscv.v"
+                    ]
+                },
+                "file_languages": [
+                    {
+                        "path": "VexRiscv.v",
+                        "language": "verilog",
+                        "library": null
+                    }
+                ],
+                "vhdl": {
+                    "default_library": null,
+                    "library_overrides": {}
+                },
+                "errors": [],
+                "publication_gate": "CFG-02 effective-job comparison"
+            },
+            "include_dirs": [],
+            "extra_flags": [],
+            "parameters": {},
+            "build_context": {},
+            "compile_command": [
+                "verilator",
+                "--lint-only",
+                "--no-timing",
+                "-Wno-fatal",
+                "--top-module",
+                "VexRiscv",
+                "VexRiscv.v"
+            ],
+            "exit_code": 0,
+            "errors": [],
+            "log_file": "/tmp/discover-vex-step2/out/discovery/VexRiscv/logs/chisel.log",
+            "invocations": [
+                {
+                    "command": "sbt",
+                    "argv": [
+                        "sbt",
+                        "-java-home",
+                        "/usr/lib/jvm/java-17-openjdk",
+                        "runMain vexriscv.demo.VexRiscvCachedWishboneForSim"
+                    ],
+                    "replay_argv": [
+                        "sbt",
+                        "-java-home",
+                        "/usr/lib/jvm/java-17-openjdk",
+                        "runMain vexriscv.demo.VexRiscvCachedWishboneForSim"
+                    ],
+                    "input_files": [
+                        "src/main/scala/vexriscv/demo/VexRiscvCachedWishboneForSim.scala",
+                        "build.sbt",
+                        "project/build.properties"
+                    ],
+                    "source_files": [
+                        "src/main/scala/vexriscv/demo/VexRiscvCachedWishboneForSim.scala",
+                        "build.sbt",
+                        "project/build.properties"
+                    ],
+                    "include_dirs": [],
+                    "raw_log": "Picked up JAVA_TOOL_OPTIONS: -Duser.home=/tmp/discover-chisel-hge5_wwh/source -Djava.io.tmpdir=/tmp/discover-chisel-hge5_wwh/source -XX:ActiveProcessorCount=2 -XX:+UseSerialGC -Xmx1g -Xss1m -XX:CompressedClassSpaceSize=64m -XX:ReservedCodeCacheSize=64m\nPicked up JAVA_TOOL_OPTIONS: -Duser.home=/tmp/discover-chisel-hge5_wwh/source -Djava.io.tmpdir=/tmp/discover-chisel-hge5_wwh/source -XX:ActiveProcessorCount=2 -XX:+UseSerialGC -Xmx1g -Xss1m -XX:CompressedClassSpaceSize=64m -XX:ReservedCodeCacheSize=64m\nPicked up JAVA_TOOL_OPTIONS: -Duser.home=/tmp/discover-chisel-hge5_wwh/source -Djava.io.tmpdir=/tmp/discover-chisel-hge5_wwh/source -XX:ActiveProcessorCount=2 -XX:+UseSerialGC -Xmx1g -Xss1m -XX:CompressedClassSpaceSize=64m -XX:ReservedCodeCacheSize=64m\n[info] welcome to sbt 1.6.0 (Arch Linux Java 17.0.21.1)\n[info] loading settings for project source-build from plugins.sbt ...\n[info] loading project definition from /tmp/discover-chisel-hge5_wwh/source/project\n[info] loading settings for project root from build.sbt ...\n[info] set current project to VexRiscv (in build file:/tmp/discover-chisel-hge5_wwh/source/)\n[info] compiling 99 Scala sources to /tmp/discover-chisel-hge5_wwh/source/target/scala-2.12/classes ...\n[warn] /tmp/discover-chisel-hge5_wwh/source/src/main/scala/vexriscv/VexRiscv.scala:36:17: match may not be exhaustive.\n[warn] It would fail on the following input: None\n[warn]     plugins.find(_.getClass == clazz) match {\n[warn]                 ^\n[warn] /tmp/discover-chisel-hge5_wwh/source/src/main/scala/vexriscv/plugin/BranchPlugin.scala:159:5: match may not be exhaustive.\n[warn] It would fail on the following input: (FetchPredictionBus(_), DecodePredictionBus(_))\n[warn]     (fetchPrediction,decodePrediction) match {\n[warn]     ^\n[info] /tmp/discover-chisel-hge5_wwh/source/src/main/scala/vexriscv/demo/smp/VexRiscvSmpLitexMpCluster.scala:1:1: \n[info] Found names but no class, trait or object is defined in the compilation unit.\n[info] The incremental compiler cannot record the dependency information in such case.\n[info] Some errors like unused import referring to a non-existent class might not be reported.\n[info]     \n[info] package vexriscv.demo.smp\n[info] ^\n[info] /tmp/discover-chisel-hge5_wwh/source/src/main/scala/vexriscv/demo/smp/VexRiscvSmpLitexMpCluster.scala:1:1: \n[info] Found top level imports but no class, trait or object is defined in the compilation unit.\n[info] The incremental compiler cannot record the dependency information in such case.\n[info] Some errors like unused import referring to a non-existent class might not be reported.\n[info]     \n[info] package vexriscv.demo.smp\n[info] ^\n[warn] 157 deprecations\n[warn] 17 deprecations (since 1.3.0)\n[warn] one deprecation (since ???)\n[warn] 21 deprecations (since SpinalHDL 1.3.1)\n[warn] 196 deprecations in total; re-run with -deprecation for details\n[warn] two feature warnings; re-run with -feature for details\n[warn] 8 warnings found\n[info] done compiling\n[info] running (fork) vexriscv.demo.VexRiscvCachedWishboneForSim \n[error] Picked up JAVA_TOOL_OPTIONS: -Duser.home=/tmp/discover-chisel-hge5_wwh/source -Djava.io.tmpdir=/tmp/discover-chisel-hge5_wwh/source -XX:ActiveProcessorCount=2 -XX:+UseSerialGC -Xmx1g -Xss1m -XX:CompressedClassSpaceSize=64m -XX:ReservedCodeCacheSize=64m\n[info] [Runtime] SpinalHDL v1.13.0    git head : d9d72474863badf47d8585d187f3e04ae4749c59\n[info] [Runtime] JVM max memory : 989.9MiB\n[info] [Runtime] Current date : 2026.11.30 15:46:36\n[info] [Progress] at 0.000 : Elaborate components\n[info] [Warning] This VexRiscv configuration is set without software ebreak instruction support. Some software may rely on it (ex: Rust). (This isn't related to JTAG ebreak)\n[info] [Progress] at 0.520 : Checks and transforms\n[info] [Progress] at 0.701 : Generate Verilog to .\n[info] [Warning] 155 signals were pruned. You can call printPruned on the backend report to get more informations.\n[info] [Done] at 0.794\n[success] Total time: 20 s, completed Nov 30, 2026, 3:46:37 PM\n",
+                    "exit_code": 0,
+                    "outcome": "success",
+                    "reason": "generation command completed; reviewed SBT override: RV-Bench/config/cores/VexRiscv.json pre_script; generators/sbt.json SBT 1.6.0; source=2130484fe93c04edc0f17a4991108fdef9db89b3; config_sha256=0b93b78d9e513a3dc690a4b1ab4616cf1e240725966b4d42f13a3f72b9c05ce6; recipe_sha256=955409e346199dd5ac6e9773f9237f8e34a9b5494ec2f9234427b1d4bc9b7191",
+                    "invocation_id": "825e35f1bb82cf9a0794b2ae310dadd075142846cbbdb039fe4e92a2b342c7d1",
+                    "replay_fingerprint": "a4afaaa29da1b46ca1d0d80a85c3416d0c945290c7f809430f319c46bdf66939",
+                    "invocation_index": 1,
+                    "output_truncated": false,
+                    "output_bytes_seen": null,
+                    "output_limit_bytes": null,
+                    "cwd": "/tmp/discover-chisel-hge5_wwh/source",
+                    "cleanup_limitation": null,
+                    "artifact_digests": {
+                        "VexRiscv.v": "465818cbe2ff15dce9fc73f1508b9513eb5eefdaa8700ed75757ca7001167b8f"
+                    },
+                    "artifact_inputs": {
+                        "VexRiscv.v": [
+                            "src/main/scala/vexriscv/demo/VexRiscvCachedWishboneForSim.scala",
+                            "build.sbt",
+                            "project/build.properties"
+                        ]
+                    },
+                    "isolation_mode": "bubblewrap"
+                },
+                {
+                    "command": "verilator",
+                    "argv": [
+                        "verilator",
+                        "--lint-only",
+                        "--no-timing",
+                        "-Wno-fatal",
+                        "--top-module",
+                        "VexRiscv",
+                        "VexRiscv.v"
+                    ],
+                    "replay_argv": [
+                        "verilator",
+                        "--lint-only",
+                        "--no-timing",
+                        "-Wno-fatal",
+                        "--top-module",
+                        "VexRiscv",
+                        "VexRiscv.v"
+                    ],
+                    "input_files": [
+                        "VexRiscv.v"
+                    ],
+                    "source_files": [
+                        "VexRiscv.v"
+                    ],
+                    "include_dirs": [],
+                    "raw_log": "- V e r i l a t i o n   R e p o r t: Verilator 5.054 2026-11-01 rev v5.054\n- Verilator: Built from 0.329 MB sources in 5 modules, into 0.353 MB in 6 C++ files needing 0.000 MB\n- Verilator: Walltime 0.070 s (elab=0.016, cvt=0.030, bld=0.000); cpu 0.067 s on 1 threads; allocated 27.008 MB\n%Warning-UNOPTPUBLIC: VexRiscv.v:558:23: Public signal 'lastStageInstruction' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  558 |   wire       [31:0]   lastStageInstruction /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~~~~~\n                      ... For warning description see https://verilator.org/warn/UNOPTPUBLIC?v=5.054\n                      ... Use \"/* verilator lint_off UNOPTPUBLIC */\" and lint_on around source to disable this message.\n%Warning-UNOPTPUBLIC: VexRiscv.v:559:23: Public signal 'lastStagePc' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  559 |   wire       [31:0]   lastStagePc /*verilator public*/ ;\n      |                       ^~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:560:23: Public signal 'lastStageIsValid' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  560 |   wire                lastStageIsValid /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:561:23: Public signal 'lastStageIsFiring' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  561 |   wire                lastStageIsFiring /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:639:23: Public signal 'CsrPlugin_inWfi' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  639 |   wire                CsrPlugin_inWfi /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:665:23: Public signal 'IBusCachedPlugin_fetchPc_pcReg' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  665 |   reg        [31:0]   IBusCachedPlugin_fetchPc_pcReg /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:834:23: Public signal 'lastStageRegFileWrite_valid' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  834 |   reg                 lastStageRegFileWrite_valid /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:835:23: Public signal 'lastStageRegFileWrite_payload_address' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  835 |   reg        [4:0]    lastStageRegFileWrite_payload_address /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:836:23: Public signal 'lastStageRegFileWrite_payload_data' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  836 |   reg        [31:0]   lastStageRegFileWrite_payload_data /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:987:23: Public signal 'CsrPlugin_interrupt_code' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  987 |   reg        [3:0]    CsrPlugin_interrupt_code /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:1005:23: Public signal 'CsrPlugin_interruptJump' prevents optimization\n                                        : ... Suggest use 'public_flat_rw' instead\n 1005 |   wire                CsrPlugin_interruptJump /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:1006:23: Public signal 'CsrPlugin_hadException' prevents optimization\n                                        : ... Suggest use 'public_flat_rw' instead\n 1006 |   reg                 CsrPlugin_hadException /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:1285:14: Public signal 'RegFilePlugin_regFile' prevents optimization\n                                        : ... Suggest use 'public_flat_rw' instead\n 1285 |   reg [31:0] RegFilePlugin_regFile [0:31] /*verilator public*/ ;\n      |              ^~~~~~~~~~~~~~~~~~~~~\n%Warning-WIDTHTRUNC: VexRiscv.v:1311:44: Operator ASSIGNW expects 27 bits on the Assign RHS, but Assign RHS's SHIFTR generates 32 bits.\n                                       : ... note: In instance 'VexRiscv'\n 1311 |   assign _zz_io_cpu_flush_payload_lineId_1 = (execute_RS1 >>> 3'd5);\n      |                                            ^\n                     ... For warning description see https://verilator.org/warn/WIDTHTRUNC?v=5.054\n                     ... Use \"/* verilator lint_off WIDTHTRUNC */\" and lint_on around source to disable this message.\n%Warning-WIDTHTRUNC: VexRiscv.v:1352:33: Operator ASSIGNW expects 27 bits on the Assign RHS, but Assign RHS's SHIFTR generates 32 bits.\n                                       : ... note: In instance 'VexRiscv'\n 1352 |   assign _zz_iBusWishbone_ADR_1 = (iBus_cmd_payload_address >>> 3'd5);\n      |                                 ^\n%Warning-WIDTHTRUNC: VexRiscv.v:4402:27: Operator ASSIGNW expects 30 bits on the Assign RHS, but Assign RHS's SHIFTR generates 32 bits.\n                                       : ... note: In instance 'VexRiscv'\n 4402 |   assign dBusWishbone_ADR = ((_zz_dBusWishbone_ADR_1 ? {{dBus_cmd_payload_address[31 : 5],_zz_dBusWishbone_ADR},2'b00} : {dBus_cmd_payload_address[31 : 2],2'b00}) >>> 2'd2);\n      |                           ^\n",
+                    "exit_code": 0,
+                    "outcome": "success",
+                    "reason": "",
+                    "invocation_id": "e5eefe0c53bd17b839606816d00d8a442c0a1246e9baa91c4802b71feb279dc4",
+                    "replay_fingerprint": "baecd59f0cee019ac718e184a78712e1aca4a5fde4bf0f32e60211496282c106",
+                    "invocation_index": 2,
+                    "output_truncated": false,
+                    "output_bytes_seen": null,
+                    "output_limit_bytes": null,
+                    "cwd": "/tmp/discover-vex-step2/source",
+                    "cleanup_limitation": null
+                }
+            ],
+            "candidate_id": "9bef24ef9aaac268176f4a49a78c939186ca42c61a30663f67f0e00e5a4de685",
+            "repo_root": null,
+            "diagnostics": []
+        }
+    ],
+    "ranking": [],
+    "successful_candidate": {
+        "top_module": "VexRiscv",
+        "top_file": "",
+        "roles": [
+            "first_heuristic"
+        ],
+        "heuristic_rank": 1,
+        "status": "compilation_success",
+        "validation_level": "lint",
+        "files": [
+            "VexRiscv.v"
+        ],
+        "source_sets": {
+            "status": "proposed",
+            "files": [
+                "VexRiscv.v"
+            ],
+            "source_files": [
+                "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/Apb3GCDCtrl.scala",
+                "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/GCDCtrl.scala",
+                "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/GCDData.scala",
+                "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/GCDTop.scala",
+                "src/main/scala/vexriscv/VexRiscv.scala",
+                "src/main/scala/vexriscv/demo/Briey.scala",
+                "src/main/scala/vexriscv/demo/MuraxUtiles.scala",
+                "src/main/scala/vexriscv/demo/smp/VexRiscvSmpCluster.scala",
+                "src/main/scala/vexriscv/ip/DataCache.scala",
+                "src/main/scala/vexriscv/ip/InstructionCache.scala",
+                "src/main/scala/vexriscv/plugin/PmpPluginNapot.scala"
+            ],
+            "simulation": {
+                "exclude": [],
+                "include": [],
+                "effective_files": [
+                    "VexRiscv.v"
+                ]
+            },
+            "file_languages": [
+                {
+                    "path": "VexRiscv.v",
+                    "language": "verilog",
+                    "library": null
+                }
+            ],
+            "vhdl": {
+                "default_library": null,
+                "library_overrides": {}
+            },
+            "errors": [],
+            "publication_gate": "CFG-02 effective-job comparison"
+        },
+        "include_dirs": [],
+        "extra_flags": [],
+        "parameters": {},
+        "build_context": {},
+        "compile_command": [
+            "verilator",
+            "--lint-only",
+            "--no-timing",
+            "-Wno-fatal",
+            "--top-module",
+            "VexRiscv",
+            "VexRiscv.v"
+        ],
+        "exit_code": 0,
+        "errors": [],
+        "log_file": "/tmp/discover-vex-step2/out/discovery/VexRiscv/logs/chisel.log",
+        "invocations": [
+            {
+                "command": "sbt",
+                "argv": [
+                    "sbt",
+                    "-java-home",
+                    "/usr/lib/jvm/java-17-openjdk",
+                    "runMain vexriscv.demo.VexRiscvCachedWishboneForSim"
+                ],
+                "replay_argv": [
+                    "sbt",
+                    "-java-home",
+                    "/usr/lib/jvm/java-17-openjdk",
+                    "runMain vexriscv.demo.VexRiscvCachedWishboneForSim"
+                ],
+                "input_files": [
+                    "src/main/scala/vexriscv/demo/VexRiscvCachedWishboneForSim.scala",
+                    "build.sbt",
+                    "project/build.properties"
+                ],
+                "source_files": [
+                    "src/main/scala/vexriscv/demo/VexRiscvCachedWishboneForSim.scala",
+                    "build.sbt",
+                    "project/build.properties"
+                ],
+                "include_dirs": [],
+                "raw_log": "Picked up JAVA_TOOL_OPTIONS: -Duser.home=/tmp/discover-chisel-hge5_wwh/source -Djava.io.tmpdir=/tmp/discover-chisel-hge5_wwh/source -XX:ActiveProcessorCount=2 -XX:+UseSerialGC -Xmx1g -Xss1m -XX:CompressedClassSpaceSize=64m -XX:ReservedCodeCacheSize=64m\nPicked up JAVA_TOOL_OPTIONS: -Duser.home=/tmp/discover-chisel-hge5_wwh/source -Djava.io.tmpdir=/tmp/discover-chisel-hge5_wwh/source -XX:ActiveProcessorCount=2 -XX:+UseSerialGC -Xmx1g -Xss1m -XX:CompressedClassSpaceSize=64m -XX:ReservedCodeCacheSize=64m\nPicked up JAVA_TOOL_OPTIONS: -Duser.home=/tmp/discover-chisel-hge5_wwh/source -Djava.io.tmpdir=/tmp/discover-chisel-hge5_wwh/source -XX:ActiveProcessorCount=2 -XX:+UseSerialGC -Xmx1g -Xss1m -XX:CompressedClassSpaceSize=64m -XX:ReservedCodeCacheSize=64m\n[info] welcome to sbt 1.6.0 (Arch Linux Java 17.0.21.1)\n[info] loading settings for project source-build from plugins.sbt ...\n[info] loading project definition from /tmp/discover-chisel-hge5_wwh/source/project\n[info] loading settings for project root from build.sbt ...\n[info] set current project to VexRiscv (in build file:/tmp/discover-chisel-hge5_wwh/source/)\n[info] compiling 99 Scala sources to /tmp/discover-chisel-hge5_wwh/source/target/scala-2.12/classes ...\n[warn] /tmp/discover-chisel-hge5_wwh/source/src/main/scala/vexriscv/VexRiscv.scala:36:17: match may not be exhaustive.\n[warn] It would fail on the following input: None\n[warn]     plugins.find(_.getClass == clazz) match {\n[warn]                 ^\n[warn] /tmp/discover-chisel-hge5_wwh/source/src/main/scala/vexriscv/plugin/BranchPlugin.scala:159:5: match may not be exhaustive.\n[warn] It would fail on the following input: (FetchPredictionBus(_), DecodePredictionBus(_))\n[warn]     (fetchPrediction,decodePrediction) match {\n[warn]     ^\n[info] /tmp/discover-chisel-hge5_wwh/source/src/main/scala/vexriscv/demo/smp/VexRiscvSmpLitexMpCluster.scala:1:1: \n[info] Found names but no class, trait or object is defined in the compilation unit.\n[info] The incremental compiler cannot record the dependency information in such case.\n[info] Some errors like unused import referring to a non-existent class might not be reported.\n[info]     \n[info] package vexriscv.demo.smp\n[info] ^\n[info] /tmp/discover-chisel-hge5_wwh/source/src/main/scala/vexriscv/demo/smp/VexRiscvSmpLitexMpCluster.scala:1:1: \n[info] Found top level imports but no class, trait or object is defined in the compilation unit.\n[info] The incremental compiler cannot record the dependency information in such case.\n[info] Some errors like unused import referring to a non-existent class might not be reported.\n[info]     \n[info] package vexriscv.demo.smp\n[info] ^\n[warn] 157 deprecations\n[warn] 17 deprecations (since 1.3.0)\n[warn] one deprecation (since ???)\n[warn] 21 deprecations (since SpinalHDL 1.3.1)\n[warn] 196 deprecations in total; re-run with -deprecation for details\n[warn] two feature warnings; re-run with -feature for details\n[warn] 8 warnings found\n[info] done compiling\n[info] running (fork) vexriscv.demo.VexRiscvCachedWishboneForSim \n[error] Picked up JAVA_TOOL_OPTIONS: -Duser.home=/tmp/discover-chisel-hge5_wwh/source -Djava.io.tmpdir=/tmp/discover-chisel-hge5_wwh/source -XX:ActiveProcessorCount=2 -XX:+UseSerialGC -Xmx1g -Xss1m -XX:CompressedClassSpaceSize=64m -XX:ReservedCodeCacheSize=64m\n[info] [Runtime] SpinalHDL v1.13.0    git head : d9d72474863badf47d8585d187f3e04ae4749c59\n[info] [Runtime] JVM max memory : 989.9MiB\n[info] [Runtime] Current date : 2026.11.30 15:46:36\n[info] [Progress] at 0.000 : Elaborate components\n[info] [Warning] This VexRiscv configuration is set without software ebreak instruction support. Some software may rely on it (ex: Rust). (This isn't related to JTAG ebreak)\n[info] [Progress] at 0.520 : Checks and transforms\n[info] [Progress] at 0.701 : Generate Verilog to .\n[info] [Warning] 155 signals were pruned. You can call printPruned on the backend report to get more informations.\n[info] [Done] at 0.794\n[success] Total time: 20 s, completed Nov 30, 2026, 3:46:37 PM\n",
+                "exit_code": 0,
+                "outcome": "success",
+                "reason": "generation command completed; reviewed SBT override: RV-Bench/config/cores/VexRiscv.json pre_script; generators/sbt.json SBT 1.6.0; source=2130484fe93c04edc0f17a4991108fdef9db89b3; config_sha256=0b93b78d9e513a3dc690a4b1ab4616cf1e240725966b4d42f13a3f72b9c05ce6; recipe_sha256=955409e346199dd5ac6e9773f9237f8e34a9b5494ec2f9234427b1d4bc9b7191",
+                "invocation_id": "825e35f1bb82cf9a0794b2ae310dadd075142846cbbdb039fe4e92a2b342c7d1",
+                "replay_fingerprint": "a4afaaa29da1b46ca1d0d80a85c3416d0c945290c7f809430f319c46bdf66939",
+                "invocation_index": 1,
+                "output_truncated": false,
+                "output_bytes_seen": null,
+                "output_limit_bytes": null,
+                "cwd": "/tmp/discover-chisel-hge5_wwh/source",
+                "cleanup_limitation": null,
+                "artifact_digests": {
+                    "VexRiscv.v": "465818cbe2ff15dce9fc73f1508b9513eb5eefdaa8700ed75757ca7001167b8f"
+                },
+                "artifact_inputs": {
+                    "VexRiscv.v": [
+                        "src/main/scala/vexriscv/demo/VexRiscvCachedWishboneForSim.scala",
+                        "build.sbt",
+                        "project/build.properties"
+                    ]
+                },
+                "isolation_mode": "bubblewrap"
+            },
+            {
+                "command": "verilator",
+                "argv": [
+                    "verilator",
+                    "--lint-only",
+                    "--no-timing",
+                    "-Wno-fatal",
+                    "--top-module",
+                    "VexRiscv",
+                    "VexRiscv.v"
+                ],
+                "replay_argv": [
+                    "verilator",
+                    "--lint-only",
+                    "--no-timing",
+                    "-Wno-fatal",
+                    "--top-module",
+                    "VexRiscv",
+                    "VexRiscv.v"
+                ],
+                "input_files": [
+                    "VexRiscv.v"
+                ],
+                "source_files": [
+                    "VexRiscv.v"
+                ],
+                "include_dirs": [],
+                "raw_log": "- V e r i l a t i o n   R e p o r t: Verilator 5.054 2026-11-01 rev v5.054\n- Verilator: Built from 0.329 MB sources in 5 modules, into 0.353 MB in 6 C++ files needing 0.000 MB\n- Verilator: Walltime 0.070 s (elab=0.016, cvt=0.030, bld=0.000); cpu 0.067 s on 1 threads; allocated 27.008 MB\n%Warning-UNOPTPUBLIC: VexRiscv.v:558:23: Public signal 'lastStageInstruction' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  558 |   wire       [31:0]   lastStageInstruction /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~~~~~\n                      ... For warning description see https://verilator.org/warn/UNOPTPUBLIC?v=5.054\n                      ... Use \"/* verilator lint_off UNOPTPUBLIC */\" and lint_on around source to disable this message.\n%Warning-UNOPTPUBLIC: VexRiscv.v:559:23: Public signal 'lastStagePc' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  559 |   wire       [31:0]   lastStagePc /*verilator public*/ ;\n      |                       ^~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:560:23: Public signal 'lastStageIsValid' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  560 |   wire                lastStageIsValid /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:561:23: Public signal 'lastStageIsFiring' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  561 |   wire                lastStageIsFiring /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:639:23: Public signal 'CsrPlugin_inWfi' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  639 |   wire                CsrPlugin_inWfi /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:665:23: Public signal 'IBusCachedPlugin_fetchPc_pcReg' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  665 |   reg        [31:0]   IBusCachedPlugin_fetchPc_pcReg /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:834:23: Public signal 'lastStageRegFileWrite_valid' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  834 |   reg                 lastStageRegFileWrite_valid /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:835:23: Public signal 'lastStageRegFileWrite_payload_address' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  835 |   reg        [4:0]    lastStageRegFileWrite_payload_address /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:836:23: Public signal 'lastStageRegFileWrite_payload_data' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  836 |   reg        [31:0]   lastStageRegFileWrite_payload_data /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:987:23: Public signal 'CsrPlugin_interrupt_code' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  987 |   reg        [3:0]    CsrPlugin_interrupt_code /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:1005:23: Public signal 'CsrPlugin_interruptJump' prevents optimization\n                                        : ... Suggest use 'public_flat_rw' instead\n 1005 |   wire                CsrPlugin_interruptJump /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:1006:23: Public signal 'CsrPlugin_hadException' prevents optimization\n                                        : ... Suggest use 'public_flat_rw' instead\n 1006 |   reg                 CsrPlugin_hadException /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:1285:14: Public signal 'RegFilePlugin_regFile' prevents optimization\n                                        : ... Suggest use 'public_flat_rw' instead\n 1285 |   reg [31:0] RegFilePlugin_regFile [0:31] /*verilator public*/ ;\n      |              ^~~~~~~~~~~~~~~~~~~~~\n%Warning-WIDTHTRUNC: VexRiscv.v:1311:44: Operator ASSIGNW expects 27 bits on the Assign RHS, but Assign RHS's SHIFTR generates 32 bits.\n                                       : ... note: In instance 'VexRiscv'\n 1311 |   assign _zz_io_cpu_flush_payload_lineId_1 = (execute_RS1 >>> 3'd5);\n      |                                            ^\n                     ... For warning description see https://verilator.org/warn/WIDTHTRUNC?v=5.054\n                     ... Use \"/* verilator lint_off WIDTHTRUNC */\" and lint_on around source to disable this message.\n%Warning-WIDTHTRUNC: VexRiscv.v:1352:33: Operator ASSIGNW expects 27 bits on the Assign RHS, but Assign RHS's SHIFTR generates 32 bits.\n                                       : ... note: In instance 'VexRiscv'\n 1352 |   assign _zz_iBusWishbone_ADR_1 = (iBus_cmd_payload_address >>> 3'd5);\n      |                                 ^\n%Warning-WIDTHTRUNC: VexRiscv.v:4402:27: Operator ASSIGNW expects 30 bits on the Assign RHS, but Assign RHS's SHIFTR generates 32 bits.\n                                       : ... note: In instance 'VexRiscv'\n 4402 |   assign dBusWishbone_ADR = ((_zz_dBusWishbone_ADR_1 ? {{dBus_cmd_payload_address[31 : 5],_zz_dBusWishbone_ADR},2'b00} : {dBus_cmd_payload_address[31 : 2],2'b00}) >>> 2'd2);\n      |                           ^\n",
+                "exit_code": 0,
+                "outcome": "success",
+                "reason": "",
+                "invocation_id": "e5eefe0c53bd17b839606816d00d8a442c0a1246e9baa91c4802b71feb279dc4",
+                "replay_fingerprint": "baecd59f0cee019ac718e184a78712e1aca4a5fde4bf0f32e60211496282c106",
+                "invocation_index": 2,
+                "output_truncated": false,
+                "output_bytes_seen": null,
+                "output_limit_bytes": null,
+                "cwd": "/tmp/discover-vex-step2/source",
+                "cleanup_limitation": null
+            }
+        ],
+        "candidate_id": "9bef24ef9aaac268176f4a49a78c939186ca42c61a30663f67f0e00e5a4de685",
+        "repo_root": null,
+        "diagnostics": []
+    },
+    "output_json": {
+        "name": "VexRiscv",
+        "folder": "source",
+        "files": [
+            "VexRiscv.v"
+        ],
+        "source_files": [
+            "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/Apb3GCDCtrl.scala",
+            "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/GCDCtrl.scala",
+            "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/GCDData.scala",
+            "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/GCDTop.scala",
+            "src/main/scala/vexriscv/VexRiscv.scala",
+            "src/main/scala/vexriscv/demo/Briey.scala",
+            "src/main/scala/vexriscv/demo/MuraxUtiles.scala",
+            "src/main/scala/vexriscv/demo/MuraxUtiles.scala",
+            "src/main/scala/vexriscv/demo/smp/VexRiscvSmpCluster.scala",
+            "src/main/scala/vexriscv/ip/DataCache.scala",
+            "src/main/scala/vexriscv/ip/InstructionCache.scala",
+            "src/main/scala/vexriscv/plugin/PmpPluginNapot.scala"
+        ],
+        "top_module": "VexRiscv",
+        "repository": "https://github.com/SpinalHDL/VexRiscv",
+        "pre_script": "sbt \"runMain vexriscv.demo.VexRiscvCachedWishboneForSim\"",
+        "is_simulable": true,
+        "schema_version": "2.0",
+        "sim_files": [
+            "VexRiscv.v"
+        ],
+        "march": "rv32i",
+        "two_memory": false,
+        "discovery": {
+            "schema_version": "2.0",
+            "has_successful_candidate": true,
+            "candidate_status": "compilation_success",
+            "defaults": {
+                "march": "default",
+                "two_memory": "default"
+            },
+            "validation_gate": {
+                "passed": true,
+                "level": "verilator_lint",
+                "command": [
+                    "verilator",
+                    "--lint-only",
+                    "--no-timing",
+                    "-Wno-fatal",
+                    "--top-module",
+                    "VexRiscv",
+                    "VexRiscv.v"
+                ],
+                "evidence": "- V e r i l a t i o n   R e p o r t: Verilator 5.054 2026-11-01 rev v5.054\n- Verilator: Built from 0.329 MB sources in 5 modules, into 0.353 MB in 6 C++ files needing 0.000 MB\n- Verilator: Walltime 0.070 s (elab=0.016, cvt=0.030, bld=0.000); cpu 0.067 s on 1 threads; allocated 27.008 MB\n%Warning-UNOPTPUBLIC: VexRiscv.v:558:23: Public signal 'lastStageInstruction' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  558 |   wire       [31:0]   lastStageInstruction /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~~~~~\n                      ... For warning description see https://verilator.org/warn/UNOPTPUBLIC?v=5.054\n                      ... Use \"/* verilator lint_off UNOPTPUBLIC */\" and lint_on around source to disable this message.\n%Warning-UNOPTPUBLIC: VexRiscv.v:559:23: Public signal 'lastStagePc' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  559 |   wire       [31:0]   lastStagePc /*verilator public*/ ;\n      |                       ^~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:560:23: Public signal 'lastStageIsValid' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  560 |   wire                lastStageIsValid /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:561:23: Public signal 'lastStageIsFiring' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  561 |   wire                lastStageIsFiring /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:639:23: Public signal 'CsrPlugin_inWfi' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  639 |   wire                CsrPlugin_inWfi /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:665:23: Public signal 'IBusCachedPlugin_fetchPc_pcReg' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  665 |   reg        [31:0]   IBusCachedPlugin_fetchPc_pcReg /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:834:23: Public signal 'lastStageRegFileWrite_valid' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  834 |   reg                 lastStageRegFileWrite_valid /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:835:23: Public signal 'lastStageRegFileWrite_payload_address' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  835 |   reg        [4:0]    lastStageRegFileWrite_payload_address /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:836:23: Public signal 'lastStageRegFileWrite_payload_data' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  836 |   reg        [31:0]   lastStageRegFileWrite_payload_data /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:987:23: Public signal 'CsrPlugin_interrupt_code' prevents optimization\n                                       : ... Suggest use 'public_flat_rw' instead\n  987 |   reg        [3:0]    CsrPlugin_interrupt_code /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:1005:23: Public signal 'CsrPlugin_interruptJump' prevents optimization\n                                        : ... Suggest use 'public_flat_rw' instead\n 1005 |   wire                CsrPlugin_interruptJump /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:1006:23: Public signal 'CsrPlugin_hadException' prevents optimization\n                                        : ... Suggest use 'public_flat_rw' instead\n 1006 |   reg                 CsrPlugin_hadException /*verilator public*/ ;\n      |                       ^~~~~~~~~~~~~~~~~~~~~~\n%Warning-UNOPTPUBLIC: VexRiscv.v:1285:14: Public signal 'RegFilePlugin_regFile' prevents optimization\n                                        : ... Suggest use 'public_flat_rw' instead\n 1285 |   reg [31:0] RegFilePlugin_regFile [0:31] /*verilator public*/ ;\n      |              ^~~~~~~~~~~~~~~~~~~~~\n%Warning-WIDTHTRUNC: VexRiscv.v:1311:44: Operator ASSIGNW expects 27 bits on the Assign RHS, but Assign RHS's SHIFTR generates 32 bits.\n                                       : ... note: In instance 'VexRiscv'\n 1311 |   assign _zz_io_cpu_flush_payload_lineId_1 = (execute_RS1 >>> 3'd5);\n      |                                            ^\n                     ... For warning description see https://verilator.org/warn/WIDTHTRUNC?v=5.054\n                     ... Use \"/* verilator lint_off WIDTHTRUNC */\" and lint_on around source to disable this message.\n%Warning-WIDTHTRUNC: VexRiscv.v:1352:33: Operator ASSIGNW expects 27 bits on the Assign RHS, but Assign RHS's SHIFTR generates 32 bits.\n                                       : ... note: In instance 'VexRiscv'\n 1352 |   assign _zz_iBusWishbone_ADR_1 = (iBus_cmd_payload_address >>> 3'd5);\n      |                                 ^\n%Warning-WIDTHTRUNC: VexRiscv.v:4402:27: Operator ASSIGNW expects 30 bits on the Assign RHS, but Assign RHS's SHIFTR generates 32 bits.\n                                       : ... note: In instance 'VexRiscv'\n 4402 |   assign dBusWishbone_ADR = ((_zz_dBusWishbone_ADR_1 ? {{dBus_cmd_payload_address[31 : 5],_zz_dBusWishbone_ADR},2'b00} : {dBus_cmd_payload_address[31 : 2],2'b00}) >>> 2'd2);\n      |                           ^"
+            },
+            "max_candidates": 1
+        }
+    },
+    "provenance": {
+        "repository_revision": "2130484fe93c04edc0f17a4991108fdef9db89b3",
+        "repository_dirty": true,
+        "tool_versions": {
+            "verilator": "Verilator 5.054 2026-11-01 rev v5.054",
+            "ghdl": "GHDL 6.0.0 (tarball) [Dunoon edition]",
+            "sbt": "sbt 1.6.0"
+        },
+        "discover_version": "dev",
+        "source_digests": {
+            "VexRiscv.v": "465818cbe2ff15dce9fc73f1508b9513eb5eefdaa8700ed75757ca7001167b8f",
+            "build.sbt": "b1b4955643853026cedbc39e31d5e79a46d2c5de406a56635a84b633ec997680",
+            "project/build.properties": "b0ed4c2595135af38cd862ddc2e7293714be64ba3ea084990c7136f3d70b14c7",
+            "src/main/scala/vexriscv/demo/VexRiscvCachedWishboneForSim.scala": "3f1faab1c1988a8a36216f681e91b4993a846f9b70c0cdde44760b3f46c81ff2"
+        }
+    },
+    "preparation_invocations": [],
+    "stop_reason": "none",
+    "untried_candidates": [],
+    "manifest_selection": null,
+    "source_plan": null,
+    "generated_lineage": {
+        "lineage_id": "b4b203985f33229a775aba43eb9dd7d80dd8fdd467f0fa784e41371703411e82",
+        "authored_sources": [
+            {
+                "path": "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/Apb3GCDCtrl.scala",
+                "sha256": "f7ca2fa7ab500907fa9c6bbd52f91f944ee665a850a80a6fab4f955cce4bce16"
+            },
+            {
+                "path": "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/GCDCtrl.scala",
+                "sha256": "b7842b30a09cc2e8cc668a3b3904d6eb339e36e8b0d1498a25cb2881e30b516e"
+            },
+            {
+                "path": "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/GCDData.scala",
+                "sha256": "a26aabd16153c01a741bc69aadc67e107eed44cadf33405e6702266c9eb0fa0a"
+            },
+            {
+                "path": "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/GCDTop.scala",
+                "sha256": "965fad190bd25a139589a4527a6759b161b666d2979e6306c1b7989b6b318837"
+            },
+            {
+                "path": "src/main/scala/vexriscv/VexRiscv.scala",
+                "sha256": "46f33ef67ab301f273373077340242af97270b27ee5b29f06fa7a762f9c4fd2b"
+            },
+            {
+                "path": "src/main/scala/vexriscv/demo/Briey.scala",
+                "sha256": "f4179d2e486ffc0524e5348f0d563a2bc439b7ce9ad4b9035860a24a62307bdb"
+            },
+            {
+                "path": "src/main/scala/vexriscv/demo/MuraxUtiles.scala",
+                "sha256": "ded22a55ad5c59ff9bd9bbbd7f982a56e3c2b4241fc86cf694e1f3d3d25a9123"
+            },
+            {
+                "path": "src/main/scala/vexriscv/demo/smp/VexRiscvSmpCluster.scala",
+                "sha256": "e208a7f758ebd01126fccb6a53155bb613c74d7e60398096c06d63058f909f34"
+            },
+            {
+                "path": "src/main/scala/vexriscv/ip/DataCache.scala",
+                "sha256": "4f77d69dc98fed9eddf186ae8930ca606a17f77946db50d62f994c99b6212a41"
+            },
+            {
+                "path": "src/main/scala/vexriscv/ip/InstructionCache.scala",
+                "sha256": "6921cb868487164992b3e3edb51486f132524c02a8bfb9ac8c912eb97768e616"
+            },
+            {
+                "path": "src/main/scala/vexriscv/plugin/PmpPluginNapot.scala",
+                "sha256": "425f4cd90629613716942d170d23e102b808696778aa5f59085c7ddbc9e12d84"
+            }
+        ],
+        "generated_files": [
+            {
+                "path": "VexRiscv.v",
+                "sha256": "465818cbe2ff15dce9fc73f1508b9513eb5eefdaa8700ed75757ca7001167b8f"
+            }
+        ],
+        "edges": [
+            {
+                "invocation_id": "a4afaaa29da1b46ca1d0d80a85c3416d0c945290c7f809430f319c46bdf66939",
+                "invocation_index": 1,
+                "command": "sbt",
+                "outcome": "success",
+                "authored_sources": [
+                    "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/Apb3GCDCtrl.scala",
+                    "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/GCDCtrl.scala",
+                    "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/GCDData.scala",
+                    "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/GCDTop.scala",
+                    "src/main/scala/vexriscv/VexRiscv.scala",
+                    "src/main/scala/vexriscv/demo/Briey.scala",
+                    "src/main/scala/vexriscv/demo/MuraxUtiles.scala",
+                    "src/main/scala/vexriscv/demo/smp/VexRiscvSmpCluster.scala",
+                    "src/main/scala/vexriscv/ip/DataCache.scala",
+                    "src/main/scala/vexriscv/ip/InstructionCache.scala",
+                    "src/main/scala/vexriscv/plugin/PmpPluginNapot.scala"
+                ],
+                "generated_files": [
+                    "VexRiscv.v"
+                ]
+            }
+        ],
+        "errors": []
+    },
+    "provenance_records": [
+        {
+            "property": "march",
+            "value": "rv32i",
+            "origin": "bootstrap_assumption",
+            "status": "declared",
+            "evidence_reference": null
+        },
+        {
+            "property": "two_memory",
+            "value": false,
+            "origin": "bootstrap_assumption",
+            "status": "declared",
+            "evidence_reference": null
+        }
+    ],
+    "catalog_proposals": {
+        "status": "unavailable",
+        "reason": "caller_catalog_or_family_absent",
+        "declarations": [],
+        "recipes": [
+            {
+                "family": "VexRiscv",
+                "language": "chisel",
+                "source_files": [
+                    "src/main/scala/vexriscv/VexRiscvBmbGenerator.scala",
+                    "src/main/scala/vexriscv/VexRiscv.scala",
+                    "src/main/scala/vexriscv/TestsWorkspace.scala",
+                    "src/main/scala/vexriscv/Stage.scala",
+                    "src/main/scala/vexriscv/Services.scala",
+                    "src/main/scala/vexriscv/Riscv.scala",
+                    "src/main/scala/vexriscv/Pipeline.scala",
+                    "src/main/scala/vexriscv/plugin/YamlPlugin.scala",
+                    "src/main/scala/vexriscv/plugin/VfuPlugin.scala",
+                    "src/main/scala/vexriscv/plugin/StaticMemoryTranslatorPlugin.scala",
+                    "src/main/scala/vexriscv/plugin/SrcPlugin.scala",
+                    "src/main/scala/vexriscv/plugin/SingleInstructionLimiterPlugin.scala",
+                    "src/main/scala/vexriscv/plugin/ShiftPlugins.scala",
+                    "src/main/scala/vexriscv/plugin/RegFilePlugin.scala",
+                    "src/main/scala/vexriscv/plugin/PmpPluginNapot.scala",
+                    "src/main/scala/vexriscv/plugin/PmpPlugin.scala",
+                    "src/main/scala/vexriscv/plugin/Plugin.scala",
+                    "src/main/scala/vexriscv/plugin/PcManagerSimplePlugin.scala",
+                    "src/main/scala/vexriscv/plugin/NoPipeliningPlugin.scala",
+                    "src/main/scala/vexriscv/plugin/MulSimplePlugin.scala",
+                    "src/main/scala/vexriscv/plugin/MulPlugin.scala",
+                    "src/main/scala/vexriscv/plugin/MulDivIterativePlugin.scala",
+                    "src/main/scala/vexriscv/plugin/Mul16Plugin.scala",
+                    "src/main/scala/vexriscv/plugin/MstatushPlugin.scala",
+                    "src/main/scala/vexriscv/plugin/MmuPlugin.scala",
+                    "src/main/scala/vexriscv/plugin/Misc.scala",
+                    "src/main/scala/vexriscv/plugin/MemoryTranslatorPlugin.scala",
+                    "src/main/scala/vexriscv/plugin/IntAluPlugin.scala",
+                    "src/main/scala/vexriscv/plugin/IBusSimplePlugin.scala",
+                    "src/main/scala/vexriscv/plugin/IBusCachedPlugin.scala",
+                    "src/main/scala/vexriscv/plugin/HazardSimplePlugin.scala",
+                    "src/main/scala/vexriscv/plugin/HazardPessimisticPlugin.scala",
+                    "src/main/scala/vexriscv/plugin/HaltOnExceptionPlugin.scala",
+                    "src/main/scala/vexriscv/plugin/FpuPlugin.scala",
+                    "src/main/scala/vexriscv/plugin/FormalPlugin.scala",
+                    "src/main/scala/vexriscv/plugin/Fetcher.scala",
+                    "src/main/scala/vexriscv/plugin/ExternalInterruptArrayPlugin.scala",
+                    "src/main/scala/vexriscv/plugin/EmbeddedRiscvJtag.scala",
+                    "src/main/scala/vexriscv/plugin/DummyFencePlugin.scala",
+                    "src/main/scala/vexriscv/plugin/DivPlugin.scala",
+                    "src/main/scala/vexriscv/plugin/DecoderSimplePlugin.scala",
+                    "src/main/scala/vexriscv/plugin/DebugPlugin.scala",
+                    "src/main/scala/vexriscv/plugin/DBusSimplePlugin.scala",
+                    "src/main/scala/vexriscv/plugin/DBusCachedPlugin.scala",
+                    "src/main/scala/vexriscv/plugin/CsrPlugin.scala",
+                    "src/main/scala/vexriscv/plugin/CfuPlugin.scala",
+                    "src/main/scala/vexriscv/plugin/BranchPlugin.scala",
+                    "src/main/scala/vexriscv/plugin/AesPlugin.scala",
+                    "src/main/scala/vexriscv/ip/InstructionCache.scala",
+                    "src/main/scala/vexriscv/ip/DataCache.scala",
+                    "src/main/scala/vexriscv/ip/fpu/Interface.scala",
+                    "src/main/scala/vexriscv/ip/fpu/FpuSqrt.scala",
+                    "src/main/scala/vexriscv/ip/fpu/FpuDiv.scala",
+                    "src/main/scala/vexriscv/ip/fpu/FpuCore.scala",
+                    "src/main/scala/vexriscv/demo/WhiteboxPlugin.scala",
+                    "src/main/scala/vexriscv/demo/VexRiscvCachedWishboneForSim.scala",
+                    "src/main/scala/vexriscv/demo/VexRiscvAxi4WithIntegratedJtag.scala",
+                    "src/main/scala/vexriscv/demo/VexRiscvAxi4LinuxPlicClint.scala",
+                    "src/main/scala/vexriscv/demo/VexRiscvAvalonWithIntegratedJtag.scala",
+                    "src/main/scala/vexriscv/demo/VexRiscvAvalonForSim.scala",
+                    "src/main/scala/vexriscv/demo/VexRiscvAhbLite3.scala",
+                    "src/main/scala/vexriscv/demo/SynthesisBench.scala",
+                    "src/main/scala/vexriscv/demo/OpenRoad.scala",
+                    "src/main/scala/vexriscv/demo/MuraxUtiles.scala",
+                    "src/main/scala/vexriscv/demo/Murax.scala",
+                    "src/main/scala/vexriscv/demo/Linux.scala",
+                    "src/main/scala/vexriscv/demo/GenWithMstatush.scala",
+                    "src/main/scala/vexriscv/demo/GenTwoThreeStage.scala",
+                    "src/main/scala/vexriscv/demo/GenSmallestNoCsr.scala",
+                    "src/main/scala/vexriscv/demo/GenSmallest.scala",
+                    "src/main/scala/vexriscv/demo/GenSmallAndProductiveVfu.scala",
+                    "src/main/scala/vexriscv/demo/GenSmallAndProductiveICache.scala",
+                    "src/main/scala/vexriscv/demo/GenSmallAndProductiveCfu.scala",
+                    "src/main/scala/vexriscv/demo/GenSmallAndProductive.scala",
+                    "src/main/scala/vexriscv/demo/GenSecure.scala",
+                    "src/main/scala/vexriscv/demo/GenNoCacheNoMmuMaxPerf.scala",
+                    "src/main/scala/vexriscv/demo/GenMicroNoCsr.scala",
+                    "src/main/scala/vexriscv/demo/GenFullWithTcmIntegrated.scala",
+                    "src/main/scala/vexriscv/demo/GenFullWithTcm.scala",
+                    "src/main/scala/vexriscv/demo/GenFullWithOfficialRiscvDebug.scala",
+                    "src/main/scala/vexriscv/demo/GenFullNoMmuNoCacheSimpleMul.scala",
+                    "src/main/scala/vexriscv/demo/GenFullNoMmuNoCache.scala",
+                    "src/main/scala/vexriscv/demo/GenFullNoMmuMaxPerf.scala",
+                    "src/main/scala/vexriscv/demo/GenFullNoMmu.scala",
+                    "src/main/scala/vexriscv/demo/GenFull.scala",
+                    "src/main/scala/vexriscv/demo/GenDeterministicVex.scala",
+                    "src/main/scala/vexriscv/demo/GenCustomSimdAdd.scala",
+                    "src/main/scala/vexriscv/demo/GenCustomInterrupt.scala",
+                    "src/main/scala/vexriscv/demo/GenCustomCsr.scala",
+                    "src/main/scala/vexriscv/demo/FormalSimple.scala",
+                    "src/main/scala/vexriscv/demo/CustomInstruction.scala",
+                    "src/main/scala/vexriscv/demo/CustomCsrDemoPlugin.scala",
+                    "src/main/scala/vexriscv/demo/Briey.scala",
+                    "src/main/scala/vexriscv/demo/smp/VexRiscvSmpLitexMpCluster.scala",
+                    "src/main/scala/vexriscv/demo/smp/VexRiscvSmpLitexCluster.scala",
+                    "src/main/scala/vexriscv/demo/smp/VexRiscvSmpCluster.scala",
+                    "src/main/scala/vexriscv/demo/smp/Misc.scala",
+                    "src/main/scala/spinal/lib/eda/icestorm/IcestormFlow.scala",
+                    "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/GCDTopSim.scala",
+                    "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/GCDTop.scala",
+                    "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/GCDData.scala",
+                    "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/GCDCtrl.scala",
+                    "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/Apb3GCDCtrl.scala",
+                    "doc/gcdPeripheral/src/main/scala/vexriscv/demo/Murax.scala"
+                ],
+                "argv": [
+                    "sbt",
+                    "-java-home",
+                    "/usr/lib/jvm/java-17-openjdk",
+                    "runMain vexriscv.demo.VexRiscvCachedWishboneForSim"
+                ],
+                "review_state": "reviewed",
+                "review_reference": "chisel-reviewed-sbt-mill-v1"
+            }
+        ],
+        "selected_binding": null
+    },
+    "provisional_clues": [
+        {
+            "clue_type": "source",
+            "value": "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/Apb3GCDCtrl.scala",
+            "origin": "source_declaration",
+            "status": "declared",
+            "evidence_reference": "candidate:9bef24ef9aaac268176f4a49a78c939186ca42c61a30663f67f0e00e5a4de685",
+            "source_revision": "2130484fe93c04edc0f17a4991108fdef9db89b3"
+        },
+        {
+            "clue_type": "source",
+            "value": "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/GCDCtrl.scala",
+            "origin": "source_declaration",
+            "status": "declared",
+            "evidence_reference": "candidate:9bef24ef9aaac268176f4a49a78c939186ca42c61a30663f67f0e00e5a4de685",
+            "source_revision": "2130484fe93c04edc0f17a4991108fdef9db89b3"
+        },
+        {
+            "clue_type": "source",
+            "value": "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/GCDData.scala",
+            "origin": "source_declaration",
+            "status": "declared",
+            "evidence_reference": "candidate:9bef24ef9aaac268176f4a49a78c939186ca42c61a30663f67f0e00e5a4de685",
+            "source_revision": "2130484fe93c04edc0f17a4991108fdef9db89b3"
+        },
+        {
+            "clue_type": "source",
+            "value": "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/GCDTop.scala",
+            "origin": "source_declaration",
+            "status": "declared",
+            "evidence_reference": "candidate:9bef24ef9aaac268176f4a49a78c939186ca42c61a30663f67f0e00e5a4de685",
+            "source_revision": "2130484fe93c04edc0f17a4991108fdef9db89b3"
+        },
+        {
+            "clue_type": "source",
+            "value": "src/main/scala/vexriscv/VexRiscv.scala",
+            "origin": "source_declaration",
+            "status": "declared",
+            "evidence_reference": "candidate:9bef24ef9aaac268176f4a49a78c939186ca42c61a30663f67f0e00e5a4de685",
+            "source_revision": "2130484fe93c04edc0f17a4991108fdef9db89b3"
+        },
+        {
+            "clue_type": "source",
+            "value": "src/main/scala/vexriscv/demo/Briey.scala",
+            "origin": "source_declaration",
+            "status": "declared",
+            "evidence_reference": "candidate:9bef24ef9aaac268176f4a49a78c939186ca42c61a30663f67f0e00e5a4de685",
+            "source_revision": "2130484fe93c04edc0f17a4991108fdef9db89b3"
+        },
+        {
+            "clue_type": "source",
+            "value": "src/main/scala/vexriscv/demo/MuraxUtiles.scala",
+            "origin": "source_declaration",
+            "status": "declared",
+            "evidence_reference": "candidate:9bef24ef9aaac268176f4a49a78c939186ca42c61a30663f67f0e00e5a4de685",
+            "source_revision": "2130484fe93c04edc0f17a4991108fdef9db89b3"
+        },
+        {
+            "clue_type": "source",
+            "value": "src/main/scala/vexriscv/demo/smp/VexRiscvSmpCluster.scala",
+            "origin": "source_declaration",
+            "status": "declared",
+            "evidence_reference": "candidate:9bef24ef9aaac268176f4a49a78c939186ca42c61a30663f67f0e00e5a4de685",
+            "source_revision": "2130484fe93c04edc0f17a4991108fdef9db89b3"
+        },
+        {
+            "clue_type": "source",
+            "value": "src/main/scala/vexriscv/ip/DataCache.scala",
+            "origin": "source_declaration",
+            "status": "declared",
+            "evidence_reference": "candidate:9bef24ef9aaac268176f4a49a78c939186ca42c61a30663f67f0e00e5a4de685",
+            "source_revision": "2130484fe93c04edc0f17a4991108fdef9db89b3"
+        },
+        {
+            "clue_type": "source",
+            "value": "src/main/scala/vexriscv/ip/InstructionCache.scala",
+            "origin": "source_declaration",
+            "status": "declared",
+            "evidence_reference": "candidate:9bef24ef9aaac268176f4a49a78c939186ca42c61a30663f67f0e00e5a4de685",
+            "source_revision": "2130484fe93c04edc0f17a4991108fdef9db89b3"
+        },
+        {
+            "clue_type": "source",
+            "value": "src/main/scala/vexriscv/plugin/PmpPluginNapot.scala",
+            "origin": "source_declaration",
+            "status": "declared",
+            "evidence_reference": "candidate:9bef24ef9aaac268176f4a49a78c939186ca42c61a30663f67f0e00e5a4de685",
+            "source_revision": "2130484fe93c04edc0f17a4991108fdef9db89b3"
+        },
+        {
+            "clue_type": "top",
+            "value": null,
+            "origin": "unknown",
+            "status": "unknown",
+            "evidence_reference": null,
+            "source_revision": "2130484fe93c04edc0f17a4991108fdef9db89b3"
+        },
+        {
+            "clue_type": "isa",
+            "value": null,
+            "origin": "unknown",
+            "status": "unknown",
+            "evidence_reference": null,
+            "source_revision": "2130484fe93c04edc0f17a4991108fdef9db89b3"
+        },
+        {
+            "clue_type": "clock",
+            "value": null,
+            "origin": "unknown",
+            "status": "unknown",
+            "evidence_reference": null,
+            "source_revision": "2130484fe93c04edc0f17a4991108fdef9db89b3"
+        }
+    ],
+    "source_sets": {
+        "files": [
+            "VexRiscv.v"
+        ],
+        "source_files": [
+            "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/Apb3GCDCtrl.scala",
+            "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/GCDCtrl.scala",
+            "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/GCDData.scala",
+            "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/GCDTop.scala",
+            "src/main/scala/vexriscv/VexRiscv.scala",
+            "src/main/scala/vexriscv/demo/Briey.scala",
+            "src/main/scala/vexriscv/demo/MuraxUtiles.scala",
+            "src/main/scala/vexriscv/demo/smp/VexRiscvSmpCluster.scala",
+            "src/main/scala/vexriscv/ip/DataCache.scala",
+            "src/main/scala/vexriscv/ip/InstructionCache.scala",
+            "src/main/scala/vexriscv/plugin/PmpPluginNapot.scala"
+        ]
+    },
+    "report_id": "0ca63799074dc050f5ec7eb7fce4882d3377e6c889054dd040e410e1658e0f04",
+    "wrapper_handoff": {
+        "path": "handoff-fe9f3ae08446aa9f2510887b1ad203e138461e352d8fdbee31bd0d09a87ad691.json",
+        "digest": "fe9f3ae08446aa9f2510887b1ad203e138461e352d8fdbee31bd0d09a87ad691"
+    }
+}
