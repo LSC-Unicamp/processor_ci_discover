@@ -7,6 +7,9 @@ import shutil
 import sys
 from contextlib import redirect_stdout
 from pathlib import Path
+import re
+
+from processor_discover.core.api import UnsupportedResultVersion, negotiate_result_version
 
 from processor_discover.utils.log import print_red
 
@@ -23,6 +26,7 @@ EXIT_SUCCESS = 0          # validated
 EXIT_NO_SUCCESS = 10      # no validated candidate after completed search
 EXIT_BLOCKED = 11         # blocked / inconclusive (timeout, unavailable dep, resource limit)
 EXIT_TOOL_FAILURE = 12    # internal / tool launch failure
+EXIT_UNSUPPORTED_VERSION = 13  # explicit unsupported result major
 EXIT_LEGACY_FAIL = 1      # legacy: not simulable
 
 # ---------------------------------------------------------------------------
@@ -32,6 +36,7 @@ STATUS_VALIDATED = "validated"
 STATUS_NO_SUCCESS = "no_success"
 STATUS_BLOCKED = "blocked"
 STATUS_TOOL_FAILURE = "tool_failure"
+STATUS_UNSUPPORTED_VERSION = "unsupported_version"
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -50,6 +55,12 @@ def _positive_integer(value: str) -> int:
     if number <= 0:
         raise argparse.ArgumentTypeError("value must be positive")
     return number
+
+
+def _result_version(value: str) -> str:
+    if re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", value) is None:
+        raise argparse.ArgumentTypeError("result version must be MAJOR.MINOR (for example 1.0)")
+    return value
 
 
 def _build_cli_result(
@@ -134,6 +145,8 @@ def _print_text_mode(result: dict) -> None:
         print(f"Discovery completed: blocked")
     elif status == STATUS_NO_SUCCESS:
         print(f"Discovery completed: no_success")
+    elif status == STATUS_UNSUPPORTED_VERSION:
+        print("Discovery completed: unsupported_version")
     else:
         print(f"Discovery completed: tool_failure")
 
@@ -154,6 +167,8 @@ def _exit_code_for_status(status: str) -> int:
         return EXIT_BLOCKED
     elif status == STATUS_TOOL_FAILURE:
         return EXIT_TOOL_FAILURE
+    elif status == STATUS_UNSUPPORTED_VERSION:
+        return EXIT_UNSUPPORTED_VERSION
     return EXIT_LEGACY_FAIL
 
 
@@ -338,6 +353,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output mode: legacy (default), json (machine-readable stdout), text (human summary)",
     )
     parser.add_argument(
+        "--result-version", type=_result_version, default=None, metavar="MAJOR.MINOR",
+        help="Request a v1 JSON/text result; unsupported majors exit 13 before discovery",
+    )
+    parser.add_argument(
         "--define-mode", choices=["legacy", "strict"], default="legacy",
         help="Preprocessor define policy (legacy default; strict is opt-in)",
     )
@@ -366,6 +385,28 @@ def main(argv: list[str] | None = None) -> int | None:
 
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.result_version is not None:
+        if args.output_mode == "legacy":
+            parser.error("--result-version requires --output-mode json or text")
+        try:
+            negotiate_result_version(args.result_version)
+        except UnsupportedResultVersion as exc:
+            print(f"[ERROR] {exc}", file=sys.stderr)
+            result = {
+                "status": STATUS_UNSUPPORTED_VERSION,
+                "validation_level": "none",
+                "selected_candidate_id": None,
+                "canonical_config_path": None,
+                "report_path": None,
+                "stop_reason": "none",
+                "diagnostic_count": 0,
+                "result_schema_version": args.result_version,
+            }
+            if args.output_mode == "json":
+                print(json.dumps(result, ensure_ascii=False))
+            else:
+                _print_text_mode(result)
+            return EXIT_UNSUPPORTED_VERSION
     if args.define and args.define_mode != "strict":
         parser.error("--define requires --define-mode strict")
 
@@ -454,6 +495,8 @@ def main(argv: list[str] | None = None) -> int | None:
                 canonical_path = str(Path(args.config_path) / f"{name}.json")
 
         result = _build_cli_result(config, report_path, report_data, canonical_path)
+        if args.result_version is not None:
+            result["result_schema_version"] = "1.0"
         if result["status"] == STATUS_VALIDATED and result["canonical_config_path"] is None:
             raise RuntimeError("validated configuration was not published")
 
@@ -484,6 +527,8 @@ def main(argv: list[str] | None = None) -> int | None:
                 "stop_reason": "none",
                 "diagnostic_count": 0,
             }
+            if args.result_version is not None:
+                failure_result["result_schema_version"] = "1.0"
             if args.output_mode == "json":
                 print(json.dumps(failure_result, ensure_ascii=False))
             else:

@@ -19,6 +19,7 @@ The `processor_discover.cli` entrypoint supports three output modes via the
 | 10   | `no_success`  | No validated candidate after the bounded search completed |
 | 11   | `blocked`     | Unavailable dependency, timeout, or resource limit        |
 | 12   | `tool_failure`| Internal error or unexpected exception (no traceback)     |
+| 13   | `unsupported_version` | Explicit `--result-version` requests an unsupported major |
 | 2    | *(argparse)*  | Invalid or missing CLI arguments                         |
 
 Legacy mode retains the original `0` / `1` exits.
@@ -42,6 +43,23 @@ A JSON schema is available at `schemas/cli-result-schema-v1.json`. A tool failur
 also emits this single JSON result on stdout; its bounded diagnostic goes to
 stderr. The report path comes from the report saved during this invocation,
 so an older report in the output directory is never used as its evidence.
+
+## Opt-in result version
+
+For JSON or text mode, `--result-version MAJOR.MINOR` requests a versioned
+result. `1.0` and future `1.x` requests use the current seven required v1
+fields. JSON responses to an explicit request also include
+`result_schema_version: "1.0"`; the default response has exactly the original
+seven fields. Consumers should tolerate additive fields in v1 minor releases.
+The v1 schema permits those fields while still requiring the seven fields.
+
+An unsupported major such as `2.0` is rejected before discovery with exit 13,
+an `unsupported_version` JSON result (or the equivalent text summary), and
+an explanation on stderr. No report or config is written. Malformed version
+syntax remains an argparse error with exit 2. The option requires JSON or text
+mode. API callers can call `negotiate_result_version` in
+`processor_discover.core.api` before starting discovery; it returns the v1
+wire version or raises `UnsupportedResultVersion` for an unknown major.
 
 ## Text mode
 

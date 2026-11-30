@@ -19,7 +19,8 @@
         "validated",
         "no_success",
         "blocked",
-        "tool_failure"
+        "tool_failure",
+        "unsupported_version"
       ],
       "description": "Overall status of the discovery run."
     },
@@ -56,7 +57,12 @@
       "type": "integer",
       "minimum": 0,
       "description": "Total number of diagnostics across all candidates."
+    },
+    "result_schema_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+$",
+      "description": "Present for an explicit result-version request; v1 output uses 1.0."
     }
   },
-  "additionalProperties": false
+  "additionalProperties": true
 }

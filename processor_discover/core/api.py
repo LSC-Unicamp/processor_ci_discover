@@ -7,6 +7,24 @@ from pathlib import Path
 from typing import List, Optional, Dict, Any
 
 
+class UnsupportedResultVersion(ValueError):
+    """The requested CLI result major version is unavailable."""
+
+
+def negotiate_result_version(requested: str) -> str:
+    """Return the current v1 wire version for a syntactically valid v1 request.
+
+    Call before discovery so an unsupported major cannot publish artifacts.
+    Syntax errors are ValueError; unsupported majors use the dedicated subclass.
+    """
+    if not isinstance(requested, str) or re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", requested) is None:
+        raise ValueError("result version must be MAJOR.MINOR (for example 1.0)")
+    major, _minor = (int(part) for part in requested.split("."))
+    if major != 1:
+        raise UnsupportedResultVersion(f"unsupported result version {requested}; supported major is 1")
+    return "1.0"
+
+
 def compute_candidate_id(
     top_module: Optional[str],
     top_file: Optional[str],
@@ -751,6 +769,8 @@ class RunContext:
 
 
 __all__ = [
+    "UnsupportedResultVersion",
+    "negotiate_result_version",
     "CandidateInvocationRecord",
     "CandidateResult",
     "DiscoveryReport",

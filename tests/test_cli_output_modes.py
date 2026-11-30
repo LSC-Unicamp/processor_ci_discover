@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import jsonschema
+from processor_discover.core.api import UnsupportedResultVersion, negotiate_result_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,6 +39,7 @@ def test_real_validated_fallback_text_and_legacy_consumer(tmp_path):
     (repo / "Top.v").write_text("module Top(); endmodule\n")
 
     machine = _result(_run(repo, output, "json", "-t", "MissingTop"), "validated", 0)
+    assert set(machine) == set(SCHEMA["required"])
     report_path = output / "discovery/tiny/report.json"
     canonical_path = output / "tiny.json"
     assert machine["report_path"] == str(report_path)
@@ -146,3 +148,40 @@ def test_stale_report_is_not_attached_to_new_failed_run(tmp_path):
     process = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True)
     failure = _result(process, "tool_failure", 12)
     assert failure["report_path"] is None
+
+
+def test_result_version_negotiation_and_schema(tmp_path):
+    assert negotiate_result_version("1.0") == "1.0"
+    assert negotiate_result_version("1.42") == "1.0"
+    try:
+        negotiate_result_version("2.0")
+    except UnsupportedResultVersion:
+        pass
+    else:
+        assert False, "unsupported major was accepted"
+    for malformed in ("1", "v1.0", "1.-1", "01.0"):
+        try:
+            negotiate_result_version(malformed)
+        except ValueError:
+            pass
+        else:
+            assert False, malformed
+
+    repo, output = tmp_path / "repo", tmp_path / "out"
+    repo.mkdir()
+    (repo / "Top.v").write_text("module Top(); endmodule\n")
+    explicit = _result(_run(repo, output, "json", "--result-version", "1.9"), "validated", 0)
+    assert explicit["result_schema_version"] == "1.0"
+    assert explicit["report_path"] == str(output / "discovery/tiny/report.json")
+    jsonschema.validate({**explicit, "future_minor_field": "okay"}, SCHEMA)
+
+    untouched = tmp_path / "untouched"
+    unsupported = _run(tmp_path / "missing-repo", untouched, "json", "--result-version", "2.0")
+    rejected = _result(unsupported, "unsupported_version", 13)
+    assert rejected["result_schema_version"] == "2.0"
+    assert rejected["report_path"] is None and rejected["canonical_config_path"] is None
+    assert not untouched.exists()
+    assert "unsupported result version" in unsupported.stderr
+    assert _run(repo, untouched, "text", "--result-version", "2.0").stdout.strip() == "Discovery completed: unsupported_version"
+    malformed = _run(repo, untouched, "json", "--result-version", "v1")
+    assert malformed.returncode == 2 and not malformed.stdout
