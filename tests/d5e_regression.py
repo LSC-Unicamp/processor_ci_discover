@@ -115,13 +115,14 @@ def run_case(case: dict, root: Path) -> dict:
         archive = subprocess.run(['git', '-C', str(repo), 'archive', case['revision']], stdout=subprocess.PIPE, check=True)
         # tar reads from stdin; no checkout or config is modified.
         subprocess.run(['tar', '-xf', '-', '-C', str(work)], input=archive.stdout, check=True)
-        context = RunContext(repo_root=work)
+        context = RunContext(repo_root=work, run_timeout=30)
         output = work.parent / (work.name + '-out')
         start = time.perf_counter()
         try:
             with open(work / 'discovery.log', 'w') as log, contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
                 generate_processor_config('local://'+case['id'], str(output), local_repo=str(work),
-                                          core_name=case['id'], context=context, max_candidates=3)
+                                          core_name=case['id'], context=context, max_candidates=3,
+                                          run_timeout=30)
             report = json.loads(Path(context.report_path).read_text()) if context.report_path else None
             canonical_path = output / (case['id'] + '.json')
             canonical_exists = canonical_path.is_file()
