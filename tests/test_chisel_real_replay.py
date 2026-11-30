@@ -108,6 +108,13 @@ def test_chisel_saved_sbt_command_replays_across_roots(tmp_path, monkeypatch):
     assert sbt_first["invocation_id"] == sbt_second["invocation_id"]
     assert sbt_second["input_files"] == ["src/main/scala/CpuMain.scala", "build.sbt", "project/build.properties"]
     assert sbt_second["outcome"] == "success" and sbt_second["isolation_mode"] == "bubblewrap"
+    recipes = second["catalog_proposals"]["recipes"]
+    assert len(recipes) == 1
+    assert recipes[0]["language"] == "chisel"
+    assert recipes[0]["source_files"] == ["src/main/scala/CpuMain.scala"]
+    assert recipes[0]["argv"] == sbt_second["argv"]
+    assert recipes[0]["review_state"] == "reviewed"
+    assert recipes[0]["review_reference"] == "chisel-reviewed-sbt-mill-v1"
     assert first["provenance"]["source_digests"] == second["provenance"]["source_digests"]
     for path in sbt_second["input_files"]:
         assert second["provenance"]["source_digests"][path] == sha256((roots[1] / path).read_bytes()).hexdigest()

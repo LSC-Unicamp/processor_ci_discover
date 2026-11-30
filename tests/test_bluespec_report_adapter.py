@@ -104,6 +104,11 @@ def test_e2e_bluespec_branch_saved_report(tmp_path: Path):
     # Failed BSC attempt, successful BSC retry, then generated RTL lint.
     assert len(candidates[0]["invocations"]) == 3
     assert len(attempts) == 2
+    recipes = data["catalog_proposals"]["recipes"]
+    assert [recipe["argv"] for recipe in recipes] == attempts
+    assert all(recipe["source_files"] == ["ALU.bsv", "Top.bsv"] for recipe in recipes)
+    assert all(recipe["review_state"] == "reviewed" and
+               recipe["review_reference"] == "bluespec-reviewed-bsc-v1" for recipe in recipes)
 
     # First invocation is a failure, second is success
     assert candidates[0]["invocations"][0]["outcome"] == "failure"
@@ -160,3 +165,7 @@ def test_e2e_failed_bsc_keeps_inconclusive_report(tmp_path: Path, outcome):
     assert candidate["errors"]
     assert candidate["invocations"][0]["outcome"] == outcome
     assert candidate["invocations"][0]["exit_code"] is None
+    recipes = report["catalog_proposals"]["recipes"]
+    if outcome == "unavailable":
+        assert recipes and all(recipe["review_state"] == "unreviewed" and
+                               recipe["review_reference"] is None for recipe in recipes)

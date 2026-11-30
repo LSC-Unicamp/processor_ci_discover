@@ -73,6 +73,11 @@ def test_all_chisel_generator_attempts_fail_with_saved_report(
         "generator_commands": [["sbt", "runMain pkg.Bad"], ["sbt", "runMain pkg.Top"]],
         "generator_inputs": [["Top.scala"], ["Top.scala"]],
     }
+    recipes = report["catalog_proposals"]["recipes"]
+    assert [recipe["argv"] for recipe in recipes] == [["sbt", "runMain pkg.Bad"], ["sbt", "runMain pkg.Top"]]
+    assert all(recipe["source_files"] == ["Top.scala"] and
+               recipe["review_state"] == "unreviewed" and
+               recipe["review_reference"] is None for recipe in recipes)
     assert first_reason in candidate["errors"]
     assert "second App stopped" in candidate["errors"]
     assert not (output / "demo.json").exists()

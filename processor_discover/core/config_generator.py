@@ -443,6 +443,33 @@ def _verify_generated_lineage(repo_root, stage, source_files, generated_files,
     return lineage
 
 
+def _record_recipe_proposals(context, family, language, authored_sources, evidence,
+                             launched_argv, recipe_id):
+    """Project ordered branch evidence; only our bounded launches attest review."""
+    source_files = list(dict.fromkeys(authored_sources))
+    launch_index = 0
+    for item in evidence:
+        argv = item.get("argv")
+        if not isinstance(argv, list) or not argv or not all(isinstance(arg, str) for arg in argv):
+            continue
+        review_reference = None
+        # A manager record must match an actual invocation of this branch's
+        # Bubblewrap runner. Command spelling and exit status alone prove nothing.
+        for index in range(launch_index, len(launched_argv)):
+            launched, sandbox_started = launched_argv[index]
+            if argv == launched:
+                launch_index = index + 1
+                if sandbox_started and ((language == "chisel" and argv[0] in {"sbt", "mill"})
+                                        or (language == "bluespec" and argv[0] == "bsc")):
+                    review_reference = recipe_id
+                break
+        proposal = {"family": family, "language": language,
+                    "source_files": source_files, "argv": list(argv)}
+        if review_reference:
+            proposal["review_reference"] = review_reference
+        context.selection_recipes.append(proposal)
+
+
 def _build_bluespec_candidate_result(
     invocation_evidence: "List[Dict[str, Any]]",
     top_module: str,
@@ -2030,6 +2057,7 @@ def generate_processor_config(
         run_context.top_file_override = Path(top_file_override) if top_file_override else run_context.top_file_override
         run_context.dependency_target = dependency_target or run_context.dependency_target
     run_context.selected_projection = projection
+    run_context.selection_recipes = []
     run_context.selection_family = selection_family or run_context.selection_family
     run_context.selection_catalog = selection_catalog if selection_catalog is not None else run_context.selection_catalog
     # API-only audited source request. The read-only neutral resolver is called
@@ -2272,6 +2300,7 @@ def generate_processor_config(
     if extension == ".bsv":
         print_green("[LOG] Processando projeto Bluespec\n")
         invocation_evidence: List[Dict[str, Any]] = []
+        launched_recipes = []
         preparation_blocked = False
         lineage = None
         # BSC sees only a disposable writable checkout. Its argv still uses
@@ -2305,6 +2334,7 @@ def generate_processor_config(
                                 "output_limit_bytes": 1024 * 1024,
                                 "output_truncated": outcome == "output_limit",
                                 "isolation_mode": "bubblewrap" if result.sandbox_started else "blocked"}
+                    launched_recipes.append((list(argv), result.sandbox_started))
                     if outcome == "blocked":
                         evidence["reason"] = "sandbox start blocked or unconfirmed"
                     elif outcome == "resource_limit":
@@ -2397,6 +2427,11 @@ def generate_processor_config(
                 except (ValueError, OSError):
                     pass
 
+        authored_sources = [Path(name).relative_to(destination_path).as_posix()
+                            for name in find_bsv_files(destination_path)]
+        _record_recipe_proposals(run_context, selection_family or repo_name, "bluespec",
+                                 authored_sources, invocation_evidence, launched_recipes,
+                                 "bluespec-reviewed-bsc-v1")
         preparation_blocked = preparation_blocked or any(
             evid.get("isolation_mode") == "blocked" for evid in invocation_evidence)
 
@@ -2551,6 +2586,7 @@ def generate_processor_config(
     elif extension == ".scala":
         print_green("[LOG] Processando projeto Chisel\n")
         invocation_evidence: List[Dict[str, Any]] = []
+        launched_recipes = []
         artifact_error = None
         rejected_config = None
         lineage = None
@@ -2577,6 +2613,7 @@ def generate_processor_config(
                     argv, repo_root=Path(destination_path), config_root=protected_config,
                     scratch_root=stage, work_dir=Path(cwd),
                     timeout_seconds=max(float(timeout), 0.001), output_limit_bytes=1024 * 1024)
+                launched_recipes.append((list(argv), result.sandbox_started))
                 partial: Dict[str, Any] = {}
                 if result.outcome != "success" and result.sandbox_started:
                     _capture_staged_artifacts(stage, Path(destination_path), partial, (".v", ".sv"))
@@ -2684,6 +2721,11 @@ def generate_processor_config(
                 except (ValueError, OSError):
                     pass
 
+        authored_sources = [Path(name).relative_to(destination_path).as_posix()
+                            for name in find_scala_files(destination_path)]
+        _record_recipe_proposals(run_context, selection_family or repo_name, "chisel",
+                                 authored_sources, invocation_evidence, launched_recipes,
+                                 "chisel-reviewed-sbt-mill-v1")
         if not config:
             print_red("[ERROR] Failed to process Chisel project")
             # Isolation or artifact validation failure cannot revoke a prior
