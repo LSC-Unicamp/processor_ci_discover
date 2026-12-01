@@ -38,8 +38,13 @@ def test_pinned_ibex_and_old_cli(tmp_path, capsys):
     assert args is not None
 
 
-def test_unknown_major_and_unreviewed_profiles_leave_no_output(tmp_path):
+def test_unknown_major_and_unreviewed_profiles_leave_no_output(tmp_path, capsys):
     target = tmp_path / 'core.json'
+    assert main(['migrate', '--report', str(EVIDENCE), '--config', str(CONFIG),
+                 '--config-sha256', DIGEST, '--config-version', '2.0.0',
+                 '--output', str(target)]) == 13
+    assert json.loads(capsys.readouterr().out)['status'] == 'unsupported_version'
+    assert not target.exists()
     for version, digest, status in [('2.0.0', DIGEST, 'unsupported_version'),
                                     ('1.0.0', '0' * 64, 'unsupported_profile')]:
         with pytest.raises(MigrationError) as exc:
