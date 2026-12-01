@@ -145,7 +145,8 @@ def test_committed_receipt_exact_publish_and_refusals(tmp_path, monkeypatch):
     git("init", "-q")
     git("config", "user.email", "review@example.org")
     git("config", "user.name", "Review")
-    review = {"review_status": "reviewed", "comparison_status": "accepted",
+    review = {"gate": "CFG-02-all-consumer", "review_status": "reviewed",
+              "comparison_status": "accepted",
               "evidence_ref": "cfg02:comparison:1",
               "core_digest": job.raw["core_digest"],
               "report_reference": plan["report_reference"],
@@ -161,11 +162,18 @@ def test_committed_receipt_exact_publish_and_refusals(tmp_path, monkeypatch):
                "review_sha256": sha256(blob).hexdigest(), "review": review}
     output = tmp_path / "published" / "core.json"
     kwargs = {"effective_job": job, "receipt": receipt, "checkout": repo, "output_path": output}
+    with pytest.raises(ValueError, match="not been accepted"):
+        publish_curated_core(plan, **kwargs)
+    assert not output.exists()
+    monkeypatch.setattr("processor_discover.core.curated_publisher._ACCEPTED_CFG02_REVIEWS",
+                        frozenset({(receipt["review_commit"], receipt["review_path"],
+                                    receipt["review_sha256"])}))
     for changed in (
         {"receipt": None}, {"approved": True},
         {"receipt": receipt | {"review_commit": "0" * 40}},
         {"receipt": receipt | {"review": review | {"review_status": "unreviewed"}}},
         {"receipt": receipt | {"review": review | {"comparison_status": "failed"}}},
+        {"receipt": receipt | {"review": review | {"gate": "CFG-02-one-consumer"}}},
         {"receipt": receipt | {"review": review | {"core_digest": "0" * 64}}},
         {"receipt": receipt | {"review": review | {"report_reference": {}}}},
         {"receipt": receipt | {"review": review | {"effective_job_digest": "0" * 64}}},

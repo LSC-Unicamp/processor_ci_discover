@@ -2,11 +2,13 @@
 
 The receipt has ``review_commit`` and ``review_path`` locating a committed JSON
 blob, plus ``review_sha256`` and the blob's ``review`` object. The review object
-contains review_status="reviewed", comparison_status="accepted", evidence_ref,
+contains gate="CFG-02-all-consumer", review_status="reviewed",
+comparison_status="accepted", evidence_ref,
 core_digest, report_reference,
 effective_job_digest, source_revision, stage, consumer and profile. The profile
 is the effective job's frontend and frontend_version. The locator is accepted
-only when its commit is an ancestor of the supplied checkout's HEAD.
+only when its commit is an ancestor of the supplied checkout's HEAD and the
+exact commit/path/blob digest has been added to the reviewed receipt allowlist.
 """
 from __future__ import annotations
 
@@ -24,6 +26,9 @@ from .api import DiscoveryReport
 from .curated_core_draft import build_curated_core_draft
 
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
+# Main adds an exact tuple only after accepting the CFG-02 consumer review.
+# An arbitrary caller-created Git commit is not a publication authorization.
+_ACCEPTED_CFG02_REVIEWS: frozenset[tuple[str, str, str]] = frozenset()
 
 
 def _reference(path: str, digest: str) -> dict[str, str]:
@@ -181,7 +186,10 @@ def publish_curated_core(
             job.get("source_revision") != draft["source_revision"] or \
             job.get("rtl_files") != expected_sources["rtl_files"] or \
             job.get("source_files") != expected_sources["source_files"] or \
-            job.get("include_dirs") != expected_sources["include_dirs"]:
+            job.get("include_dirs") != expected_sources["include_dirs"] or \
+            job.get("vhdl_libraries") != expected_sources["vhdl_libraries"] or \
+            job.get("top") != plan["selected_projection"]["top_module"] or \
+            job.get("design") != plan["selected_projection"]:
         raise ValueError("CFG-02 effective job differs from preflight")
     commit, path, digest = (receipt.get(key) for key in
                             ("review_commit", "review_path", "review_sha256"))
@@ -189,6 +197,8 @@ def publish_curated_core(
             not isinstance(path, str) or not path or path.startswith("/") or \
             ".." in Path(path).parts or not isinstance(digest, str) or not _DIGEST.fullmatch(digest):
         raise ValueError("CFG-02 invalid review locator")
+    if (commit, path, digest) not in _ACCEPTED_CFG02_REVIEWS:
+        raise ValueError("CFG-02 review receipt has not been accepted for publication")
     root = Path(checkout)
     def git(*args: str) -> bytes:
         try:
@@ -205,7 +215,8 @@ def publish_curated_core(
         raise ValueError("CFG-02 invalid committed review") from exc
     review = receipt.get("review")
     expected_review = {
-        "review_status": "reviewed", "comparison_status": "accepted",
+        "gate": "CFG-02-all-consumer", "review_status": "reviewed",
+        "comparison_status": "accepted",
         "evidence_ref": review.get("evidence_ref") if isinstance(review, Mapping) else None,
         "core_digest": core_digest, "report_reference": plan["report_reference"],
         "effective_job_digest": effective_job.digest,
