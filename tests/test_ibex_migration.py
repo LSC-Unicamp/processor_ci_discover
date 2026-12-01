@@ -1,6 +1,9 @@
 """Focused opt-in migration and old CLI compatibility checks."""
 import hashlib
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -24,6 +27,7 @@ def test_pinned_ibex_and_old_cli(tmp_path, capsys):
     assert result['report_id'] == json.loads(EVIDENCE.read_text())['report_id']
     document = json.loads(target.read_text())
     load_core(document)
+    assert document['design'] == {'family': 'ibex', 'selected_values': {}}
     legacy = json.loads(CONFIG.read_text())
     assert resolve_core_sources(document, stage='normal')['rtl_files'] == legacy['files']
     assert resolve_core_sources(document, stage='simulation')['rtl_files'] == legacy['sim_files']
@@ -63,3 +67,31 @@ def test_tampered_report_and_config_fail_closed(tmp_path):
     with pytest.raises(MigrationError):
         migrate_core_config(EVIDENCE, altered_config, DIGEST, '1.0.0', target)
     assert not target.exists()
+
+
+def test_opt_in_neutral_dependency_does_not_break_old_cli(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    env = {**os.environ, 'PYTHONPATH': str(root), 'PYTHONNOUSERSITE': '1'}
+    help_run = subprocess.run([sys.executable, '-m', 'processor_discover.cli', '--help'],
+                              cwd=root, env=env, capture_output=True, text=True)
+    assert help_run.returncode == 0
+    assert '-u' in help_run.stdout
+    target = tmp_path / 'core.json'
+    migration = subprocess.run(
+        [sys.executable, '-m', 'processor_discover.cli', 'migrate',
+         '--report', str(EVIDENCE), '--config', str(CONFIG), '--config-sha256', DIGEST,
+         '--config-version', '1.0.0', '--output', str(target)],
+        cwd=root, env=env, capture_output=True, text=True,
+    )
+    assert migration.returncode == 11
+    assert json.loads(migration.stdout)['status'] == 'unavailable'
+    assert not target.exists()
+
+
+def test_migration_cannot_overwrite_flat_input(tmp_path):
+    flat = tmp_path / 'ibex.json'
+    original = CONFIG.read_bytes()
+    flat.write_bytes(original)
+    with pytest.raises(MigrationError, match='output must differ'):
+        migrate_core_config(EVIDENCE, flat, DIGEST, '1.0.0', flat)
+    assert flat.read_bytes() == original

@@ -8,8 +8,6 @@ import os
 from pathlib import Path
 import tempfile
 
-from processor_ci_configuration_contracts import load_core, load_legacy, resolve_core_sources
-
 _EVIDENCE = Path(__file__).resolve().parents[2] / 'docs/evidence/cfg02-ibex'
 _DIGEST = '4bd90ca5fcb2b824fa41ce89616d113f8dcf261daa4e0c873edca06c55b12216'
 _REPORT_ID = '977a7d8e6b45892926dce22c2b096da5a4e9c8af90451ded7bfb06c81cf3d88d'
@@ -31,6 +29,15 @@ def migrate_core_config(report_path: str | Path, config_path: str | Path,
         raise MigrationError('unsupported_version', f'unsupported core config version: {config_version}')
     if config_sha256 != _DIGEST:
         raise MigrationError('unsupported_profile', 'unreviewed config digest')
+    target = Path(output_path)
+    if target.resolve() in {Path(config_path).resolve(), Path(report_path).resolve()}:
+        raise MigrationError('invalid_evidence', 'migration output must differ from its inputs')
+    try:
+        from processor_ci_configuration_contracts import (
+            load_core, load_legacy, project_selected_values, resolve_core_sources,
+        )
+    except ImportError as exc:
+        raise MigrationError('unavailable', 'neutral configuration contracts are unavailable') from exc
     raw_bytes = Path(config_path).read_bytes()
     if hashlib.sha256(raw_bytes).hexdigest() != _DIGEST:
         raise MigrationError('invalid_evidence', 'config byte digest mismatch')
@@ -77,6 +84,14 @@ def migrate_core_config(report_path: str | Path, config_path: str | Path,
             or report['source_plan']['effective_files'] != simulation
             or report['source_plan']['ordered_include_dirs'] != raw['include_dirs']):
         raise MigrationError('invalid_evidence', 'legacy sources or report projection mismatch')
+    if raw.get('param_family') != 'ibex' or raw.get('parameters') != {}:
+        raise MigrationError('invalid_evidence', 'unreviewed selected values')
+    projection = project_selected_values(
+        family='ibex', selected_values=raw['parameters'],
+        catalog={'parameters': []}, original_top=raw['top_module'],
+    )
+    if projection['top_module'] != candidate['top_module'] or projection['bindings']:
+        raise MigrationError('invalid_evidence', 'selected-value projection differs')
     # Simulation is a strict subset with a reviewed order different from the base.
     source_sets = {'files': base, 'include_dirs': raw['include_dirs'], 'stages': {
         'simulation': {'exclude': [p for p in base if p not in simulation],
@@ -87,13 +102,13 @@ def migrate_core_config(report_path: str | Path, config_path: str | Path,
     document = {'kind': 'core-config', 'schema_version': '1.0.0',
                 'config_key': 'ibex', 'name': raw['name'], 'folder': raw['folder'],
                 'repository': raw['repository'], 'source_revision': _REVISION,
-                'source_sets': source_sets, 'elaboration': {'top': raw['top_module']}}
+                'source_sets': source_sets, 'elaboration': {'top': raw['top_module']},
+                'design': {'family': 'ibex', 'selected_values': raw['parameters']}}
     load_core(document, config_key='ibex')
     if (resolve_core_sources(document, stage='normal')['rtl_files'] != base
             or resolve_core_sources(document, stage='simulation')['rtl_files'] != simulation
             or resolve_core_sources(document, stage='simulation')['include_dirs'] != raw['include_dirs']):
         raise MigrationError('invalid_evidence', 'neutral resolution differs from legacy')
-    target = Path(output_path)
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=target.parent,
                                      prefix=f'.{target.name}.', delete=False) as handle:

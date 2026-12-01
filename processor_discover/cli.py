@@ -394,7 +394,11 @@ def main(argv: list[str] | None = None) -> int | None:
         except MigrationError as exc:
             print(json.dumps({"status": exc.status, "error": str(exc),
                               "report_path": migration_args.report}))
-            return EXIT_UNSUPPORTED_VERSION if exc.status == "unsupported_version" else EXIT_CANDIDATES_INPUT_ERROR
+            if exc.status == "unsupported_version":
+                return EXIT_UNSUPPORTED_VERSION
+            if exc.status == "unavailable":
+                return EXIT_BLOCKED
+            return EXIT_CANDIDATES_INPUT_ERROR
         except (OSError, ValueError, KeyError, TypeError) as exc:
             print(json.dumps({"status": "invalid_evidence", "error": str(exc),
                               "report_path": migration_args.report}))
