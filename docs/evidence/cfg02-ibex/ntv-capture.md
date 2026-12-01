@@ -1,0 +1,7 @@
+# CFG-02 ibex NTV capture
+
+Pinned `ibex.json` SHA-256 `4bd90ca5fcb2b824fa41ce89616d113f8dcf261daa4e0c873edca06c55b12216` and source revision `19592a1fc7ba7e85427906cd4d86b8356b91a45d` matched the local RV-Bench inputs. The machine-readable [capture](ntv-capture.json) records exact ordered files, top, config flags and paths.
+
+The live `bundle._native_vhdl_wrapper` returned `false`; `CoreConfig.all_files` selected the eight ordered `sim_files`. These match the accepted native 5A config-driven detection and selection at that stage. The NTV runner resolves `overlay/ibex/ntv` then `work/ibex/ntv`; neither exists. Direct `discover_bundle_files` raised `FileNotFoundError: ntv directory not found in overlay/ibex/ntv or work/ibex/ntv`. The manifest requires a workspace bundle, so the runner's base `skip_reason` stops before NTV frontend invocation. Prepared Makefile, register map, normalized argv/cwd and execution outcome are unavailable; no prepared-job equality is asserted. A nested archival `work/_ubuntu_vm/inspect-lock158-root/work/ibex/ntv` is outside the current resolution paths.
+
+The local Python environments could import the bundle reader but could not import the NTV runner module because `elftools` is missing. Runner gate wording is therefore traced from current source; the bundle discovery error and config selections were executed. No NTV execution, installation or consumer edit was made.

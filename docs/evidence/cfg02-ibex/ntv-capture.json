@@ -1,0 +1,60 @@
+{
+  "schema": "cfg02-ibex-ntv-capture/v1",
+  "config_path": "/home/gabcro/Code/Processor_CI/RV-Bench/config/cores/ibex.json",
+  "config_sha256": "4bd90ca5fcb2b824fa41ce89616d113f8dcf261daa4e0c873edca06c55b12216",
+  "source_revision": "19592a1fc7ba7e85427906cd4d86b8356b91a45d",
+  "source_path": "/home/gabcro/Code/Processor_CI/RV-Bench/cores/ibex",
+  "boundary": "RV-Bench runner resolve_dir -> NtvExternalTool.skip_reason -> bundle.discover_bundle_files",
+  "current_bundle": {
+    "overlay_path": "/home/gabcro/Code/Processor_CI/RV-Bench/overlay/ibex/ntv",
+    "work_path": "/home/gabcro/Code/Processor_CI/RV-Bench/work/ibex/ntv",
+    "overlay_exists": false,
+    "work_exists": false,
+    "resolved": null,
+    "discover_result": "FileNotFoundError: ntv directory not found in overlay/ibex/ntv or work/ibex/ntv",
+    "runner_gate": "requires_workspace_bundle=true; base Tool.skip_reason returns no ntv bundle in overlay/ or work/"
+  },
+  "selection": {
+    "native_vhdl_wrapper": false,
+    "all_files": [
+      "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+      "vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+      "vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+      "vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+      "vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+      "rtl/ibex_pkg.sv",
+      "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+      "rtl/ibex_top.sv"
+    ],
+    "top_module": "ibex_top",
+    "include_dirs": [
+      "rtl",
+      "vendor/lowrisc_ip/ip/prim_generic/rtl",
+      "vendor/lowrisc_ip/ip/prim/rtl",
+      "vendor/lowrisc_ip/ip/prim_xilinx/rtl",
+      "vendor/lowrisc_ip/dv/sv/dv_utils"
+    ],
+    "extra_flags": [],
+    "simulation_extra_flags": [
+      "-DPIPELINED_WISHBONE"
+    ],
+    "language_version": "1800-2023",
+    "parameters": {},
+    "generic_map": null,
+    "two_memory": true,
+    "prefer_sim_files": null
+  },
+  "frontend": {
+    "argv": null,
+    "cwd": null,
+    "outcome": "not invoked: missing prepared NTV bundle",
+    "makefile": null,
+    "register_file": null,
+    "manual_flags": null
+  },
+  "comparison_to_accepted_5a": {
+    "native_vhdl_detection": "same false at config-driven detection stage",
+    "coreconfig_all_files": "same eight ordered sim_files at selection stage",
+    "prepared_bundle_and_frontend": "unavailable; no equality claim"
+  }
+}
