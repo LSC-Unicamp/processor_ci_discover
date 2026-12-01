@@ -1,0 +1,98 @@
+"""DIS-D detached publication preflight. No production writer lives in this module.
+
+CFG-02 publication awaits the reviewed neutral effective-job API and all-consumer
+comparison. This module owns only a read-only plan; the neutral package owns the
+schema, source resolver and selected-value projection.
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+from hashlib import sha256
+import json
+import re
+from typing import Any, Mapping
+
+from .api import DiscoveryReport
+from .curated_core_draft import build_curated_core_draft
+
+_DIGEST = re.compile(r"[0-9a-f]{64}\Z")
+
+
+def _reference(path: str, digest: str) -> dict[str, str]:
+    if not isinstance(path, str) or not path or not isinstance(digest, str) or not _DIGEST.fullmatch(digest):
+        raise ValueError("reference requires a path and SHA-256 digest")
+    return {"path": path, "sha256": digest}
+
+
+def preflight_curated_publication(
+    report: DiscoveryReport, *, report_path: str, saved_report_bytes: bytes,
+    catalog_path: str, catalog: Mapping[str, Any], catalog_sha256: str,
+    **draft_options: Any,
+) -> dict[str, Any]:
+    """Return a detached non-writing plan for one validated core-config/v1 draft.
+
+    The catalog digest is over compact sorted JSON of the existing catalog. The
+    report digest is over the exact supplied saved bytes. Both references stay
+    outside the authored core document. A plan never authorizes publication.
+    """
+    from processor_ci_configuration_contracts import (
+        load_core, project_selected_values, resolve_core_sources,
+    )
+
+    if not isinstance(report, DiscoveryReport):
+        raise ValueError("actual DiscoveryReport required")
+    if not isinstance(saved_report_bytes, bytes):
+        raise ValueError("saved report bytes required")
+    snapshot = report.to_dict()
+    try:
+        saved = json.loads(saved_report_bytes)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("invalid saved report") from exc
+    if saved != snapshot:
+        raise ValueError("saved report differs from actual report")
+    if not isinstance(catalog, Mapping):
+        raise ValueError("existing family catalog required")
+    catalog_copy = deepcopy(dict(catalog))
+    catalog_digest = sha256(json.dumps(catalog_copy, sort_keys=True, separators=(",", ":"),
+                                       ensure_ascii=False, allow_nan=False).encode()).hexdigest()
+    catalog_ref = _reference(catalog_path, catalog_sha256)
+    if catalog_digest != catalog_sha256:
+        raise ValueError("catalog digest differs from supplied catalog")
+    report_ref = _reference(report_path, sha256(saved_report_bytes).hexdigest())
+    result = build_curated_core_draft(report, catalog=catalog_copy, **draft_options)
+    draft = result["draft"]
+    candidate = snapshot["successful_candidate"]
+    proposed = candidate["source_sets"]
+    normal = resolve_core_sources(draft, stage="normal")
+    simulation = resolve_core_sources(draft, stage="simulation")
+    if normal["rtl_files"] != proposed["files"] or normal["source_files"] != proposed["source_files"]:
+        raise ValueError("base or authored source roles differ from report")
+    if simulation["rtl_files"] != proposed["simulation"]["effective_files"]:
+        raise ValueError("simulation order differs from report")
+    if normal["include_dirs"] != candidate["include_dirs"]:
+        raise ValueError("include directories differ from report")
+    selected = draft["design"]["selected_values"]
+    projection = project_selected_values(family=draft["design"]["family"],
+                                         selected_values=selected, catalog=catalog_copy,
+                                         original_top=candidate["top_module"])
+    if selected:
+        observed = candidate.get("build_context", {}).get("selected_binding")
+        if not isinstance(observed, dict) or any(observed.get(key) != projection[key]
+                for key in ("top_module", "verilog_params", "vhdl_generics", "generator_inputs")):
+            raise ValueError("selected binding differs from actual candidate")
+    load_core(draft, config_key=draft["config_key"])
+    return {
+        "status": "preflight_only", "publication_allowed": False,
+        "deferred_gate": "reviewed neutral effective-job result and CFG-02 all-consumer comparison",
+        "core_draft": deepcopy(draft), "attribution": deepcopy(result["attribution"]),
+        "catalog_reference": {**catalog_ref, "family": draft["design"]["family"]},
+        "report_reference": {**report_ref, "report_id": result["report_id"],
+                             "candidate_id": result["candidate_id"]},
+        "source_projection": {"normal": normal, "simulation": simulation},
+        "selected_projection": projection,
+    }
+
+
+def publish_curated_core(*_args: Any, **_kwargs: Any) -> None:
+    """Fail closed until the reviewed neutral effective-job gate is wired."""
+    raise RuntimeError("DIS-D publication requires reviewed neutral effective-job and CFG-02 gate")
