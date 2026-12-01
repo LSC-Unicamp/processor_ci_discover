@@ -1,0 +1,1409 @@
+{
+    "report_schema_version": "1.0",
+    "report_kind": "discovery",
+    "producer": "processor_discover",
+    "producer_version": "dev",
+    "final_status": "success",
+    "source_revision": "19592a1fc7ba7e85427906cd4d86b8356b91a45d",
+    "source_dirty": false,
+    "core_input_digest": "4bd90ca5fcb2b824fa41ce89616d113f8dcf261daa4e0c873edca06c55b12216",
+    "tool_versions": {
+        "verilator": "Verilator 5.054 2026-11-01 rev v5.054",
+        "ghdl": "GHDL 6.0.0 (tarball) [Dunoon edition]"
+    },
+    "artifact_references": [],
+    "repo_name": "ibex",
+    "repository_url": "https://github.com/lowRISC/ibex",
+    "schema_version": "2.0",
+    "candidates": [
+        {
+            "top_module": "ibex_top",
+            "top_file": "rtl/ibex_top.sv",
+            "roles": [
+                "requested"
+            ],
+            "heuristic_rank": 0,
+            "status": "compilation_success",
+            "validation_level": "lint",
+            "files": [
+                "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+                "rtl/ibex_pkg.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+                "rtl/ibex_top.sv"
+            ],
+            "source_sets": {
+                "status": "proposed",
+                "files": [
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+                    "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+                    "rtl/ibex_pkg.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_22_16_dec.sv",
+                    "rtl/ibex_fetch_fifo.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_enc.sv",
+                    "rtl/ibex_compressed_decoder.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_22_16_enc.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_check.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_39_32_dec.sv",
+                    "rtl/ibex_csr.sv",
+                    "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_clock_gating.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_28_22_dec.sv",
+                    "rtl/ibex_controller.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_39_32_dec.sv",
+                    "rtl/ibex_multdiv_fast.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_prince.sv",
+                    "rtl/ibex_alu.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_28_22_enc.sv",
+                    "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_22_16_enc.sv",
+                    "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_clock_mux2.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_lfsr.sv",
+                    "rtl/ibex_dummy_instr.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_22_16_dec.sv",
+                    "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_flop.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_count.sv",
+                    "rtl/ibex_branch_predict.sv",
+                    "rtl/ibex_pmp.sv",
+                    "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_and2.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_mux.sv",
+                    "rtl/ibex_decoder.sv",
+                    "rtl/ibex_counter.sv",
+                    "rtl/ibex_id_stage.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_subst_perm.sv",
+                    "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_buf.sv",
+                    "rtl/ibex_register_file_fpga.sv",
+                    "rtl/ibex_register_file_ff.sv",
+                    "rtl/ibex_register_file_latch.sv",
+                    "rtl/ibex_cs_registers.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_39_32_enc.sv",
+                    "rtl/ibex_icache.sv",
+                    "rtl/ibex_prefetch_buffer.sv",
+                    "rtl/ibex_if_stage.sv",
+                    "rtl/ibex_multdiv_slow.sv",
+                    "rtl/ibex_ex_block.sv",
+                    "rtl/ibex_load_store_unit.sv",
+                    "rtl/ibex_wb_stage.sv",
+                    "rtl/ibex_core.sv",
+                    "rtl/ibex_lockstep.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_39_32_enc.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_adv.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_scr.sv",
+                    "rtl/ibex_top.sv"
+                ],
+                "source_files": [],
+                "simulation": {
+                    "exclude": [
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_22_16_dec.sv",
+                        "rtl/ibex_fetch_fifo.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_enc.sv",
+                        "rtl/ibex_compressed_decoder.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_22_16_enc.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_check.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_39_32_dec.sv",
+                        "rtl/ibex_csr.sv",
+                        "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_clock_gating.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_28_22_dec.sv",
+                        "rtl/ibex_controller.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_39_32_dec.sv",
+                        "rtl/ibex_multdiv_fast.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_prince.sv",
+                        "rtl/ibex_alu.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_28_22_enc.sv",
+                        "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_22_16_enc.sv",
+                        "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_clock_mux2.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_lfsr.sv",
+                        "rtl/ibex_dummy_instr.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_22_16_dec.sv",
+                        "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_flop.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_count.sv",
+                        "rtl/ibex_branch_predict.sv",
+                        "rtl/ibex_pmp.sv",
+                        "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_and2.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_mux.sv",
+                        "rtl/ibex_decoder.sv",
+                        "rtl/ibex_counter.sv",
+                        "rtl/ibex_id_stage.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_subst_perm.sv",
+                        "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_buf.sv",
+                        "rtl/ibex_register_file_fpga.sv",
+                        "rtl/ibex_register_file_ff.sv",
+                        "rtl/ibex_register_file_latch.sv",
+                        "rtl/ibex_cs_registers.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_39_32_enc.sv",
+                        "rtl/ibex_icache.sv",
+                        "rtl/ibex_prefetch_buffer.sv",
+                        "rtl/ibex_if_stage.sv",
+                        "rtl/ibex_multdiv_slow.sv",
+                        "rtl/ibex_ex_block.sv",
+                        "rtl/ibex_load_store_unit.sv",
+                        "rtl/ibex_wb_stage.sv",
+                        "rtl/ibex_core.sv",
+                        "rtl/ibex_lockstep.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_39_32_enc.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_adv.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_scr.sv"
+                    ],
+                    "include": [],
+                    "effective_files": [
+                        "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+                        "rtl/ibex_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+                        "rtl/ibex_top.sv"
+                    ],
+                    "ordered_override": {
+                        "files": [
+                            "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+                            "vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+                            "vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+                            "vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+                            "vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+                            "rtl/ibex_pkg.sv",
+                            "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+                            "rtl/ibex_top.sv"
+                        ],
+                        "reason": "Reviewed legacy simulation source order differs from base order",
+                        "evidence_ref": "coordination/cfg02-legacy-baseline-v1.json#cases/ibex",
+                        "review_target": "CFG-02 ibex simulation source selection"
+                    }
+                },
+                "file_languages": [
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_pkg.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_22_16_dec.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_fetch_fifo.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_enc.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_compressed_decoder.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_22_16_enc.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_check.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_39_32_dec.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_csr.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_clock_gating.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_28_22_dec.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_controller.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_39_32_dec.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_multdiv_fast.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_prince.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_alu.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_28_22_enc.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_22_16_enc.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_clock_mux2.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_lfsr.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_dummy_instr.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_22_16_dec.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_flop.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_count.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_branch_predict.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_pmp.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_and2.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_mux.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_decoder.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_counter.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_id_stage.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_subst_perm.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_buf.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_register_file_fpga.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_register_file_ff.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_register_file_latch.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_cs_registers.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_39_32_enc.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_icache.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_prefetch_buffer.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_if_stage.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_multdiv_slow.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_ex_block.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_load_store_unit.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_wb_stage.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_core.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_lockstep.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_39_32_enc.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_adv.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_scr.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    },
+                    {
+                        "path": "rtl/ibex_top.sv",
+                        "language": "systemverilog",
+                        "library": null
+                    }
+                ],
+                "vhdl": {
+                    "default_library": null,
+                    "library_overrides": {}
+                },
+                "errors": [],
+                "publication_gate": "CFG-02 effective-job comparison"
+            },
+            "include_dirs": [
+                "rtl",
+                "vendor/lowrisc_ip/ip/prim_generic/rtl",
+                "vendor/lowrisc_ip/ip/prim/rtl",
+                "vendor/lowrisc_ip/ip/prim_xilinx/rtl",
+                "vendor/lowrisc_ip/dv/sv/dv_utils"
+            ],
+            "extra_flags": [],
+            "parameters": {},
+            "build_context": {
+                "requested_stage": "simulation",
+                "legacy_config_path": "/home/gabcro/Code/Processor_CI/RV-Bench/config/cores/ibex.json",
+                "legacy_config_sha256": "4bd90ca5fcb2b824fa41ce89616d113f8dcf261daa4e0c873edca06c55b12216",
+                "legacy_canonical_digest": "6c38a359443709610de9a9f6ac1f4ea1e2a282b4e70cdeda8f388196588ab40a",
+                "source_revision": "19592a1fc7ba7e85427906cd4d86b8356b91a45d",
+                "comparison_profile": "rv_bench_rtl_validation",
+                "field_states": {
+                    "sim_files": "present",
+                    "source_files": "omitted",
+                    "include_dirs": "present",
+                    "extra_flags": "present",
+                    "simulation_extra_flags": "present",
+                    "parameters": "present",
+                    "generic_map": "omitted"
+                }
+            },
+            "compile_command": [
+                "verilator",
+                "--lint-only",
+                "-Wall",
+                "--no-timing",
+                "-Wno-PROCASSWIRE",
+                "--relative-includes",
+                "-DEN_EXCEPT",
+                "-DEN_RVZICSR",
+                "--language",
+                "1800-2023",
+                "--sv",
+                "-Irtl",
+                "-Ivendor/lowrisc_ip/ip/prim_generic/rtl",
+                "-Ivendor/lowrisc_ip/ip/prim/rtl",
+                "-Ivendor/lowrisc_ip/ip/prim_xilinx/rtl",
+                "-Ivendor/lowrisc_ip/dv/sv/dv_utils",
+                "-Wno-lint",
+                "-Wno-fatal",
+                "-Wno-style",
+                "-Wno-UNOPTFLAT",
+                "-Wno-UNDRIVEN",
+                "-Wno-UNUSED",
+                "-Wno-TIMESCALEMOD",
+                "-Wno-PROTECTED",
+                "-Wno-MODDUP",
+                "-Wno-REDEFMACRO",
+                "-Wno-BLKANDNBLK",
+                "-Wno-SYMRSVDWORD",
+                "-Wno-STMTDLY",
+                "-Wno-SELRANGE",
+                "--top-module",
+                "ibex_top",
+                "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+                "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+                "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+                "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+                "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+                "/tmp/discover-cfg02-ibex-profile-source-4242/rtl/ibex_pkg.sv",
+                "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+                "/tmp/discover-cfg02-ibex-profile-source-4242/rtl/ibex_top.sv"
+            ],
+            "exit_code": 0,
+            "errors": [
+                "Compilation succeeded"
+            ],
+            "log_file": null,
+            "invocations": [
+                {
+                    "command": "verilator",
+                    "argv": [
+                        "verilator",
+                        "--lint-only",
+                        "-Wall",
+                        "--no-timing",
+                        "-Wno-PROCASSWIRE",
+                        "--relative-includes",
+                        "-DEN_EXCEPT",
+                        "-DEN_RVZICSR",
+                        "--language",
+                        "1800-2023",
+                        "--sv",
+                        "-Irtl",
+                        "-Ivendor/lowrisc_ip/ip/prim_generic/rtl",
+                        "-Ivendor/lowrisc_ip/ip/prim/rtl",
+                        "-Ivendor/lowrisc_ip/ip/prim_xilinx/rtl",
+                        "-Ivendor/lowrisc_ip/dv/sv/dv_utils",
+                        "-Wno-lint",
+                        "-Wno-fatal",
+                        "-Wno-style",
+                        "-Wno-UNOPTFLAT",
+                        "-Wno-UNDRIVEN",
+                        "-Wno-UNUSED",
+                        "-Wno-TIMESCALEMOD",
+                        "-Wno-PROTECTED",
+                        "-Wno-MODDUP",
+                        "-Wno-REDEFMACRO",
+                        "-Wno-BLKANDNBLK",
+                        "-Wno-SYMRSVDWORD",
+                        "-Wno-STMTDLY",
+                        "-Wno-SELRANGE",
+                        "--top-module",
+                        "ibex_top",
+                        "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+                        "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+                        "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+                        "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+                        "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+                        "/tmp/discover-cfg02-ibex-profile-source-4242/rtl/ibex_pkg.sv",
+                        "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+                        "/tmp/discover-cfg02-ibex-profile-source-4242/rtl/ibex_top.sv"
+                    ],
+                    "replay_argv": [
+                        "verilator",
+                        "--lint-only",
+                        "-Wall",
+                        "--no-timing",
+                        "-Wno-PROCASSWIRE",
+                        "--relative-includes",
+                        "-DEN_EXCEPT",
+                        "-DEN_RVZICSR",
+                        "--language",
+                        "1800-2023",
+                        "--sv",
+                        "-Irtl",
+                        "-Ivendor/lowrisc_ip/ip/prim_generic/rtl",
+                        "-Ivendor/lowrisc_ip/ip/prim/rtl",
+                        "-Ivendor/lowrisc_ip/ip/prim_xilinx/rtl",
+                        "-Ivendor/lowrisc_ip/dv/sv/dv_utils",
+                        "-Wno-lint",
+                        "-Wno-fatal",
+                        "-Wno-style",
+                        "-Wno-UNOPTFLAT",
+                        "-Wno-UNDRIVEN",
+                        "-Wno-UNUSED",
+                        "-Wno-TIMESCALEMOD",
+                        "-Wno-PROTECTED",
+                        "-Wno-MODDUP",
+                        "-Wno-REDEFMACRO",
+                        "-Wno-BLKANDNBLK",
+                        "-Wno-SYMRSVDWORD",
+                        "-Wno-STMTDLY",
+                        "-Wno-SELRANGE",
+                        "--top-module",
+                        "ibex_top",
+                        "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+                        "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+                        "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+                        "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+                        "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+                        "/tmp/discover-cfg02-ibex-profile-source-4242/rtl/ibex_pkg.sv",
+                        "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+                        "/tmp/discover-cfg02-ibex-profile-source-4242/rtl/ibex_top.sv"
+                    ],
+                    "input_files": [
+                        "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+                        "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+                        "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+                        "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+                        "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+                        "/tmp/discover-cfg02-ibex-profile-source-4242/rtl/ibex_pkg.sv",
+                        "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+                        "/tmp/discover-cfg02-ibex-profile-source-4242/rtl/ibex_top.sv"
+                    ],
+                    "source_files": [
+                        "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+                        "rtl/ibex_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+                        "rtl/ibex_top.sv"
+                    ],
+                    "include_dirs": [
+                        "rtl",
+                        "vendor/lowrisc_ip/ip/prim_generic/rtl",
+                        "vendor/lowrisc_ip/ip/prim/rtl",
+                        "vendor/lowrisc_ip/ip/prim_xilinx/rtl",
+                        "vendor/lowrisc_ip/dv/sv/dv_utils"
+                    ],
+                    "raw_log": "- V e r i l a t i o n   R e p o r t: Verilator 5.054 2026-11-01 rev v5.054\n- Verilator: Built from 1.426 MB sources in 60 modules, into 1.258 MB in 4 C++ files needing 0.000 MB\n- Verilator: Walltime 0.255 s (elab=0.070, cvt=0.105, bld=0.000); cpu 0.241 s on 1 threads; allocated 56.480 MB\n",
+                    "exit_code": 0,
+                    "outcome": "success",
+                    "reason": "Compilation succeeded",
+                    "invocation_id": "6daa46ec6ddaf344edb1150dfd1c8fb835b5d1b9a03a80b750800f50cf52b9c7",
+                    "replay_fingerprint": "0f357a4ec0d6bf5e11d0699ad5ae0df56f4924109c72932faaa12ae136cab4f1",
+                    "invocation_index": 1,
+                    "output_truncated": false,
+                    "output_bytes_seen": 289,
+                    "output_limit_bytes": 1048576,
+                    "cwd": "/tmp/discover-cfg02-ibex-profile-source-4242",
+                    "cleanup_limitation": null
+                }
+            ],
+            "candidate_id": "4232691c276d4f86505a9edaf7d22911e312dc7e3529584e3b9d13714a9c81d1",
+            "repo_root": "/tmp/discover-cfg02-ibex-profile-source-4242",
+            "diagnostics": []
+        }
+    ],
+    "ranking": [],
+    "successful_candidate": {
+        "top_module": "ibex_top",
+        "top_file": "rtl/ibex_top.sv",
+        "roles": [
+            "requested"
+        ],
+        "heuristic_rank": 0,
+        "status": "compilation_success",
+        "validation_level": "lint",
+        "files": [
+            "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+            "vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+            "vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+            "vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+            "vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+            "rtl/ibex_pkg.sv",
+            "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+            "rtl/ibex_top.sv"
+        ],
+        "source_sets": {
+            "status": "proposed",
+            "files": [
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+                "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+                "rtl/ibex_pkg.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_22_16_dec.sv",
+                "rtl/ibex_fetch_fifo.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_enc.sv",
+                "rtl/ibex_compressed_decoder.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_22_16_enc.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_check.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_39_32_dec.sv",
+                "rtl/ibex_csr.sv",
+                "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_clock_gating.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_28_22_dec.sv",
+                "rtl/ibex_controller.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_39_32_dec.sv",
+                "rtl/ibex_multdiv_fast.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_prince.sv",
+                "rtl/ibex_alu.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_28_22_enc.sv",
+                "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_22_16_enc.sv",
+                "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_clock_mux2.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_lfsr.sv",
+                "rtl/ibex_dummy_instr.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_22_16_dec.sv",
+                "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_flop.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_count.sv",
+                "rtl/ibex_branch_predict.sv",
+                "rtl/ibex_pmp.sv",
+                "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_and2.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_mux.sv",
+                "rtl/ibex_decoder.sv",
+                "rtl/ibex_counter.sv",
+                "rtl/ibex_id_stage.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_subst_perm.sv",
+                "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_buf.sv",
+                "rtl/ibex_register_file_fpga.sv",
+                "rtl/ibex_register_file_ff.sv",
+                "rtl/ibex_register_file_latch.sv",
+                "rtl/ibex_cs_registers.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_39_32_enc.sv",
+                "rtl/ibex_icache.sv",
+                "rtl/ibex_prefetch_buffer.sv",
+                "rtl/ibex_if_stage.sv",
+                "rtl/ibex_multdiv_slow.sv",
+                "rtl/ibex_ex_block.sv",
+                "rtl/ibex_load_store_unit.sv",
+                "rtl/ibex_wb_stage.sv",
+                "rtl/ibex_core.sv",
+                "rtl/ibex_lockstep.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_39_32_enc.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_adv.sv",
+                "vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_scr.sv",
+                "rtl/ibex_top.sv"
+            ],
+            "source_files": [],
+            "simulation": {
+                "exclude": [
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_22_16_dec.sv",
+                    "rtl/ibex_fetch_fifo.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_enc.sv",
+                    "rtl/ibex_compressed_decoder.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_22_16_enc.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_check.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_39_32_dec.sv",
+                    "rtl/ibex_csr.sv",
+                    "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_clock_gating.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_28_22_dec.sv",
+                    "rtl/ibex_controller.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_39_32_dec.sv",
+                    "rtl/ibex_multdiv_fast.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_prince.sv",
+                    "rtl/ibex_alu.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_28_22_enc.sv",
+                    "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_22_16_enc.sv",
+                    "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_clock_mux2.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_lfsr.sv",
+                    "rtl/ibex_dummy_instr.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_22_16_dec.sv",
+                    "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_flop.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_count.sv",
+                    "rtl/ibex_branch_predict.sv",
+                    "rtl/ibex_pmp.sv",
+                    "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_and2.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_mux.sv",
+                    "rtl/ibex_decoder.sv",
+                    "rtl/ibex_counter.sv",
+                    "rtl/ibex_id_stage.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_subst_perm.sv",
+                    "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_buf.sv",
+                    "rtl/ibex_register_file_fpga.sv",
+                    "rtl/ibex_register_file_ff.sv",
+                    "rtl/ibex_register_file_latch.sv",
+                    "rtl/ibex_cs_registers.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_39_32_enc.sv",
+                    "rtl/ibex_icache.sv",
+                    "rtl/ibex_prefetch_buffer.sv",
+                    "rtl/ibex_if_stage.sv",
+                    "rtl/ibex_multdiv_slow.sv",
+                    "rtl/ibex_ex_block.sv",
+                    "rtl/ibex_load_store_unit.sv",
+                    "rtl/ibex_wb_stage.sv",
+                    "rtl/ibex_core.sv",
+                    "rtl/ibex_lockstep.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_39_32_enc.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_adv.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_scr.sv"
+                ],
+                "include": [],
+                "effective_files": [
+                    "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+                    "rtl/ibex_pkg.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+                    "rtl/ibex_top.sv"
+                ],
+                "ordered_override": {
+                    "files": [
+                        "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+                        "rtl/ibex_pkg.sv",
+                        "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+                        "rtl/ibex_top.sv"
+                    ],
+                    "reason": "Reviewed legacy simulation source order differs from base order",
+                    "evidence_ref": "coordination/cfg02-legacy-baseline-v1.json#cases/ibex",
+                    "review_target": "CFG-02 ibex simulation source selection"
+                }
+            },
+            "file_languages": [
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "rtl/ibex_pkg.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_22_16_dec.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "rtl/ibex_fetch_fifo.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_enc.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "rtl/ibex_compressed_decoder.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_22_16_enc.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_check.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_39_32_dec.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "rtl/ibex_csr.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_clock_gating.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_28_22_dec.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "rtl/ibex_controller.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_39_32_dec.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "rtl/ibex_multdiv_fast.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_prince.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "rtl/ibex_alu.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_28_22_enc.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_22_16_enc.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_clock_mux2.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_lfsr.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "rtl/ibex_dummy_instr.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_22_16_dec.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_flop.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_count.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "rtl/ibex_branch_predict.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "rtl/ibex_pmp.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_and2.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_onehot_mux.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "rtl/ibex_decoder.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "rtl/ibex_counter.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "rtl/ibex_id_stage.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_subst_perm.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_buf.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "rtl/ibex_register_file_fpga.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "rtl/ibex_register_file_ff.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "rtl/ibex_register_file_latch.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "rtl/ibex_cs_registers.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_39_32_enc.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "rtl/ibex_icache.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "rtl/ibex_prefetch_buffer.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "rtl/ibex_if_stage.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "rtl/ibex_multdiv_slow.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "rtl/ibex_ex_block.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "rtl/ibex_load_store_unit.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "rtl/ibex_wb_stage.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "rtl/ibex_core.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "rtl/ibex_lockstep.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_inv_hamming_39_32_enc.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_adv.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "vendor/lowrisc_ip/ip/prim/rtl/prim_ram_1p_scr.sv",
+                    "language": "systemverilog",
+                    "library": null
+                },
+                {
+                    "path": "rtl/ibex_top.sv",
+                    "language": "systemverilog",
+                    "library": null
+                }
+            ],
+            "vhdl": {
+                "default_library": null,
+                "library_overrides": {}
+            },
+            "errors": [],
+            "publication_gate": "CFG-02 effective-job comparison"
+        },
+        "include_dirs": [
+            "rtl",
+            "vendor/lowrisc_ip/ip/prim_generic/rtl",
+            "vendor/lowrisc_ip/ip/prim/rtl",
+            "vendor/lowrisc_ip/ip/prim_xilinx/rtl",
+            "vendor/lowrisc_ip/dv/sv/dv_utils"
+        ],
+        "extra_flags": [],
+        "parameters": {},
+        "build_context": {
+            "requested_stage": "simulation",
+            "legacy_config_path": "/home/gabcro/Code/Processor_CI/RV-Bench/config/cores/ibex.json",
+            "legacy_config_sha256": "4bd90ca5fcb2b824fa41ce89616d113f8dcf261daa4e0c873edca06c55b12216",
+            "legacy_canonical_digest": "6c38a359443709610de9a9f6ac1f4ea1e2a282b4e70cdeda8f388196588ab40a",
+            "source_revision": "19592a1fc7ba7e85427906cd4d86b8356b91a45d",
+            "comparison_profile": "rv_bench_rtl_validation",
+            "field_states": {
+                "sim_files": "present",
+                "source_files": "omitted",
+                "include_dirs": "present",
+                "extra_flags": "present",
+                "simulation_extra_flags": "present",
+                "parameters": "present",
+                "generic_map": "omitted"
+            }
+        },
+        "compile_command": [
+            "verilator",
+            "--lint-only",
+            "-Wall",
+            "--no-timing",
+            "-Wno-PROCASSWIRE",
+            "--relative-includes",
+            "-DEN_EXCEPT",
+            "-DEN_RVZICSR",
+            "--language",
+            "1800-2023",
+            "--sv",
+            "-Irtl",
+            "-Ivendor/lowrisc_ip/ip/prim_generic/rtl",
+            "-Ivendor/lowrisc_ip/ip/prim/rtl",
+            "-Ivendor/lowrisc_ip/ip/prim_xilinx/rtl",
+            "-Ivendor/lowrisc_ip/dv/sv/dv_utils",
+            "-Wno-lint",
+            "-Wno-fatal",
+            "-Wno-style",
+            "-Wno-UNOPTFLAT",
+            "-Wno-UNDRIVEN",
+            "-Wno-UNUSED",
+            "-Wno-TIMESCALEMOD",
+            "-Wno-PROTECTED",
+            "-Wno-MODDUP",
+            "-Wno-REDEFMACRO",
+            "-Wno-BLKANDNBLK",
+            "-Wno-SYMRSVDWORD",
+            "-Wno-STMTDLY",
+            "-Wno-SELRANGE",
+            "--top-module",
+            "ibex_top",
+            "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+            "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+            "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+            "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+            "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+            "/tmp/discover-cfg02-ibex-profile-source-4242/rtl/ibex_pkg.sv",
+            "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+            "/tmp/discover-cfg02-ibex-profile-source-4242/rtl/ibex_top.sv"
+        ],
+        "exit_code": 0,
+        "errors": [
+            "Compilation succeeded"
+        ],
+        "log_file": null,
+        "invocations": [
+            {
+                "command": "verilator",
+                "argv": [
+                    "verilator",
+                    "--lint-only",
+                    "-Wall",
+                    "--no-timing",
+                    "-Wno-PROCASSWIRE",
+                    "--relative-includes",
+                    "-DEN_EXCEPT",
+                    "-DEN_RVZICSR",
+                    "--language",
+                    "1800-2023",
+                    "--sv",
+                    "-Irtl",
+                    "-Ivendor/lowrisc_ip/ip/prim_generic/rtl",
+                    "-Ivendor/lowrisc_ip/ip/prim/rtl",
+                    "-Ivendor/lowrisc_ip/ip/prim_xilinx/rtl",
+                    "-Ivendor/lowrisc_ip/dv/sv/dv_utils",
+                    "-Wno-lint",
+                    "-Wno-fatal",
+                    "-Wno-style",
+                    "-Wno-UNOPTFLAT",
+                    "-Wno-UNDRIVEN",
+                    "-Wno-UNUSED",
+                    "-Wno-TIMESCALEMOD",
+                    "-Wno-PROTECTED",
+                    "-Wno-MODDUP",
+                    "-Wno-REDEFMACRO",
+                    "-Wno-BLKANDNBLK",
+                    "-Wno-SYMRSVDWORD",
+                    "-Wno-STMTDLY",
+                    "-Wno-SELRANGE",
+                    "--top-module",
+                    "ibex_top",
+                    "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+                    "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+                    "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+                    "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+                    "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+                    "/tmp/discover-cfg02-ibex-profile-source-4242/rtl/ibex_pkg.sv",
+                    "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+                    "/tmp/discover-cfg02-ibex-profile-source-4242/rtl/ibex_top.sv"
+                ],
+                "replay_argv": [
+                    "verilator",
+                    "--lint-only",
+                    "-Wall",
+                    "--no-timing",
+                    "-Wno-PROCASSWIRE",
+                    "--relative-includes",
+                    "-DEN_EXCEPT",
+                    "-DEN_RVZICSR",
+                    "--language",
+                    "1800-2023",
+                    "--sv",
+                    "-Irtl",
+                    "-Ivendor/lowrisc_ip/ip/prim_generic/rtl",
+                    "-Ivendor/lowrisc_ip/ip/prim/rtl",
+                    "-Ivendor/lowrisc_ip/ip/prim_xilinx/rtl",
+                    "-Ivendor/lowrisc_ip/dv/sv/dv_utils",
+                    "-Wno-lint",
+                    "-Wno-fatal",
+                    "-Wno-style",
+                    "-Wno-UNOPTFLAT",
+                    "-Wno-UNDRIVEN",
+                    "-Wno-UNUSED",
+                    "-Wno-TIMESCALEMOD",
+                    "-Wno-PROTECTED",
+                    "-Wno-MODDUP",
+                    "-Wno-REDEFMACRO",
+                    "-Wno-BLKANDNBLK",
+                    "-Wno-SYMRSVDWORD",
+                    "-Wno-STMTDLY",
+                    "-Wno-SELRANGE",
+                    "--top-module",
+                    "ibex_top",
+                    "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+                    "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+                    "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+                    "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+                    "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+                    "/tmp/discover-cfg02-ibex-profile-source-4242/rtl/ibex_pkg.sv",
+                    "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+                    "/tmp/discover-cfg02-ibex-profile-source-4242/rtl/ibex_top.sv"
+                ],
+                "input_files": [
+                    "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+                    "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+                    "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+                    "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+                    "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+                    "/tmp/discover-cfg02-ibex-profile-source-4242/rtl/ibex_pkg.sv",
+                    "/tmp/discover-cfg02-ibex-profile-source-4242/vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+                    "/tmp/discover-cfg02-ibex-profile-source-4242/rtl/ibex_top.sv"
+                ],
+                "source_files": [
+                    "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+                    "rtl/ibex_pkg.sv",
+                    "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+                    "rtl/ibex_top.sv"
+                ],
+                "include_dirs": [
+                    "rtl",
+                    "vendor/lowrisc_ip/ip/prim_generic/rtl",
+                    "vendor/lowrisc_ip/ip/prim/rtl",
+                    "vendor/lowrisc_ip/ip/prim_xilinx/rtl",
+                    "vendor/lowrisc_ip/dv/sv/dv_utils"
+                ],
+                "raw_log": "- V e r i l a t i o n   R e p o r t: Verilator 5.054 2026-11-01 rev v5.054\n- Verilator: Built from 1.426 MB sources in 60 modules, into 1.258 MB in 4 C++ files needing 0.000 MB\n- Verilator: Walltime 0.255 s (elab=0.070, cvt=0.105, bld=0.000); cpu 0.241 s on 1 threads; allocated 56.480 MB\n",
+                "exit_code": 0,
+                "outcome": "success",
+                "reason": "Compilation succeeded",
+                "invocation_id": "6daa46ec6ddaf344edb1150dfd1c8fb835b5d1b9a03a80b750800f50cf52b9c7",
+                "replay_fingerprint": "0f357a4ec0d6bf5e11d0699ad5ae0df56f4924109c72932faaa12ae136cab4f1",
+                "invocation_index": 1,
+                "output_truncated": false,
+                "output_bytes_seen": 289,
+                "output_limit_bytes": 1048576,
+                "cwd": "/tmp/discover-cfg02-ibex-profile-source-4242",
+                "cleanup_limitation": null
+            }
+        ],
+        "candidate_id": "4232691c276d4f86505a9edaf7d22911e312dc7e3529584e3b9d13714a9c81d1",
+        "repo_root": "/tmp/discover-cfg02-ibex-profile-source-4242",
+        "diagnostics": []
+    },
+    "output_json": null,
+    "provenance": {
+        "repository_revision": "19592a1fc7ba7e85427906cd4d86b8356b91a45d",
+        "repository_dirty": false,
+        "tool_versions": {
+            "verilator": "Verilator 5.054 2026-11-01 rev v5.054",
+            "ghdl": "GHDL 6.0.0 (tarball) [Dunoon edition]"
+        },
+        "discover_version": "dev",
+        "source_digests": {
+            "rtl/ibex_pkg.sv": "03d445cfa659f5872473dd04326a6777a729c76af2e9c64f99e1c166721c64fd",
+            "rtl/ibex_top.sv": "4ac2430fa4467bf9be66afc90465240c216f36d0158ec6d0f7064bb36d9a200e",
+            "vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv": "9cd66bdbc64020e3fe1f14a5baee30a93609b7887a9d21df7991929087b0973f",
+            "vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv": "8e465ed25b7d59f29faf0f315243a774cf0e50d178ec2068d8c71983cb2f18df",
+            "vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv": "11a2f1a16ddaf750d859c95e07fc48c54743fe6ad3b5c5eabe2e14a51d9fb1af",
+            "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv": "bcbd03333a30e7a1cb01195d1c40c7d0e736f91d9f73c2347ef5b0bd9dc3c82b",
+            "vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv": "f71235ef5b92eaa3d2ed5c676f76108082df93b8aae8f9baa816584d1d285208",
+            "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv": "c19507a6d8f38a0a8db0a01ed1bf26dd56eb03dc0e2638eba0cdbc8ce68b1bd8"
+        }
+    },
+    "preparation_invocations": [],
+    "stop_reason": "none",
+    "untried_candidates": [],
+    "manifest_selection": null,
+    "source_plan": {
+        "effective_files": [
+            "vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv",
+            "vendor/lowrisc_ip/ip/prim/rtl/prim_count_pkg.sv",
+            "vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv",
+            "vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv",
+            "vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv",
+            "rtl/ibex_pkg.sv",
+            "vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv",
+            "rtl/ibex_top.sv"
+        ],
+        "ordered_include_dirs": [
+            "rtl",
+            "vendor/lowrisc_ip/ip/prim_generic/rtl",
+            "vendor/lowrisc_ip/ip/prim/rtl",
+            "vendor/lowrisc_ip/ip/prim_xilinx/rtl",
+            "vendor/lowrisc_ip/dv/sv/dv_utils"
+        ],
+        "ordered_defines": [],
+        "edges": [],
+        "diagnostics": []
+    },
+    "generated_lineage": null,
+    "provenance_records": null,
+    "catalog_proposals": null,
+    "provisional_clues": null,
+    "source_sets": null,
+    "report_id": "977a7d8e6b45892926dce22c2b096da5a4e9c8af90451ded7bfb06c81cf3d88d",
+    "wrapper_handoff": {
+        "path": "handoff-4937d953fc7cf016ef3ca6a28718e4df63898f923d2140b776c0d8a5a3e6a72e.json",
+        "digest": "4937d953fc7cf016ef3ca6a28718e4df63898f923d2140b776c0d8a5a3e6a72e"
+    }
+}

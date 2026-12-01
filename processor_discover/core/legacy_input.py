@@ -11,6 +11,28 @@ from ..runners.verilator_runner import _build_verilator_cmd, _run
 
 _IBEX_CONFIG_SHA256 = '4bd90ca5fcb2b824fa41ce89616d113f8dcf261daa4e0c873edca06c55b12216'
 _IBEX_SOURCE_REVISION = '19592a1fc7ba7e85427906cd4d86b8356b91a45d'
+_RV_BENCH_PROFILE = 'rv_bench_rtl_validation'
+_RV_BENCH_WARNINGS = (
+    '-Wno-lint', '-Wno-fatal', '-Wno-style', '-Wno-UNOPTFLAT',
+    '-Wno-UNDRIVEN', '-Wno-UNUSED', '-Wno-TIMESCALEMOD', '-Wno-PROTECTED',
+    '-Wno-MODDUP', '-Wno-REDEFMACRO', '-Wno-BLKANDNBLK',
+    '-Wno-SYMRSVDWORD', '-Wno-STMTDLY', '-Wno-SELRANGE',
+)
+
+
+def _rv_bench_ibex_command(root, files, include_dirs, top, language, extra_flags):
+    """Pinned Ibex adapter for RV-Bench rtl_validation._validate_with_verilator."""
+    command = ['verilator', '--lint-only', '-Wall', '--no-timing',
+               '-Wno-PROCASSWIRE', '--relative-includes', '-DEN_EXCEPT',
+               '-DEN_RVZICSR', '--language', language]
+    if language.startswith('1800'):
+        command.append('--sv')
+    command.extend(f'-I{directory}' for directory in include_dirs)
+    command.extend(_RV_BENCH_WARNINGS)
+    command.extend(flag for flag in extra_flags if flag not in {'--build', '--lint-only'})
+    command.extend(['--top-module', top])
+    command.extend(str(root / file) for file in files)
+    return command
 
 
 def run_legacy_candidate(url, config_path, local_repo, request, context=None,
@@ -70,9 +92,19 @@ def run_legacy_candidate(url, config_path, local_repo, request, context=None,
     language = raw.get('language_version', '1800-2023')
     if language not in {'1800-2017', '1800-2023'}:
         raise ValueError('unsupported legacy language version')
-    argv = _build_verilator_cmd(str(root), selected['rtl_files'], selected['include_dirs'],
-                               top, language, flags, preserve_order=True)
-    if argv[-len(simulation):] != simulation:
+    profile = request.get('profile')
+    if profile not in (None, _RV_BENCH_PROFILE):
+        raise ValueError('unsupported legacy comparison profile')
+    if profile == _RV_BENCH_PROFILE:
+        flags = raw.get('extra_flags', [])
+        argv = _rv_bench_ibex_command(root, selected['rtl_files'],
+                                      selected['include_dirs'], top, language, flags)
+        expected_sources = [str(root / file) for file in simulation]
+    else:
+        argv = _build_verilator_cmd(str(root), selected['rtl_files'], selected['include_dirs'],
+                                   top, language, flags, preserve_order=True)
+        expected_sources = simulation
+    if argv[-len(simulation):] != expected_sources:
         raise ValueError('Verilator frontend changed reviewed source order')
     timeout = min(120, run_timeout) if run_timeout is not None else 120
     if context is not None:
@@ -92,7 +124,7 @@ def run_legacy_candidate(url, config_path, local_repo, request, context=None,
         files=simulation, include_dirs=selected['include_dirs'], extra_flags=flags,
         build_context={'requested_stage': 'simulation', 'legacy_config_path': str(config),
                        'legacy_config_sha256': digest, 'legacy_canonical_digest': legacy.core_digest,
-                       'source_revision': revision,
+                       'source_revision': revision, 'comparison_profile': profile,
                        'field_states': {key: legacy.field_state(key) for key in
                            ('sim_files', 'source_files', 'include_dirs', 'extra_flags',
                             'simulation_extra_flags', 'parameters', 'generic_map')}},
