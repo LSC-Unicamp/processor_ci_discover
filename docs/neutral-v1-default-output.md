@@ -124,6 +124,11 @@ accepted pinned ibex comparison report succeeds with `output_json: null`.
   `catalog_proposals`, `provisional_clues`, `generated_lineage` and
   `provenance_records` are optional or conditional, not complete per-core
   metadata inventories.
+- The report currently has no dedicated digest or immutable reference for the
+  newly written canonical neutral v1 JSON. The CLI result gives its path, but
+  the report's `report_id` and wrapper-handoff digest identify report evidence,
+  not the neutral core bytes. Cross-tool consumers must not treat those IDs
+  as a canonical-core integrity check.
 - Metadata and policy fields that are absent from the core—license,
   description, patches, submodule policy, build-tool/runtime choices, search
   paths and Inspector/Wrapper-specific settings—are not supplied by the
