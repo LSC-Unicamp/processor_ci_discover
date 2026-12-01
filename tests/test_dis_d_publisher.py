@@ -252,16 +252,30 @@ def test_dis04_scoped_ibex_receipt_and_atomic_roundtrip(tmp_path, monkeypatch):
               'profile': {'frontend': 'verilator', 'frontend_version': '5.054'}}
     blob = json.dumps(review, sort_keys=True).encode()
     (repo / 'review.json').write_bytes(blob)
-    git('add', 'review.json')
+    for name in ('profile-report.json', 'profile-comparison.json'):
+        evidence = repo / 'docs/evidence/cfg02-ibex' / name
+        evidence.parent.mkdir(parents=True, exist_ok=True)
+        evidence.write_bytes((root / 'docs/evidence/cfg02-ibex' / name).read_bytes())
+    git('add', 'review.json', 'docs/evidence/cfg02-ibex')
     git('commit', '-qm', 'review')
     receipt = {'review_commit': git('rev-parse', 'HEAD'), 'review_path': 'review.json',
                'review_sha256': sha256(blob).hexdigest(), 'review': review}
-    output = tmp_path / 'published/core-config/v1/ibex.json'
+    output = repo / 'published/core-config/v1/ibex.json'
     kwargs = {'effective_job': job, 'receipt': receipt, 'checkout': repo, 'output_path': output}
     with pytest.raises(ValueError, match='not been accepted'):
         publisher.publish_scoped_ibex_core(plan, **kwargs)
     monkeypatch.setattr(publisher, '_ACCEPTED_DIS04_IBEX_REVIEWS',
                         frozenset({(receipt['review_commit'], receipt['review_path'], receipt['review_sha256'])}))
+    with pytest.raises(ValueError, match='output must be'):
+        publisher.publish_scoped_ibex_core(plan, **(kwargs | {
+            'output_path': tmp_path / 'published/core-config/v1/ibex.json'}))
+    comparison_path = repo / 'docs/evidence/cfg02-ibex/profile-comparison.json'
+    comparison_bytes = comparison_path.read_bytes()
+    comparison_path.write_bytes(comparison_bytes + b' ')
+    with pytest.raises(ValueError, match='evidence digest mismatch'):
+        publisher.publish_scoped_ibex_core(plan, **kwargs)
+    comparison_path.write_bytes(comparison_bytes)
+    assert not output.exists()
     for changed in (
         {'review_status': 'unreviewed'}, {'comparison_status': 'unavailable'},
         {'core_digest': '0' * 64}, {'stage': 'normal'}, {'consumer': 'other'},
@@ -290,3 +304,4 @@ def test_dis04_scoped_ibex_receipt_and_atomic_roundtrip(tmp_path, monkeypatch):
     assert authored['source_sets'] == plan['core_draft']['source_sets']
     assert all(k not in authored for k in ('report_reference', 'catalog_reference', 'review_reference'))
     assert all(k in result for k in ('report_reference', 'catalog_reference', 'review_reference'))
+    assert sha256((rv / 'ibex.json').read_bytes()).hexdigest() == publisher._DIS04_LEGACY_SHA256

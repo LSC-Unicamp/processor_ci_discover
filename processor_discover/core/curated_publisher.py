@@ -293,7 +293,7 @@ _DIS04_JOB_DIGEST = "d6c1b6ba362c6d03f1339c2fc06dbec2c1d188a698f3b58ecb27ac060b7
 _DIS04_REPORT = {"path": "docs/evidence/cfg02-ibex/profile-report.json",
                  "sha256": "2faf4aea573c0323f005c4fe094cad9bc9d1a4e8c0a0ba965245e917f0f824a4"}
 _DIS04_COMPARISON = {"path": "docs/evidence/cfg02-ibex/profile-comparison.json",
-                     "sha256": "2a224a1841482a22a1906b82159e142f4105a0619a910f7fb288469131cce"}
+                     "sha256": "2a224a1841482a22a1906b82159e142142f4105a0619a910f7fb288469131cce"}
 _DIS04_UNAVAILABLE = {"Wrapper": "not_switched_unavailable", "Inspector": "not_switched_unavailable",
                       "NTV": "not_switched_unavailable", "Perf": "not_switched_unavailable",
                       "other_rvbench_jobs": "not_switched_unavailable"}
@@ -334,9 +334,25 @@ def publish_scoped_ibex_core(
             resolve_core_sources(core.raw, stage="simulation") != sources or \
             len(sources["rtl_files"]) != 8:
         raise ValueError("DIS-04 plan or job is outside reviewed ibex lint profile")
+    root = Path(checkout).resolve()
     output = Path(output_path)
-    if output.name != "ibex.json" or output.parent.name != "v1" or output.parent.parent.name != "core-config" or output.parent.parent.parent.name != "published":
+    if output.resolve() != (root / "published/core-config/v1/ibex.json"):
         raise ValueError("DIS-04 output must be core-config/v1/ibex.json")
+    for reference in (_DIS04_REPORT, _DIS04_COMPARISON):
+        try:
+            evidence = (root / reference["path"]).read_bytes()
+        except OSError as exc:
+            raise ValueError("DIS-04 pinned evidence unavailable") from exc
+        if sha256(evidence).hexdigest() != reference["sha256"]:
+            raise ValueError("DIS-04 pinned evidence digest mismatch")
+    comparison = json.loads((root / _DIS04_COMPARISON["path"]).read_bytes())
+    if comparison.get("config_sha256") != _DIS04_LEGACY_SHA256 or \
+            comparison.get("source_revision") != _DIS04_REVISION or \
+            comparison.get("source_stage") != "simulation" or \
+            "5.054" not in comparison.get("verilator_version", "") or \
+            not all(comparison.get("comparison", {}).get(field) is True for field in
+                    ("source_order_equal", "argv_equal", "cwd_equal", "outcome_equal")):
+        raise ValueError("DIS-04 pinned lint comparison is not accepted")
     commit, path, digest = (receipt.get(k) for k in ("review_commit", "review_path", "review_sha256"))
     if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit) or \
             not isinstance(path, str) or not path or path.startswith("/") or ".." in Path(path).parts or \
@@ -344,7 +360,6 @@ def publish_scoped_ibex_core(
             (commit, path, digest) not in _ACCEPTED_DIS04_IBEX_REVIEWS:
         raise ValueError("DIS-04 review receipt has not been accepted for publication")
     try:
-        root = Path(checkout)
         subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", commit, "HEAD"],
                        check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         blob = subprocess.run(["git", "-C", str(root), "show", f"{commit}:{path}"],
