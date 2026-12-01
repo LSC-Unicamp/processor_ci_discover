@@ -53,10 +53,15 @@ def test_real_validated_fallback_text_and_legacy_consumer(tmp_path):
     assert machine["selected_candidate_id"] == report["successful_candidate"]["candidate_id"]
     assert machine["diagnostic_count"] == sum(len(c["diagnostics"]) for c in report["candidates"])
 
-    # Existing consumers still read the unchanged schema-2.0 canonical file.
+    # The canonical config uses the neutral v1 shape; the report keeps the
+    # flat candidate evidence and its compatibility-default provenance.
     canonical = json.loads(canonical_path.read_text())
-    assert canonical["schema_version"] == "2.0"
-    assert canonical["name"] == "tiny" and canonical["is_simulable"] is True
+    assert canonical["schema_version"] == "1.0.0"
+    assert canonical["kind"] == "core-config"
+    assert canonical["name"] == "tiny"
+    assert canonical["elaboration"]["top"] == "Top"
+    assert canonical["source_sets"]["files"] == ["Top.v"]
+    assert "isa" not in canonical and "integration" not in canonical
 
     text = _run(repo, output, "text")
     assert text.returncode == 0
@@ -69,7 +74,7 @@ def test_real_validated_fallback_text_and_legacy_consumer(tmp_path):
     legacy = _run(repo, output, "legacy")
     assert legacy.returncode == 0
     assert "Result: \n" in legacy.stdout
-    assert json.loads(legacy.stdout.split("Result: \n", 1)[1])["schema_version"] == "2.0"
+    assert json.loads(legacy.stdout.split("Result: \n", 1)[1])["schema_version"] == "1.0.0"
 
 
 def test_real_no_success_blocked_and_stale_cleanup(tmp_path):

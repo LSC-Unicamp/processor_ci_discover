@@ -133,4 +133,6 @@ Frozen implementation and finite acceptance: [cross-tool implementation plan](cr
 ## Deferred scope
 
 - [ ] Phase 6 `D6-A–E`: agent-neutral repair protocol, isolated patch workspace, repeatable revalidation, safeguards and measured repair quality.
+
+**Post-roadmap output decision (2026-12-01):** The user superseded the prior flat-2.0 default-output policy. A successful ordinary Discover run now writes a schema-validated neutral `core-config/v1` document at the canonical `<core>.json` path. The flat 2.0 producer snapshot remains in reports and candidate evidence; consumers have not been switched. The exact [field mapping](neutral-v1-default-output.md) records what is emitted, conditional, and still report-only. This is a new output-format decision, not a reopening of completed Phase 5 or a claim that global CFG-02 is closed.
 - [ ] Phase 7 `D7-A–D`: multiple CPU implementations, bounded parameter/target sweeps, optional Wrapper-facing port clues and a digest-safe build cache. Optional P3 scope; no current completion claim.

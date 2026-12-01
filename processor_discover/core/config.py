@@ -13,7 +13,10 @@ Main functions:
 import os
 import json
 import re
+import tempfile
 from copy import deepcopy
+
+from .neutral_output import project_neutral_core
 
 
 def create_default_config(config_path: str, processor_name: str) -> None:
@@ -137,12 +140,16 @@ def is_usable_config(config_data: dict) -> bool:
     return True
 
 
-def save_usable_config(config_path: str, config_data: dict, processor_name: str) -> None:
+def save_usable_config(
+    config_path: str, config_data: dict, processor_name: str, *,
+    family: str | None = None, selected_values: dict | None = None,
+    vhdl: dict | None = None,
+) -> str | None:
     """Save a config **only** when it passes :func:`is_usable_config`.
 
-    Usable configs go to the standard location.  Non-usable configs are
-    silently discarded so that existing downstream scripts never encounter
-    them.
+    The canonical successful config is neutral core-config/v1. The flat
+    candidate remains available in the discovery report for replay and
+    diagnostics. Non-usable configs are not published.
 
     Parameters
     ----------
@@ -162,8 +169,24 @@ def save_usable_config(config_path: str, config_data: dict, processor_name: str)
     if not is_usable_config(config_data):
         return None
 
-    save_config(config_path, config_data, processor_name)
-    return os.path.join(config_path, f"{processor_name}.json")
+    document = project_neutral_core(
+        config_data, config_key=processor_name,
+        family=family, selected_values=selected_values, vhdl=vhdl,
+    )
+    os.makedirs(config_path, exist_ok=True)
+    path = os.path.join(config_path, f"{processor_name}.json")
+    fd, temporary = tempfile.mkstemp(prefix=f".{processor_name}.", suffix=".json", dir=config_path)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            json.dump(document, file, indent=2, ensure_ascii=False, allow_nan=False)
+            file.write("\n")
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+    return path
 
 
 def save_failed_candidate_config(

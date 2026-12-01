@@ -1,0 +1,96 @@
+# Discover canonical core output: neutral v1
+
+Successful ordinary discovery now writes `core-config/v1` (`schema_version: "1.0.0"`)
+to `<config-path>/<core-name>.json`. The CLI result still names that path. The
+candidate snapshots and discovery report retain flat 2.0 evidence, including
+the exact validation inputs and compatibility defaults; they are not the
+canonical core document. No existing Wrapper, Inspector, NTV, Perf or RV-Bench
+consumer is switched by this output change.
+
+The canonical writer uses a pinned copy of the approved neutral schema at
+`schemas/core-config-v1.json`. It validates before an atomic replacement.
+The base RTL list comes from the selected candidate's effective `sim_files`
+when no separate flat `files` list exists. If both lists exist, `files` becomes
+the base and an exact simulation include/exclude delta preserves `sim_files`.
+If the two orders need a reviewed `ordered_override`, the validated candidate
+list becomes the neutral base instead; the distinct flat list remains in the
+report. Source-list claims never silently reorder or deduplicate paths.
+
+The matrix below maps all 34 top-level legacy keys assigned to Discover in the
+configuration audit. Nested array/member rows are represented by their parent;
+the original row-level crosswalk remains in
+`RV-Bench/docs/audits/configuration-consolidation/parameter-mapping.csv`.
+"Conditional" means a successful run must actually provide the input;
+"report only" means the neutral core intentionally omits an outcome or
+unreviewed execution claim.
+
+| Legacy field | Neutral v1 location | Current default-output status |
+| --- | --- | --- |
+| `build_tool` | None; legacy adapter only | Not emitted |
+| `defines` | `execution.*` only with reviewed policy | Report/manifest evidence only |
+| `description` | `description` | Not inferred or emitted |
+| `discovery.*` | Separate discovery report | Report only |
+| `extra_flags` | `execution.validation` only with reviewed policy | Exact executed flags in report only |
+| `files` | `source_sets.files` | Base list, conditional on a distinct flat base; otherwise selected HDL list |
+| `folder` | `folder` | Emitted from request/repository identity |
+| `hdl_type` | Derived effective-job language | No separate core field |
+| `include_dirs` | `source_sets.include_dirs` | Emitted from selected closure |
+| `inspector_vhdl_lib_order` | Consumer-specific effective job | Not emitted |
+| `is_simulable` | Separate validation report | Report only; no behavioral claim in core |
+| `java_version` | `preparation.environment.java` | Not inferred or emitted |
+| `language_version` | Reviewed execution policy | Executed frontend evidence in report only |
+| `library_mapping` | `source_sets.vhdl.library_overrides` | Conditional on observed GHDL analyze libraries; no generic legacy map conversion |
+| `license` | `license` | Requires reviewed metadata; not emitted |
+| `name` | `name` | Emitted |
+| `notes` | `notes` | Requires reviewed metadata; not emitted |
+| `param_family` | `design.family` | Emitted only for explicit selected bindings |
+| `parameters` | `design.selected_values` | Emitted only for explicit selected bindings; no catalog defaults promoted |
+| `patch` | `preparation.reviewed_patches` | Not emitted without reviewed patch input |
+| `patch_subdir` | `preparation.patch_subdir` | Not emitted |
+| `pre_script` | `preparation.generator.command` | Conditional declared recipe; actual executed argv stays in report |
+| `pre_script_timeout` | Reviewed execution/preparation policy | Not emitted |
+| `repository` | `repository` | Emitted from request |
+| `scala_version` | None; legacy adapter only | Not emitted |
+| `schema_version` | `schema_version: "1.0.0"` | Emitted |
+| `search_paths` | None; legacy adapter only | Not emitted |
+| `sim_files` | `source_sets.stages.simulation` if distinct; otherwise `source_sets.files` | Selected candidate's ordered HDL list |
+| `source_files` | `source_sets.source_files` | Conditional authored generator sources; duplicates retained |
+| `submodule_excludes` | `preparation.submodules` | Not emitted without reviewed input |
+| `top_module` | `elaboration.top` | Emitted from validated candidate |
+| `validate_timeout` | Reviewed execution policy | Runtime/report only |
+| `work_library` | `source_sets.vhdl.default_library` | Conditional on observed GHDL analyze job |
+| `wrapper_validation_timeout` | Consumer-specific execution policy | Not emitted |
+
+Neutral v1 also has `kind: "core-config"` and `config_key`, derived from the
+selected core name. `source_revision` is optional and currently remains in the
+report unless a separate pinned publication supplies it. Flat `march: "rv32i"`
+and `two_memory: false` remain labeled compatibility assumptions in the report;
+they are not promoted into neutral `isa` or `integration` claims.
+
+## Named family parameters
+
+The audit's 179 Discover-owned named declarations map to
+`design.selected_values.<name>` **only when the caller explicitly selects a
+value**. The family catalog supplies declarations and 175 non-null catalog
+defaults, but a catalog default is not automatically an authored core
+selection. Four VexRiscv cache defaults remain unknown (`null`). The detailed
+per-name crosswalk is
+`coordination/discover-parameter-matrix-2026-12-01.csv` in the ProcessorCI
+workspace.
+
+| Catalog family | Declarations | Current neutral output |
+| --- | ---: | --- |
+| RS5 | 19 | Explicit selections only |
+| biriscv | 20 | Explicit selections only |
+| darkriscv | 18 | Explicit selections only |
+| flute | 25 | Explicit selections only |
+| grande-risco-5 | 9 | Explicit selections only |
+| ibex | 22 | Explicit selections only; published ibex selects none |
+| neorv32 | 47 | Explicit selections only |
+| reonv | 1 | Explicit selections only |
+| vexriscv | 18 | Explicit selections only; four catalog defaults unknown |
+
+This changes the canonical output format. It does not claim that consumers can
+already execute from neutral v1. Exact frontend flags, tool versions and run
+outcomes remain available in the saved report, and consumers must use their
+reviewed adapter or effective-job resolver before switching.

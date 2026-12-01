@@ -627,14 +627,14 @@ class DiscoveryReport:
         Version of *this* report schema (``"1.0"``), independent of the
         canonical config schema_version below.
     schema_version : str
-        Canonical config schema version (e.g. ``"2.0"``).
+        Flat producer validation snapshot version (currently ``"2.0"``).
     candidates : list[CandidateResult]
         All candidate configs explored during discovery, in order.
     successful_candidate : CandidateResult | None
         The candidate that produced a working config (if any).
     output_json : dict[str, Any] | None
-        The final ``config/<repo_name>.json`` payload (same structure
-        expected by existing downstream consumers).
+        Flat producer validation snapshot. The canonical successful core
+        document is written separately in neutral core-config/v1 form.
     preparation_invocations : list[CandidateInvocationRecord]
         Ordered preparation commands run before candidate selection.
     """

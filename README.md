@@ -5,6 +5,12 @@ repositories. It analyzes HDL source trees, selects candidate top modules, and
 emits JSON configuration data that can be used by the rest of the ProcessorCI
 suite.
 
+The canonical config written after a successful run uses neutral
+`core-config/v1` (`schema_version: "1.0.0"`). Discovery reports and candidate
+snapshots retain the flat 2.0 evidence format. The neutral output has not yet
+been adopted by all downstream consumers. See the
+[field mapping](docs/neutral-v1-default-output.md).
+
 This repository is the standalone home for the config-discovery tool that was
 originally part of `processor_ci/config_generator.py`.
 

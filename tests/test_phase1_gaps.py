@@ -628,8 +628,12 @@ class GapTests(unittest.TestCase):
                 )
 
             config_data = json.loads((config_dir / "demo.json").read_text())
-            self.assertEqual(config_data["march"], "rv32i")
-            self.assertEqual(config_data["two_memory"], False)
+            self.assertEqual(config_data["schema_version"], "1.0.0")
+            self.assertNotIn("isa", config_data)
+            self.assertNotIn("integration", config_data)
+            report = json.loads((config_dir / "discovery/demo/report.json").read_text())
+            self.assertEqual(report["output_json"]["march"], "rv32i")
+            self.assertEqual(report["output_json"]["two_memory"], False)
 
 
 # ------------------------------------------------------------------
@@ -682,12 +686,10 @@ class GapTests(unittest.TestCase):
             self.assertTrue(canonical.exists(),
                 "Canonical config.json should exist when successful")
             canonical_data = json.loads(canonical.read_text())
-            self.assertEqual(canonical_data.get("top_module"), "ForcedTop",
+            self.assertEqual(canonical_data.get("elaboration", {}).get("top"), "ForcedTop",
                 "Canonical config top_module must match the successful override")
-            self.assertTrue(
-                is_usable_config(canonical_data),
-                "Canonical config must pass is_usable_config",
-            )
+            self.assertEqual(canonical_data["kind"], "core-config")
+            self.assertEqual(canonical_data["schema_version"], "1.0.0")
 
     def test_b2_heuristic_success_produces_standalone_config(self) -> None:
         """A successful first-heuristic candidate should produce a standalone
@@ -741,12 +743,10 @@ class GapTests(unittest.TestCase):
             self.assertTrue(canonical.exists(),
                 "Canonical config must exist after heuristic success")
             canonical_data = json.loads(canonical.read_text())
-            self.assertEqual(canonical_data.get("top_module"), "CpuCore",
+            self.assertEqual(canonical_data.get("elaboration", {}).get("top"), "CpuCore",
                 "Canonical config top_module must match the successful heuristic")
-            self.assertTrue(
-                is_usable_config(canonical_data),
-                "Canonical config must pass is_usable_config",
-            )
+            self.assertEqual(canonical_data["kind"], "core-config")
+            self.assertEqual(canonical_data["schema_version"], "1.0.0")
 
 
 if __name__ == "__main__":

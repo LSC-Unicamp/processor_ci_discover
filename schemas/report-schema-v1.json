@@ -41,7 +41,7 @@
     },
     "schema_version": {
       "type": "string",
-      "description": "Canonical config schema version (e.g. \"2.0\").  Independent of report_schema_version."
+      "description": "Flat validation snapshot schema version (currently \"2.0\"). Independent of report_schema_version and canonical neutral core-config/v1."
     },
     "stop_reason": {
       "type": "string",
@@ -216,7 +216,7 @@
     },
     "output_json": {
       "type": ["object", "null"],
-      "description": "The final config/<repo_name>.json payload."
+      "description": "Flat producer validation snapshot retained for replay and compatibility evidence; the canonical successful core file is neutral core-config/v1."
     },
     "provenance": {
       "type": "object",

@@ -502,10 +502,16 @@ def main(argv: list[str] | None = None) -> int | None:
                     "selection_catalog": selection["catalog"]} if selection else {}),
             )
 
-        # ---- Legacy mode: keep existing behaviour exactly ----
+        # ---- Legacy text wrapper around the canonical config artifact ----
         if args.output_mode == "legacy":
+            rendered = config
+            if config and config.get("is_simulable"):
+                name = config.get("name")
+                path = Path(args.config_path) / f"{name}.json" if name else None
+                if path is not None and path.is_file():
+                    rendered = json.loads(path.read_text(encoding="utf-8"))
             print("Result: ")
-            print(json.dumps(config, indent=4))
+            print(json.dumps(rendered, indent=4))
             return 0 if config and config.get("is_simulable") else 1
 
         # ---- Non-legacy modes: build result object ----

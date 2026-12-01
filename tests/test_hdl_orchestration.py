@@ -316,10 +316,11 @@ class HdlOrchestrationTests(unittest.TestCase):
                 (config_dir / "demo.json").read_text(encoding="utf-8")
             )
 
-        self.assertIn("discovery", written_config)
-        self.assertEqual(written_config["schema_version"], "2.0")
-        self.assertIn("sim_files", written_config)
-        self.assertEqual(written_config["sim_files"], ["heuristic_core.sv"])
+        self.assertEqual(written_config["kind"], "core-config")
+        self.assertEqual(written_config["schema_version"], "1.0.0")
+        self.assertEqual(written_config["elaboration"]["top"], "HeuristicCore")
+        self.assertEqual(written_config["source_sets"]["files"], ["heuristic_core.sv"])
+        self.assertTrue(config["discovery"]["validation_gate"]["passed"])
 
 
 if __name__ == "__main__":

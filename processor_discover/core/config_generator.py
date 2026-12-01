@@ -178,6 +178,41 @@ def _source_plan_record(plan: SourcePlan) -> Dict[str, Any]:
     }
 
 
+def _validated_vhdl_libraries(
+    candidate: CandidateResult | None, repo_root: str,
+) -> dict[str, Any] | None:
+    """Project only libraries observed on the selected GHDL analyze job."""
+    if candidate is None:
+        return None
+    root = Path(repo_root).resolve()
+    known: dict[str, str] = {}
+    for invocation in candidate.invocations:
+        if invocation.command != "ghdl" or "-a" not in invocation.argv:
+            continue
+        library = next((arg.split("=", 1)[1] for arg in invocation.argv
+                        if arg.startswith("--work=")), "work")
+        for source in invocation.source_files or invocation.input_files:
+            path = Path(source)
+            if path.is_absolute():
+                try:
+                    path = path.relative_to(root)
+                except ValueError:
+                    continue
+            if path.suffix.lower() in {".vhd", ".vhdl"}:
+                known[path.as_posix()] = library
+    if not known:
+        return None
+    selected_vhdl = {path for path in candidate.files
+                     if Path(path).suffix.lower() in {".vhd", ".vhdl"}}
+    if selected_vhdl - known.keys():
+        raise ValueError("selected GHDL job lacks analyzed library evidence for every VHDL source")
+    libraries = set(known.values())
+    default = next(iter(libraries)) if len(libraries) == 1 else "work"
+    return {"default_library": default,
+            "library_overrides": {path: library for path, library in known.items()
+                                  if library != default}}
+
+
 def _save_report_with_context(
     report: "DiscoveryReport",
     output_dir: str,
@@ -2608,10 +2643,13 @@ def generate_processor_config(
                 top_module=config.get("top_module"), roles=["first_heuristic"],
             )
 
-        config_file = save_usable_config(config_path, config, repo_name)
+        config_file = save_usable_config(
+            config_path, config, repo_name,
+            family=selection_family, selected_values=selected_values,
+        )
         if config_file is not None and add_to_config and is_usable_config(config):
             central_config_path = os.path.join(config_path, "config.json")
-            save_config(central_config_path, config, repo_name)
+            save_config(central_config_path, json.loads(Path(config_file).read_text()), repo_name)
 
         if config_file is None:
             _remove_stale_core_output(config_path, repo_name)
@@ -2943,10 +2981,13 @@ def generate_processor_config(
                 top_module=config.get("top_module"), roles=["first_heuristic"],
             )
 
-        config_file = save_usable_config(config_path, config, repo_name)
+        config_file = save_usable_config(
+            config_path, config, repo_name,
+            family=selection_family, selected_values=selected_values,
+        )
         if config_file is not None and add_to_config and is_usable_config(config):
             central_config_path = os.path.join(config_path, "config.json")
-            save_config(central_config_path, config, repo_name)
+            save_config(central_config_path, json.loads(Path(config_file).read_text()), repo_name)
 
         if config_file is None:
             _remove_stale_core_output(config_path, repo_name)
@@ -3618,7 +3659,11 @@ def generate_processor_config(
     if not os.path.exists(config_path):
         os.makedirs(config_path)
 
-    config_file = save_usable_config(config_path, output_json, repo_name)
+    config_file = save_usable_config(
+        config_path, output_json, repo_name,
+        family=selection_family, selected_values=selected_values,
+        vhdl=_validated_vhdl_libraries(_best, destination_path),
+    )
 
     # Coordinator claim (b) fix: save standalone config for successful
     # candidates in the main flow so downstream consumers can inspect
@@ -3637,7 +3682,8 @@ def generate_processor_config(
 
     if add_to_config and is_usable_config(output_json):
         central_config_path = os.path.join(config_path, "config.json")
-        save_config(central_config_path, output_json, repo_name)
+        if config_file is not None:
+            save_config(central_config_path, json.loads(Path(config_file).read_text()), repo_name)
     # Blocker 7: Do NOT delete the shared central config.json when one core fails.
     # Other cores may be writing to the same central index concurrently.
 
