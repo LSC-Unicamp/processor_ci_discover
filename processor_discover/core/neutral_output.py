@@ -23,10 +23,10 @@ def project_neutral_core(
 ) -> dict[str, Any]:
     """Describe the validated source closure without inventing other stages.
 
-    A flat ``files`` base is preserved when an exact simulation delta can
-    express the validated ``sim_files`` selection. Otherwise the validated
-    list itself becomes the neutral base. The flat report retains the other
-    list; no unreviewed ordered_override is invented.
+    Only the successful candidate's effective ``sim_files`` list is known to
+    have passed this run's HDL validation. A broader flat ``files`` list is
+    retained in the report, not promoted as another validated source stage.
+    Separately reviewed multi-stage publications can use neutral stage deltas.
     """
     simulation = flat.get("sim_files")
     if not isinstance(simulation, list) or not simulation:
@@ -34,18 +34,7 @@ def project_neutral_core(
     if not isinstance(config_key, str) or not config_key:
         raise ValueError("neutral output requires a config key")
 
-    base = flat.get("files") or simulation
-    if not isinstance(base, list):
-        raise ValueError("neutral output requires a list for flat files")
-    source_sets: dict[str, Any] = {"files": list(base)}
-    if simulation != base:
-        base_set, sim_set = set(base), set(simulation)
-        exclude = [path for path in base if path not in sim_set]
-        include = [path for path in simulation if path not in base_set]
-        if [path for path in base if path in sim_set] + include != simulation:
-            source_sets["files"] = list(simulation)
-        else:
-            source_sets["stages"] = {"simulation": {"exclude": exclude, "include": include}}
+    source_sets: dict[str, Any] = {"files": list(simulation)}
     if "include_dirs" in flat:
         source_sets["include_dirs"] = list(flat["include_dirs"])
     if "source_files" in flat:

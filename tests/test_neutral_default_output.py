@@ -54,19 +54,17 @@ def test_neutral_v1_preserves_authored_sources_recipe_and_explicit_selection(tmp
     assert document["design"] == {"family": "demo", "selected_values": {"WIDTH": 32}}
 
 
-def test_distinct_flat_files_and_sim_files_become_a_stage_delta(tmp_path):
+def test_distinct_flat_files_do_not_expand_validated_neutral_closure(tmp_path):
     flat = _validated()
     flat["files"] = ["pkg.v", "cpu.v"]
     flat["sim_files"] = ["pkg.v", "tb.v"]
     path = save_usable_config(str(tmp_path), flat, "demo")
     document = json.loads(Path(path).read_text())
-    assert document["source_sets"]["files"] == ["pkg.v", "cpu.v"]
-    assert document["source_sets"]["stages"]["simulation"] == {
-        "exclude": ["cpu.v"], "include": ["tb.v"],
-    }
+    assert document["source_sets"]["files"] == ["pkg.v", "tb.v"]
+    assert "stages" not in document["source_sets"]
 
 
-def test_unreviewed_simulation_reorder_uses_validated_closure_as_base(tmp_path):
+def test_unreviewed_simulation_reorder_keeps_only_executed_order(tmp_path):
     flat = _validated()
     flat["files"] = ["pkg.v", "cpu.v"]
     flat["sim_files"] = ["cpu.v", "pkg.v"]

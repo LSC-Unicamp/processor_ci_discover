@@ -9,12 +9,13 @@ consumer is switched by this output change.
 
 The canonical writer uses a pinned copy of the approved neutral schema at
 `schemas/core-config-v1.json`. It validates before an atomic replacement.
-The base RTL list comes from the selected candidate's effective `sim_files`
-when no separate flat `files` list exists. If both lists exist, `files` becomes
-the base and an exact simulation include/exclude delta preserves `sim_files`.
-If the two orders need a reviewed `ordered_override`, the validated candidate
-list becomes the neutral base instead; the distinct flat list remains in the
-report. Source-list claims never silently reorder or deduplicate paths.
+The base RTL list contains only the successful candidate's effective
+`sim_files`: the ordered list this run actually validated. A broader flat
+`files` list remains in the report and is not promoted into a second source
+stage without independent evidence. Separately reviewed multi-stage
+publications, such as the pinned ibex artifact, may retain a wider authored
+base and an explicit simulation selection. Source-list claims never silently
+reorder or deduplicate paths.
 
 The matrix below maps all 34 top-level legacy keys assigned to Discover in the
 configuration audit. Nested array/member rows are represented by their parent;
@@ -31,7 +32,7 @@ unreviewed execution claim.
 | `description` | `description` | Not inferred or emitted |
 | `discovery.*` | Separate discovery report | Report only |
 | `extra_flags` | `execution.validation` only with reviewed policy | Exact executed flags in report only |
-| `files` | `source_sets.files` | Base list, conditional on a distinct flat base; otherwise selected HDL list |
+| `files` | No separate default core field | Broader flat list stays in report; not promoted as validated |
 | `folder` | `folder` | Emitted from request/repository identity |
 | `hdl_type` | Derived effective-job language | No separate core field |
 | `include_dirs` | `source_sets.include_dirs` | Emitted from selected closure |
@@ -53,7 +54,7 @@ unreviewed execution claim.
 | `scala_version` | None; legacy adapter only | Not emitted |
 | `schema_version` | `schema_version: "1.0.0"` | Emitted |
 | `search_paths` | None; legacy adapter only | Not emitted |
-| `sim_files` | `source_sets.stages.simulation` if distinct; otherwise `source_sets.files` | Selected candidate's ordered HDL list |
+| `sim_files` | `source_sets.files` | Selected candidate's ordered validated HDL list |
 | `source_files` | `source_sets.source_files` | Conditional authored generator sources; duplicates retained |
 | `submodule_excludes` | `preparation.submodules` | Not emitted without reviewed input |
 | `top_module` | `elaboration.top` | Emitted from validated candidate |
