@@ -285,7 +285,13 @@ def project_curated_job(
 
 # DIS-04 is a separate, ibex-only publication authority. Main populates this
 # with the exact reviewed commit/path/blob tuple after accepting the receipt.
-_ACCEPTED_DIS04_IBEX_REVIEWS: frozenset[tuple[str, str, str]] = frozenset()
+_ACCEPTED_DIS04_IBEX_REVIEWS: frozenset[tuple[str, str, str]] = frozenset({
+    (
+        "d87168d071357873c6e0b795ae1ef7698837c56f",
+        "docs/evidence/cfg02-ibex/dis04-scoped-review.json",
+        "228f615fb52cae309dded346f6876e6a391e99cdbb4031161546d71c0b756f8b",
+    ),
+})
 _DIS04_LEGACY_SHA256 = "4bd90ca5fcb2b824fa41ce89616d113f8dcf261daa4e0c873edca06c55b12216"
 _DIS04_REVISION = "19592a1fc7ba7e85427906cd4d86b8356b91a45d"
 _DIS04_CORE_DIGEST = "da18666d3cb91be81a1d2502913d2b80470db0202eaf98adf0ec9eab0bf9099a"
