@@ -378,6 +378,30 @@ def main(argv: list[str] | None = None) -> int | None:
     # Detect the ``candidates`` subcommand before the existing discovery parser.
     if argv is None:
         argv = sys.argv[1:]
+    if argv and argv[0] == "migrate":
+        migration_parser = argparse.ArgumentParser(description="Migrate reviewed core evidence")
+        migration_parser.add_argument("--report", required=True)
+        migration_parser.add_argument("--config", required=True)
+        migration_parser.add_argument("--config-sha256", required=True)
+        migration_parser.add_argument("--config-version", required=True)
+        migration_parser.add_argument("--output", required=True)
+        migration_args = migration_parser.parse_args(argv[1:])
+        from processor_discover.core.migration import MigrationError, migrate_core_config
+        try:
+            result = migrate_core_config(migration_args.report, migration_args.config,
+                                         migration_args.config_sha256,
+                                         migration_args.config_version, migration_args.output)
+        except MigrationError as exc:
+            print(json.dumps({"status": exc.status, "error": str(exc),
+                              "report_path": migration_args.report}))
+            return EXIT_UNSUPPORTED_VERSION if exc.status == "unsupported_version" else EXIT_CANDIDATES_INPUT_ERROR
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(json.dumps({"status": "invalid_evidence", "error": str(exc),
+                              "report_path": migration_args.report}))
+            return EXIT_CANDIDATES_INPUT_ERROR
+        print(json.dumps(result))
+        return EXIT_SUCCESS
+
     if argv and argv[0] == "candidates":
         candidates_parser = _build_candidates_parser()
         args = candidates_parser.parse_args(argv[1:])
