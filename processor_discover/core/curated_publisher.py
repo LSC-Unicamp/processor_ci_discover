@@ -28,6 +28,7 @@ def _reference(path: str, digest: str) -> dict[str, str]:
 def preflight_curated_publication(
     report: DiscoveryReport, *, report_path: str, saved_report_bytes: bytes,
     catalog_path: str, catalog: Mapping[str, Any], catalog_sha256: str,
+    legacy_input_bytes: bytes | None = None, legacy_input_sha256: str | None = None,
     **draft_options: Any,
 ) -> dict[str, Any]:
     """Return a detached non-writing plan for one validated core-config/v1 draft.
@@ -37,7 +38,7 @@ def preflight_curated_publication(
     outside the authored core document. A plan never authorizes publication.
     """
     from processor_ci_configuration_contracts import (
-        load_core, project_selected_values, resolve_core_sources,
+        load_core, load_legacy, project_selected_values, resolve_core_sources,
     )
 
     if not isinstance(report, DiscoveryReport):
@@ -64,15 +65,40 @@ def preflight_curated_publication(
     catalog_ref = _reference(catalog_path, catalog_sha256)
     if catalog_digest != catalog_sha256:
         raise ValueError("catalog digest differs from supplied catalog")
+    override = draft_options.get("authored_source_override")
+    legacy_reference = None
+    if legacy_input_bytes is not None:
+        if not isinstance(legacy_input_bytes, bytes) or not isinstance(legacy_input_sha256, str) \
+                or not _DIGEST.fullmatch(legacy_input_sha256) \
+                or sha256(legacy_input_bytes).hexdigest() != legacy_input_sha256:
+            raise ValueError("legacy input digest mismatch")
+        try:
+            legacy_raw = json.loads(legacy_input_bytes)
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError("invalid legacy input") from exc
+        legacy = load_legacy(legacy_raw, config_key=draft_options["config_key"],
+                             adapter_version="rvbench-v1.3")
+        legacy_data = legacy.raw
+        if legacy_data.get("parameters") != draft_options.get("selected_values"):
+            raise ValueError("selected values differ from pinned legacy input")
+        if override is not None and (not isinstance(override, Mapping) or
+                                     legacy_data.get("source_files") != override.get("source_files")):
+            raise ValueError("authored source override differs from pinned legacy input")
+        legacy_reference = {"sha256": legacy_input_sha256, "config_key": legacy.config_key}
+    elif override is not None:
+        raise ValueError("authored source override requires digest-pinned legacy input")
     report_ref = _reference(report_path, sha256(saved_report_bytes).hexdigest())
     result = build_curated_core_draft(report, catalog=catalog_copy, **draft_options)
     draft = result["draft"]
     candidate = snapshot["successful_candidate"]
     proposed = candidate["source_sets"]
+    if legacy_input_bytes is not None:
+        if legacy_data.get("files") != proposed["files"] or \
+                legacy_data.get("top_module") != candidate["top_module"]:
+            raise ValueError("pinned legacy source or top differs from candidate")
     normal = resolve_core_sources(draft, stage="normal")
     simulation = resolve_core_sources(draft, stage="simulation")
     expected_authored = draft["source_sets"]["source_files"]
-    override = draft_options.get("authored_source_override")
     if override is None and expected_authored != proposed["source_files"]:
         raise ValueError("authored sources differ from report proposal")
     if normal["rtl_files"] != proposed["files"] or normal["source_files"] != expected_authored:
@@ -117,6 +143,7 @@ def preflight_curated_publication(
         "selected_execution_evidence": execution_evidence,
         "source_proposal": deepcopy(proposed),
         "authored_source_override": deepcopy(override),
+        "legacy_input_reference": legacy_reference,
     }
 
 

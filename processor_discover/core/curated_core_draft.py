@@ -152,8 +152,6 @@ def build_curated_core_draft(
         authored_sources = authored_source_override["source_files"]
         if not isinstance(authored_sources, list) or not all(isinstance(p, str) and p for p in authored_sources):
             raise ValueError("ordered authored source override required")
-        if report.output_json is None or authored_sources != report.output_json.get("source_files"):
-            raise ValueError("authored source override differs from saved output")
         if authored_sources == proposed["source_files"]:
             raise ValueError("redundant authored source override")
     source_sets: dict[str, Any] = {
