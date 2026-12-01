@@ -2,11 +2,26 @@
 
 import json
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
 
 from processor_discover.core.config_generator import generate_processor_config
+from processor_discover.runners.verilator_runner import _run, _build_verilator_cmd
+
+
+def test_shared_lint_flag_and_zero_exit_error_diagnostic(tmp_path):
+    argv = _build_verilator_cmd(str(tmp_path), [], [], "CpuCore")
+    assert argv.count("-Wno-fatal") == 1
+    invocations = []
+    rc, log = _run(
+        [sys.executable, "-c", "print('%Error: unresolved module')"],
+        str(tmp_path), invocations=invocations,
+    )
+    assert rc != 0
+    assert "%Error:" in log
+    assert invocations[0].outcome == "failure"
 
 
 @pytest.mark.skipif(shutil.which("verilator") is None, reason="Verilator is unavailable")

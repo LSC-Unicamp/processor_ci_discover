@@ -216,6 +216,11 @@ def _run(
     elif os.name == "posix" and (limit := exhaustion(rc, raw_log)):
         outcome = "resource_limit"
         reason = limit
+    elif re.search(r"(?m)^%Error(?:-|:)", raw_log):
+        outcome = "failure"
+        reason = "Verilator reported an error diagnostic"
+        if rc == 0:
+            rc = 1
     elif rc != 0:
         outcome = "failure"
         reason = f"Verilator exited with code {rc}"
@@ -1483,6 +1488,7 @@ def _build_verilator_cmd(
         "verilator",
         "--lint-only",
         "-Wall",
+        "-Wno-fatal",
         "--no-timing",
         "-Wno-PROCASSWIRE",
         "--relative-includes",
