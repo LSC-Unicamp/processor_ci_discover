@@ -1,5 +1,6 @@
 """Focused DIS-D non-writing preflight and blocked publication checkpoint."""
 import json
+import subprocess
 from copy import deepcopy
 from hashlib import sha256
 
@@ -55,7 +56,7 @@ def test_two_core_roundtrip_and_blocked_publication():
         assert core["design"]["selected_values"] == {"P0": 2}
         assert plan["report_reference"]["report_id"] == report.to_dict()["report_id"]
         assert plan["publication_allowed"] is False and report == before
-        with pytest.raises(RuntimeError, match="CFG-02"):
+        with pytest.raises(ValueError, match="CFG-02"):
             publish_curated_core(plan, approved=True)
         legacy = neutral.load_legacy({"files": ["old.sv"], "connections": {"reset": None}},
                                      config_key=family, adapter_version="rvbench-v1.3")
@@ -123,3 +124,68 @@ def test_selected_without_observed_binding_is_declared_only():
     plan = preflight_curated_publication(report, **args)
     assert plan["selected_binding_evidence"] == "declared_projection_only"
     assert plan["selected_execution_evidence"]["P0"]["status"] == "unavailable"
+
+
+def test_committed_receipt_exact_publish_and_refusals(tmp_path, monkeypatch):
+    report, args = fixture("vexriscv")
+    report.successful_candidate.source_sets["source_files"] = ["rtl/a.scala", "rtl/a.scala"]
+    args["saved_report_bytes"] = json.dumps(report.to_dict()).encode()
+    plan = preflight_curated_publication(report, **args)
+    (tmp_path / "rtl").mkdir()
+    for name in report.successful_candidate.files:
+        (tmp_path / name).write_text("module vexriscv; endmodule\n")
+    job = project_curated_job(plan, stage="normal", source_root=tmp_path,
+                              catalog=args["catalog"], defaults={},
+                              request={"frontend": "verilator", "frontend_version": "5.054"},
+                              consumer="rvbench")
+    repo = tmp_path / "review_repo"
+    repo.mkdir()
+    def git(*parts):
+        return subprocess.check_output(["git", "-C", str(repo), *parts], stderr=subprocess.DEVNULL).decode().strip()
+    git("init", "-q")
+    git("config", "user.email", "review@example.org")
+    git("config", "user.name", "Review")
+    review = {"review_status": "reviewed", "comparison_status": "accepted",
+              "evidence_ref": "cfg02:comparison:1",
+              "core_digest": job.raw["core_digest"],
+              "report_reference": plan["report_reference"],
+              "effective_job_digest": job.digest, "source_revision": job.raw["source_revision"],
+              "stage": job.raw["stage"], "consumer": job.raw["consumer"],
+              "profile": {"frontend": job.raw["frontend"],
+                          "frontend_version": job.raw["frontend_version"]}}
+    blob = json.dumps(review, sort_keys=True).encode()
+    (repo / "review.json").write_bytes(blob)
+    git("add", "review.json")
+    git("commit", "-qm", "review")
+    receipt = {"review_commit": git("rev-parse", "HEAD"), "review_path": "review.json",
+               "review_sha256": sha256(blob).hexdigest(), "review": review}
+    output = tmp_path / "published" / "core.json"
+    kwargs = {"effective_job": job, "receipt": receipt, "checkout": repo, "output_path": output}
+    for changed in (
+        {"receipt": None}, {"approved": True},
+        {"receipt": receipt | {"review_commit": "0" * 40}},
+        {"receipt": receipt | {"review": review | {"review_status": "unreviewed"}}},
+        {"receipt": receipt | {"review": review | {"comparison_status": "failed"}}},
+        {"receipt": receipt | {"review": review | {"core_digest": "0" * 64}}},
+        {"receipt": receipt | {"review": review | {"report_reference": {}}}},
+        {"receipt": receipt | {"review": review | {"effective_job_digest": "0" * 64}}},
+        {"receipt": receipt | {"review": review | {"consumer": "other"}}},
+        {"receipt": receipt | {"review": review | {"profile": {}}}},
+        {"effective_job": neutral.EffectiveJob(json.dumps(job.raw | {"consumer": "other"}))},
+        {"effective_job": neutral.EffectiveJob(json.dumps(job.raw | {"source_revision": "other"}))},
+    ):
+        with pytest.raises((ValueError, RuntimeError)):
+            publish_curated_core(plan, **(kwargs | changed))
+        assert not output.exists()
+    result = publish_curated_core(plan, **kwargs)
+    assert result["report_reference"] == plan["report_reference"]
+    assert neutral.load_core(json.loads(output.read_bytes()), config_key="vexriscv").raw == plan["core_draft"]
+    assert json.loads(output.read_bytes())["source_sets"]["source_files"] == ["rtl/a.scala", "rtl/a.scala"]
+    assert "report_reference" not in json.loads(output.read_bytes())
+    output.unlink()
+    def fail_replace(*_args):
+        raise OSError("rename failed")
+    monkeypatch.setattr("processor_discover.core.curated_publisher.os.replace", fail_replace)
+    with pytest.raises(OSError, match="rename failed"):
+        publish_curated_core(plan, **kwargs)
+    assert not output.exists() and not list(output.parent.glob("*.tmp"))

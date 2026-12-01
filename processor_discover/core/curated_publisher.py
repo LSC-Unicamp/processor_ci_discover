@@ -1,15 +1,22 @@
-"""DIS-D detached publication preflight. No production writer lives in this module.
+"""DIS-D detached preflight and gated atomic core-config/v1 publication.
 
-CFG-02 publication awaits the all-consumer comparison. This module owns only a
-read-only plan; the neutral package owns the
-schema, source resolver and selected-value projection.
+The receipt has ``review_commit`` and ``review_path`` locating a committed JSON
+blob, plus ``review_sha256`` and the blob's ``review`` object. The review object
+contains review_status="reviewed", comparison_status="accepted", evidence_ref,
+core_digest, report_reference,
+effective_job_digest, source_revision, stage, consumer and profile. The profile
+is the effective job's frontend and frontend_version. The locator is accepted
+only when its commit is an ancestor of the supplied checkout's HEAD.
 """
 from __future__ import annotations
 
 from copy import deepcopy
 from hashlib import sha256
 import json
+import os
 import re
+import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -147,9 +154,93 @@ def preflight_curated_publication(
     }
 
 
-def publish_curated_core(*_args: Any, **_kwargs: Any) -> None:
-    """Fail closed until the all-consumer CFG-02 publication gate is accepted."""
-    raise RuntimeError("DIS-D publication requires reviewed CFG-02 all-consumer gate")
+def publish_curated_core(
+    plan: Mapping[str, Any], *, effective_job: Any = None,
+    receipt: Mapping[str, Any] | None = None, checkout: Path | None = None,
+    output_path: Path | None = None, **unsupported: Any,
+) -> dict[str, Any]:
+    """Write one authored JSON document after exact committed CFG-02 review."""
+    from processor_ci_configuration_contracts import EffectiveJob, canonical_digest, load_core
+
+    if unsupported or not isinstance(plan, Mapping) or plan.get("status") != "preflight_only" \
+            or plan.get("publication_allowed") is not False:
+        raise ValueError("CFG-02 preflight plan required")
+    if not isinstance(effective_job, EffectiveJob):
+        raise ValueError("CFG-02 approved neutral EffectiveJob required")
+    if not isinstance(receipt, Mapping) or checkout is None or output_path is None:
+        raise ValueError("CFG-02 committed review receipt and paths required")
+    draft = plan["core_draft"]
+    core = load_core(draft, config_key=draft["config_key"])
+    job = effective_job.raw
+    core_digest = canonical_digest(core.raw)
+    stage = job.get("stage")
+    expected_sources = plan["source_projection"].get(stage)
+    if stage not in ("normal", "simulation") or expected_sources is None or \
+            job.get("config_key") != draft["config_key"] or \
+            job.get("core_digest") != core_digest or \
+            job.get("source_revision") != draft["source_revision"] or \
+            job.get("rtl_files") != expected_sources["rtl_files"] or \
+            job.get("source_files") != expected_sources["source_files"] or \
+            job.get("include_dirs") != expected_sources["include_dirs"]:
+        raise ValueError("CFG-02 effective job differs from preflight")
+    commit, path, digest = (receipt.get(key) for key in
+                            ("review_commit", "review_path", "review_sha256"))
+    if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit) or \
+            not isinstance(path, str) or not path or path.startswith("/") or \
+            ".." in Path(path).parts or not isinstance(digest, str) or not _DIGEST.fullmatch(digest):
+        raise ValueError("CFG-02 invalid review locator")
+    root = Path(checkout)
+    def git(*args: str) -> bytes:
+        try:
+            return subprocess.run(["git", "-C", str(root), *args], check=True,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise ValueError("CFG-02 review commit unavailable") from exc
+    head = git("rev-parse", "HEAD").decode().strip()
+    git("merge-base", "--is-ancestor", commit, head)
+    blob = git("show", f"{commit}:{path}")
+    try:
+        reviewed = json.loads(blob)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("CFG-02 invalid committed review") from exc
+    review = receipt.get("review")
+    expected_review = {
+        "review_status": "reviewed", "comparison_status": "accepted",
+        "evidence_ref": review.get("evidence_ref") if isinstance(review, Mapping) else None,
+        "core_digest": core_digest, "report_reference": plan["report_reference"],
+        "effective_job_digest": effective_job.digest,
+        "source_revision": draft["source_revision"], "stage": stage,
+        "consumer": job.get("consumer"),
+        "profile": {"frontend": job.get("frontend"), "frontend_version": job.get("frontend_version")},
+    }
+    if sha256(blob).hexdigest() != digest or reviewed != review or \
+            not isinstance(review, Mapping) or dict(review) != expected_review or \
+            not isinstance(review.get("evidence_ref"), str) or not review["evidence_ref"] or \
+            not isinstance(job.get("consumer"), str) or not job["consumer"] or \
+            not isinstance(job.get("frontend"), str) or not job["frontend"]:
+        raise ValueError("CFG-02 committed review does not accept exact plan and job")
+    output = Path(output_path)
+    if output.exists():
+        raise FileExistsError(output)
+    payload = (json.dumps(core.raw, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="wb", prefix=f".{output.name}.",
+                                         suffix=".tmp", dir=output.parent, delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, output)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+    return {"core_path": str(output), "core_digest": core_digest,
+            "catalog_reference": deepcopy(plan["catalog_reference"]),
+            "report_reference": deepcopy(plan["report_reference"]),
+            "review_reference": {"commit": commit, "path": path, "sha256": digest,
+                                 "evidence_ref": review["evidence_ref"]}}
 
 
 def project_curated_job(
