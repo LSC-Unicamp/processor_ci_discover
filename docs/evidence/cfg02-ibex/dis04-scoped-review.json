@@ -1,0 +1,36 @@
+{
+  "comparison_reference": {
+    "path": "docs/evidence/cfg02-ibex/profile-comparison.json",
+    "sha256": "2a224a1841482a22a1906b82159e142142f4105a0619a910f7fb288469131cce"
+  },
+  "comparison_status": "accepted",
+  "consumer": "rvbench",
+  "core_digest": "da18666d3cb91be81a1d2502913d2b80470db0202eaf98adf0ec9eab0bf9099a",
+  "effective_job_digest": "d6c1b6ba362c6d03f1339c2fc06dbec2c1d188a698f3b58ecb27ac060b7e633f",
+  "gate": "DIS-04-ibex-scoped",
+  "legacy_input_reference": {
+    "config_key": "ibex",
+    "sha256": "4bd90ca5fcb2b824fa41ce89616d113f8dcf261daa4e0c873edca06c55b12216"
+  },
+  "profile": {
+    "frontend": "verilator",
+    "frontend_version": "5.054"
+  },
+  "report_reference": {
+    "candidate_id": "4232691c276d4f86505a9edaf7d22911e312dc7e3529584e3b9d13714a9c81d1",
+    "path": "docs/evidence/cfg02-ibex/profile-report.json",
+    "report_id": "977a7d8e6b45892926dce22c2b096da5a4e9c8af90451ded7bfb06c81cf3d88d",
+    "sha256": "2faf4aea573c0323f005c4fe094cad9bc9d1a4e8c0a0ba965245e917f0f824a4"
+  },
+  "review_status": "reviewed",
+  "scope": "rv_bench_rtl_validation",
+  "source_revision": "19592a1fc7ba7e85427906cd4d86b8356b91a45d",
+  "stage": "simulation",
+  "unavailable_consumers": {
+    "Inspector": "not_switched_frontend_outcome_unavailable",
+    "NTV": "not_switched_prepared_bundle_unavailable",
+    "Perf": "not_switched_synthesis_outcome_unavailable",
+    "Wrapper": "not_switched_frozen_main_job_unavailable",
+    "other_rvbench_jobs": "not_switched"
+  }
+}
