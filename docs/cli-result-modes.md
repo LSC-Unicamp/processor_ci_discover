@@ -7,7 +7,7 @@ The `processor_discover.cli` entrypoint supports three output modes via the
 
 | Mode     | Stdout content                             | Stderr content                     |
 |----------|--------------------------------------------|------------------------------------|
-| `legacy` | Existing progress, `Result:` prefix and pretty JSON config | Existing diagnostics |
+| `legacy` | Existing progress and `Result:` prefix; neutral v1 JSON on success | Existing diagnostics |
 | `json`   | Exactly one UTF-8 JSON object (machine)    | Progress, diagnostics, errors      |
 | `text`   | One stable summary line + key/value paths  | Progress, diagnostics, errors      |
 
@@ -32,9 +32,9 @@ these required fields:
 | Field                  | Type         | Description                                          |
 |------------------------|--------------|------------------------------------------------------|
 | `status`               | string       | One of `validated`, `no_success`, `blocked`, `tool_failure` |
-| `validation_level`     | string       | From `config.discovery.validation_gate.level`, or `"none"` |
+| `validation_level`     | string       | From the flat producer validation snapshot, or `"none"` |
 | `selected_candidate_id`| string/null  | Candidate ID of the successful candidate, or `null`  |
-| `canonical_config_path`| string/null  | Path to the canonical config file (validated only)   |
+| `canonical_config_path`| string/null  | Path to neutral `core-config/v1` (validated only)    |
 | `report_path`          | string/null  | Path to the saved discovery report, or `null`        |
 | `stop_reason`          | string       | Why the search stopped (e.g. `"none"`, `"run_timeout"`) |
 | `diagnostic_count`     | integer      | Total diagnostics across all candidates              |
@@ -75,10 +75,11 @@ candidate=<candidate_id>
 
 ## Legacy compatibility
 
-The default `--output-mode legacy` preserves the original behaviour exactly:
-the CLI prints `Result:` followed by the full JSON config and returns `0` when
-the config has `is_simulable` set, `1` otherwise. Existing scripts that parse
-the `Result:` prefix continue to work unchanged.
+The default `--output-mode legacy` retains the `Result:` prefix and `0`/`1`
+exit convention. On success, its JSON body is now the canonical neutral
+`core-config/v1` document; on failure it can show the flat candidate snapshot.
+Scripts that parse the prefix still find it, but scripts that read flat fields
+such as `sim_files` from a successful result need a reviewed neutral adapter.
 
 ## Examples
 
