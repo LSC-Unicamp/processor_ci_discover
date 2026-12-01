@@ -48,7 +48,7 @@ unreviewed execution claim.
 | `patch` | `preparation.reviewed_patches` | Not emitted without reviewed patch input |
 | `patch_subdir` | `preparation.patch_subdir` | Not emitted |
 | `pre_script` | `preparation.generator.command` | Conditional declared recipe; actual executed argv stays in report |
-| `pre_script_timeout` | Reviewed execution/preparation policy | Not emitted |
+| `pre_script_timeout` | Reviewed execution/preparation policy | Configured ceiling not emitted; invocation may record timeout outcome |
 | `repository` | `repository` | Emitted from request |
 | `scala_version` | None; legacy adapter only | Not emitted |
 | `schema_version` | `schema_version: "1.0.0"` | Emitted |
@@ -57,7 +57,7 @@ unreviewed execution claim.
 | `source_files` | `source_sets.source_files` | Conditional authored generator sources; duplicates retained |
 | `submodule_excludes` | `preparation.submodules` | Not emitted without reviewed input |
 | `top_module` | `elaboration.top` | Emitted from validated candidate |
-| `validate_timeout` | Reviewed execution policy | Runtime/report only |
+| `validate_timeout` | Reviewed execution policy | Configured ceiling not emitted; invocation may record timeout outcome |
 | `work_library` | `source_sets.vhdl.default_library` | Conditional on observed GHDL analyze job |
 | `wrapper_validation_timeout` | Consumer-specific execution policy | Not emitted |
 
@@ -94,3 +94,38 @@ This changes the canonical output format. It does not claim that consumers can
 already execute from neutral v1. Exact frontend flags, tool versions and run
 outcomes remain available in the saved report, and consumers must use their
 reviewed adapter or effective-job resolver before switching.
+
+## Report coverage limits
+
+“Report only” does not mean every report has a complete value for that field.
+The report records **the run that occurred**. A successful candidate can have
+ordered sources, top, exact launched argv/cwd, tool outcome, diagnostics and
+available tool versions. The flat `output_json` snapshot is optional: the
+accepted pinned ibex comparison report succeeds with `output_json: null`.
+
+- `discovery.*` is represented by report status, candidate ranking, selected
+  candidate, stop reason and invocations. Those facts establish only the
+  performed lint or elaboration gate; they do not prove simulation, ISA,
+  memory topology or the correct CPU top for an unseen workload.
+- For `extra_flags`, `defines` and `language_version`, the report preserves
+  what an actual frontend invocation passed when those switches appear in
+  argv. It does not infer an omitted frontend default. `define_evidence` and
+  `manifest_selection.defines` are conditional; a proposed define is not a
+  verified choice and an unlaunched command has no effective argv.
+- `pre_script` is a declared recipe. `preparation_invocations` records the
+  command actually launched when preparation ran. The report does not certify
+  that the declared string is portable or safe to execute elsewhere.
+- Configured `pre_script_timeout`, `validate_timeout` and
+  `wrapper_validation_timeout` are not general report fields. An invocation
+  may record `elapsed_seconds`, `outcome`, `reason` and `stop_reason`; these
+  do not reconstruct the original configured ceiling.
+- `source_revision`, dirty state and tool versions can be `unavailable` or
+  unknown. A report on a dirty checkout is not an immutable source pin.
+  `catalog_proposals`, `provisional_clues`, `generated_lineage` and
+  `provenance_records` are optional or conditional, not complete per-core
+  metadata inventories.
+- Metadata and policy fields that are absent from the core—license,
+  description, patches, submodule policy, build-tool/runtime choices, search
+  paths and Inspector/Wrapper-specific settings—are not supplied by the
+  discovery report merely because the neutral schema could hold them. Their
+  absence means no supported value was established by this producer.
