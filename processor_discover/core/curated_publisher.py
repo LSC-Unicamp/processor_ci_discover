@@ -294,9 +294,13 @@ _DIS04_REPORT = {"path": "docs/evidence/cfg02-ibex/profile-report.json",
                  "sha256": "2faf4aea573c0323f005c4fe094cad9bc9d1a4e8c0a0ba965245e917f0f824a4"}
 _DIS04_COMPARISON = {"path": "docs/evidence/cfg02-ibex/profile-comparison.json",
                      "sha256": "2a224a1841482a22a1906b82159e142142f4105a0619a910f7fb288469131cce"}
-_DIS04_UNAVAILABLE = {"Wrapper": "not_switched_unavailable", "Inspector": "not_switched_unavailable",
-                      "NTV": "not_switched_unavailable", "Perf": "not_switched_unavailable",
-                      "other_rvbench_jobs": "not_switched_unavailable"}
+_DIS04_UNAVAILABLE = {
+    "Wrapper": "not_switched_frozen_main_job_unavailable",
+    "Inspector": "not_switched_frontend_outcome_unavailable",
+    "NTV": "not_switched_prepared_bundle_unavailable",
+    "Perf": "not_switched_synthesis_outcome_unavailable",
+    "other_rvbench_jobs": "not_switched",
+}
 
 
 def publish_scoped_ibex_core(
