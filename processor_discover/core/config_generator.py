@@ -560,11 +560,14 @@ def normalize_generated_config(
     repo_root: str | None = None,
     invocation_sink: list | None = None,
     context: RunContext | None = None,
+    comparison_profile: str | None = None,
 ) -> dict:
     """Apply the shared contract and validate generated RTL when a checkout is available.
 
     Record each executed Verilator lint call in *invocation_sink* when supplied.
     """
+    if comparison_profile not in (None, "rv_bench_rtl_validation"):
+        raise ValueError("unsupported generated RTL comparison profile")
     config["schema_version"] = "2.0"
     config["sim_files"] = list(config.get("sim_files") or config.get("files") or [])
     config.setdefault("march", "rv32i")
@@ -583,6 +586,17 @@ def normalize_generated_config(
             command += [f"-I{path}" for path in config.get("include_dirs", [])]
             command += list(config.get("extra_flags", []))
             command += list(config["sim_files"])
+            if comparison_profile == "rv_bench_rtl_validation":
+                from .legacy_input import _RV_BENCH_WARNINGS
+                if (config["sim_files"] != ["VexRiscv.v"] or
+                        config["top_module"] != "VexRiscv" or
+                        config.get("include_dirs", []) or config.get("extra_flags", [])):
+                    raise ValueError("unsupported pinned VexRiscv generated RTL profile inputs")
+                command = ["verilator", "--lint-only", "-Wall", "--no-timing",
+                           "-Wno-PROCASSWIRE", "--relative-includes", "-DEN_EXCEPT",
+                           "-DEN_RVZICSR", "--language", "1800-2017", "--sv",
+                           *_RV_BENCH_WARNINGS, "--top-module", "VexRiscv",
+                           os.path.abspath(os.path.join(repo_root, "VexRiscv.v"))]
             stopped = context is not None and (
                 context.remaining() == 0 or context.stop_reason in
                 {"run_timeout", "command_timeout", "output_limit", "interrupted", "resource_limit"}
@@ -2032,6 +2046,15 @@ def generate_processor_config(
         import subprocess
         if not local_repo or not core_name or not isinstance(reviewed_chisel_sbt, dict):
             raise ValueError("reviewed SBT selection requires local_repo, core_name and recipe")
+        if reviewed_chisel_sbt.get("profile") not in (None, "rv_bench_rtl_validation"):
+            raise ValueError("unsupported reviewed SBT comparison profile")
+        if reviewed_chisel_sbt.get("profile") == "rv_bench_rtl_validation" and (
+                core_name != "VexRiscv" or
+                reviewed_chisel_sbt.get("source_revision") != "2130484fe93c04edc0f17a4991108fdef9db89b3" or
+                reviewed_chisel_sbt.get("config_sha256") != "0b93b78d9e513a3dc690a4b1ab4616cf1e240725966b4d42f13a3f72b9c05ce6" or
+                reviewed_chisel_sbt.get("recipe_sha256") != "955409e346199dd5ac6e9773f9237f8e34a9b5494ec2f9234427b1d4bc9b7191" or
+                reviewed_chisel_sbt.get("main_class") != "vexriscv.demo.VexRiscvCachedWishboneForSim"):
+            raise ValueError("unsupported pinned VexRiscv comparison source/config/recipe")
         revision = subprocess.run(["git", "-C", local_repo, "rev-parse", "HEAD"],
                                   capture_output=True, text=True, check=True).stdout.strip()
         if revision != reviewed_chisel_sbt.get("source_revision"):
@@ -2902,7 +2925,8 @@ def generate_processor_config(
         # Add repository URL
         config["repository"] = url
         normalize_generated_config(
-            config, destination_path, invocation_sink=invocation_evidence, context=run_context
+            config, destination_path, invocation_sink=invocation_evidence, context=run_context,
+            comparison_profile=reviewed_chisel_sbt.get("profile") if reviewed_chisel_sbt else None,
         )
         config["discovery"]["max_candidates"] = run_context.max_candidates
 
