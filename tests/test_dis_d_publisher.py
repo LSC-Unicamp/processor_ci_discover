@@ -197,3 +197,96 @@ def test_committed_receipt_exact_publish_and_refusals(tmp_path, monkeypatch):
     with pytest.raises(OSError, match="rename failed"):
         publish_curated_core(plan, **kwargs)
     assert not output.exists() and not list(output.parent.glob("*.tmp"))
+
+
+def test_dis04_scoped_ibex_receipt_and_atomic_roundtrip(tmp_path, monkeypatch):
+    from pathlib import Path
+    from test_dis_d_pinned import _report
+    from processor_discover.core import curated_publisher as publisher
+
+    root = Path(__file__).resolve().parents[1]
+    rv = Path('/home/gabcro/Code/Processor_CI/RV-Bench/config/cores')
+    saved = (root / 'docs/evidence/cfg02-ibex/profile-report.json').read_bytes()
+    flat_bytes = (rv / 'ibex.json').read_bytes()
+    flat = json.loads(flat_bytes)
+    catalog = json.loads((rv / 'params/ibex.params.json').read_bytes())
+    report = _report(json.loads(saved))
+    values = {k: flat[k] for k in ('name', 'folder', 'repository')}
+    values['config_key'] = 'ibex'
+    attribution = {k: {'source': 'pinned flat config', 'evidence': 'ibex.json', 'value': v}
+                   for k, v in values.items()}
+    plan = preflight_curated_publication(
+        report, report_path='docs/evidence/cfg02-ibex/profile-report.json',
+        saved_report_bytes=saved, catalog_path='config/cores/params/ibex.params.json',
+        catalog=catalog, catalog_sha256=sha256(json.dumps(catalog, sort_keys=True,
+        separators=(',', ':'), ensure_ascii=False).encode()).hexdigest(),
+        **values, family=flat['param_family'], selected_values=flat['parameters'],
+        attribution=attribution, legacy_input_bytes=flat_bytes,
+        legacy_input_sha256=sha256(flat_bytes).hexdigest())
+    for name in plan['source_projection']['simulation']['rtl_files']:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('module ibex_top; endmodule\n')
+    for name in plan['source_projection']['simulation']['include_dirs']:
+        (tmp_path / name).mkdir(parents=True, exist_ok=True)
+    job = project_curated_job(plan, stage='simulation', source_root=tmp_path,
+                              catalog=catalog, defaults={}, request={
+                                  'frontend': 'verilator', 'frontend_version': '5.054'},
+                              consumer='rvbench')
+    assert job.digest == publisher._DIS04_JOB_DIGEST
+    repo = tmp_path / 'review_repo'
+    repo.mkdir()
+    def git(*args):
+        return subprocess.check_output(['git', '-C', str(repo), *args], stderr=subprocess.DEVNULL).decode().strip()
+    git('init', '-q')
+    git('config', 'user.email', 'review@example.org')
+    git('config', 'user.name', 'Review')
+    review = {'gate': 'DIS-04-ibex-scoped', 'scope': 'rv_bench_rtl_validation',
+              'review_status': 'reviewed', 'comparison_status': 'accepted',
+              'unavailable_consumers': publisher._DIS04_UNAVAILABLE,
+              'legacy_input_reference': plan['legacy_input_reference'],
+              'comparison_reference': publisher._DIS04_COMPARISON,
+              'core_digest': job.raw['core_digest'], 'report_reference': plan['report_reference'],
+              'effective_job_digest': job.digest, 'source_revision': job.raw['source_revision'],
+              'stage': 'simulation', 'consumer': 'rvbench',
+              'profile': {'frontend': 'verilator', 'frontend_version': '5.054'}}
+    blob = json.dumps(review, sort_keys=True).encode()
+    (repo / 'review.json').write_bytes(blob)
+    git('add', 'review.json')
+    git('commit', '-qm', 'review')
+    receipt = {'review_commit': git('rev-parse', 'HEAD'), 'review_path': 'review.json',
+               'review_sha256': sha256(blob).hexdigest(), 'review': review}
+    output = tmp_path / 'published/core-config/v1/ibex.json'
+    kwargs = {'effective_job': job, 'receipt': receipt, 'checkout': repo, 'output_path': output}
+    with pytest.raises(ValueError, match='not been accepted'):
+        publisher.publish_scoped_ibex_core(plan, **kwargs)
+    monkeypatch.setattr(publisher, '_ACCEPTED_DIS04_IBEX_REVIEWS',
+                        frozenset({(receipt['review_commit'], receipt['review_path'], receipt['review_sha256'])}))
+    for changed in (
+        {'review_status': 'unreviewed'}, {'comparison_status': 'unavailable'},
+        {'core_digest': '0' * 64}, {'stage': 'normal'}, {'consumer': 'other'},
+        {'profile': {}}, {'report_reference': {}}, {'legacy_input_reference': {}},
+        {'effective_job_digest': '0' * 64}, {'comparison_reference': {}},
+        {'unavailable_consumers': {}},
+    ):
+        with pytest.raises(ValueError):
+            publisher.publish_scoped_ibex_core(plan, **(kwargs | {'receipt': receipt | {'review': review | changed}}))
+        assert not output.exists()
+    for key, value in [('core_draft', plan['core_draft'] | {'config_key': 'other'}),
+                       ('legacy_input_reference', {}), ('report_reference', {}),
+                       ('source_projection', plan['source_projection'] | {'simulation':
+                        plan['source_projection']['simulation'] | {'rtl_files': []}})]:
+        with pytest.raises(ValueError):
+            publisher.publish_scoped_ibex_core(plan | {key: value}, **kwargs)
+    for field, value in [('stage', 'normal'), ('consumer', 'other'),
+                         ('frontend', 'other'), ('frontend_version', '0')]:
+        with pytest.raises(ValueError):
+            publisher.publish_scoped_ibex_core(plan, **(kwargs | {'effective_job':
+                neutral.EffectiveJob(json.dumps(job.raw | {field: value}))}))
+    result = publisher.publish_scoped_ibex_core(plan, **kwargs)
+    authored = json.loads(output.read_bytes())
+    assert neutral.load_core(authored, config_key='ibex').raw == plan['core_draft']
+    assert neutral.resolve_core_sources(authored, stage='simulation') == plan['source_projection']['simulation']
+    assert authored['source_sets'] == plan['core_draft']['source_sets']
+    assert all(k not in authored for k in ('report_reference', 'catalog_reference', 'review_reference'))
+    assert all(k in result for k in ('report_reference', 'catalog_reference', 'review_reference'))

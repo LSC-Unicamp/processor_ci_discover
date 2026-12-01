@@ -281,3 +281,108 @@ def project_curated_job(
         if actual["rtl_files"] != expected["rtl_files"] or actual.get("source_files") != expected["source_files"]:
             raise ValueError("neutral effective job differs from preflight sources")
     return job
+
+
+# DIS-04 is a separate, ibex-only publication authority. Main populates this
+# with the exact reviewed commit/path/blob tuple after accepting the receipt.
+_ACCEPTED_DIS04_IBEX_REVIEWS: frozenset[tuple[str, str, str]] = frozenset()
+_DIS04_LEGACY_SHA256 = "4bd90ca5fcb2b824fa41ce89616d113f8dcf261daa4e0c873edca06c55b12216"
+_DIS04_REVISION = "19592a1fc7ba7e85427906cd4d86b8356b91a45d"
+_DIS04_CORE_DIGEST = "da18666d3cb91be81a1d2502913d2b80470db0202eaf98adf0ec9eab0bf9099a"
+_DIS04_JOB_DIGEST = "d6c1b6ba362c6d03f1339c2fc06dbec2c1d188a698f3b58ecb27ac060b7e633f"
+_DIS04_REPORT = {"path": "docs/evidence/cfg02-ibex/profile-report.json",
+                 "sha256": "2faf4aea573c0323f005c4fe094cad9bc9d1a4e8c0a0ba965245e917f0f824a4"}
+_DIS04_COMPARISON = {"path": "docs/evidence/cfg02-ibex/profile-comparison.json",
+                     "sha256": "2a224a1841482a22a1906b82159e142f4105a0619a910f7fb288469131cce"}
+_DIS04_UNAVAILABLE = {"Wrapper": "not_switched_unavailable", "Inspector": "not_switched_unavailable",
+                      "NTV": "not_switched_unavailable", "Perf": "not_switched_unavailable",
+                      "other_rvbench_jobs": "not_switched_unavailable"}
+
+
+def publish_scoped_ibex_core(
+    plan: Mapping[str, Any], *, effective_job: Any, receipt: Mapping[str, Any],
+    checkout: Path, output_path: Path,
+) -> dict[str, Any]:
+    """Publish only the reviewed DIS-04 RV-Bench RTL-validation lint profile."""
+    from processor_ci_configuration_contracts import (
+        EffectiveJob, canonical_digest, load_core, resolve_core_sources,
+    )
+
+    if not isinstance(plan, Mapping) or plan.get("status") != "preflight_only" or \
+            plan.get("publication_allowed") is not False or not isinstance(effective_job, EffectiveJob) or \
+            not isinstance(receipt, Mapping):
+        raise ValueError("DIS-04 exact preflight, neutral job and scoped receipt required")
+    draft = plan["core_draft"]
+    core = load_core(draft, config_key="ibex")
+    job = effective_job.raw
+    sources = plan["source_projection"]["simulation"]
+    report = plan.get("report_reference")
+    legacy = plan.get("legacy_input_reference")
+    if draft.get("config_key") != "ibex" or draft.get("source_revision") != _DIS04_REVISION or \
+            legacy != {"sha256": _DIS04_LEGACY_SHA256, "config_key": "ibex"} or \
+            not isinstance(report, Mapping) or \
+            any(report.get(k) != v for k, v in _DIS04_REPORT.items()) or \
+            job.get("stage") != "simulation" or job.get("consumer") != "rvbench" or \
+            job.get("frontend") != "verilator" or job.get("frontend_version") != "5.054" or \
+            job.get("config_key") != "ibex" or job.get("source_revision") != _DIS04_REVISION or \
+            job.get("core_digest") != _DIS04_CORE_DIGEST or \
+            canonical_digest(core.raw) != _DIS04_CORE_DIGEST or effective_job.digest != _DIS04_JOB_DIGEST or \
+            any(job.get(k) != sources[k] for k in
+                ("rtl_files", "source_files", "include_dirs", "vhdl_libraries")) or \
+            job.get("top") != plan["selected_projection"]["top_module"] or \
+            job.get("design") != plan["selected_projection"] or \
+            resolve_core_sources(core.raw, stage="simulation") != sources or \
+            len(sources["rtl_files"]) != 8:
+        raise ValueError("DIS-04 plan or job is outside reviewed ibex lint profile")
+    output = Path(output_path)
+    if output.name != "ibex.json" or output.parent.name != "v1" or output.parent.parent.name != "core-config" or output.parent.parent.parent.name != "published":
+        raise ValueError("DIS-04 output must be core-config/v1/ibex.json")
+    commit, path, digest = (receipt.get(k) for k in ("review_commit", "review_path", "review_sha256"))
+    if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit) or \
+            not isinstance(path, str) or not path or path.startswith("/") or ".." in Path(path).parts or \
+            not isinstance(digest, str) or not _DIGEST.fullmatch(digest) or \
+            (commit, path, digest) not in _ACCEPTED_DIS04_IBEX_REVIEWS:
+        raise ValueError("DIS-04 review receipt has not been accepted for publication")
+    try:
+        root = Path(checkout)
+        subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", commit, "HEAD"],
+                       check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        blob = subprocess.run(["git", "-C", str(root), "show", f"{commit}:{path}"],
+                              check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+        reviewed = json.loads(blob)
+    except (OSError, subprocess.CalledProcessError, UnicodeDecodeError, json.JSONDecodeError, TypeError) as exc:
+        raise ValueError("DIS-04 committed review unavailable") from exc
+    review = receipt.get("review")
+    expected = {
+        "gate": "DIS-04-ibex-scoped", "scope": "rv_bench_rtl_validation",
+        "review_status": "reviewed", "comparison_status": "accepted",
+        "unavailable_consumers": _DIS04_UNAVAILABLE,
+        "legacy_input_reference": legacy, "comparison_reference": _DIS04_COMPARISON,
+        "core_digest": canonical_digest(core.raw), "report_reference": dict(report),
+        "effective_job_digest": effective_job.digest, "source_revision": _DIS04_REVISION,
+        "stage": "simulation", "consumer": "rvbench",
+        "profile": {"frontend": "verilator", "frontend_version": "5.054"},
+    }
+    if sha256(blob).hexdigest() != digest or reviewed != review or review != expected:
+        raise ValueError("DIS-04 committed review does not accept exact plan and job")
+    if output.exists():
+        raise FileExistsError(output)
+    payload = (json.dumps(core.raw, ensure_ascii=False, indent=2) + "\n").encode()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="wb", prefix=f".{output.name}.",
+                                         suffix=".tmp", dir=output.parent, delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, output)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+    return {"core_path": str(output), "core_digest": expected["core_digest"],
+            "catalog_reference": deepcopy(plan["catalog_reference"]),
+            "report_reference": deepcopy(report),
+            "review_reference": {"commit": commit, "path": path, "sha256": digest,
+                                 "comparison_reference": deepcopy(_DIS04_COMPARISON)}}
