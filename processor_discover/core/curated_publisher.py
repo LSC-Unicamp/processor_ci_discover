@@ -49,7 +49,12 @@ def preflight_curated_publication(
         saved = json.loads(saved_report_bytes)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError("invalid saved report") from exc
-    if saved != snapshot:
+    # Saved handoff references are appended after the DiscoveryReport is
+    # serialized. They are not part of its report identity.
+    saved_core = dict(saved) if isinstance(saved, dict) else saved
+    if isinstance(saved_core, dict):
+        saved_core.pop("wrapper_handoff", None)
+    if saved_core != snapshot:
         raise ValueError("saved report differs from actual report")
     if not isinstance(catalog, Mapping):
         raise ValueError("existing family catalog required")
@@ -66,7 +71,11 @@ def preflight_curated_publication(
     proposed = candidate["source_sets"]
     normal = resolve_core_sources(draft, stage="normal")
     simulation = resolve_core_sources(draft, stage="simulation")
-    if normal["rtl_files"] != proposed["files"] or normal["source_files"] != proposed["source_files"]:
+    expected_authored = draft["source_sets"]["source_files"]
+    override = draft_options.get("authored_source_override")
+    if override is None and expected_authored != proposed["source_files"]:
+        raise ValueError("authored sources differ from report proposal")
+    if normal["rtl_files"] != proposed["files"] or normal["source_files"] != expected_authored:
         raise ValueError("base or authored source roles differ from report")
     if simulation["rtl_files"] != proposed["simulation"]["effective_files"]:
         raise ValueError("simulation order differs from report")
@@ -76,11 +85,24 @@ def preflight_curated_publication(
     projection = project_selected_values(family=draft["design"]["family"],
                                          selected_values=selected, catalog=catalog_copy,
                                          original_top=candidate["top_module"])
-    if selected:
-        observed = candidate.get("build_context", {}).get("selected_binding")
-        if not isinstance(observed, dict) or any(observed.get(key) != projection[key]
-                for key in ("top_module", "verilog_params", "vhdl_generics", "generator_inputs")):
-            raise ValueError("selected binding differs from actual candidate")
+    observed = candidate.get("build_context", {}).get("selected_binding")
+    if selected and isinstance(observed, dict) and any(observed.get(key) != projection[key]
+            for key in ("top_module", "verilog_params", "vhdl_generics", "generator_inputs")):
+        raise ValueError("selected binding differs from actual candidate")
+    binding_evidence = ("candidate_selected_binding" if selected and isinstance(observed, dict)
+                        else "declared_projection_only")
+    # A generator command proves its entry point, not all private recipe inputs.
+    execution_evidence = {}
+    for name in selected:
+        execution_evidence[name] = {"status": "unavailable", "evidence_ref": None}
+    entry = selected.get("gen_entry_point")
+    if entry is not None:
+        invocations = [i for i in candidate.get("invocations", [])
+                       if i.get("outcome") == "success" and i.get("command") == "sbt"
+                       and any(arg == f"runMain vexriscv.demo.{entry}" for arg in i.get("argv", []))]
+        if invocations:
+            execution_evidence["gen_entry_point"] = {
+                "status": "observed_invocation", "evidence_ref": invocations[0]["invocation_id"]}
     load_core(draft, config_key=draft["config_key"])
     return {
         "status": "preflight_only", "publication_allowed": False,
@@ -91,6 +113,10 @@ def preflight_curated_publication(
                              "candidate_id": result["candidate_id"]},
         "source_projection": {"normal": normal, "simulation": simulation},
         "selected_projection": projection,
+        "selected_binding_evidence": binding_evidence,
+        "selected_execution_evidence": execution_evidence,
+        "source_proposal": deepcopy(proposed),
+        "authored_source_override": deepcopy(override),
     }
 
 

@@ -114,3 +114,12 @@ def test_approved_neutral_job_projection_remains_non_writing(tmp_path):
     assert job.raw["design"]["verilog_params"] == {"P0": "2"}
     assert plan["publication_allowed"] is False
     assert not list(tmp_path.glob("*.json"))
+
+
+def test_selected_without_observed_binding_is_declared_only():
+    report, args = fixture("vexriscv")
+    report.successful_candidate.build_context.clear()
+    args["saved_report_bytes"] = json.dumps(report.to_dict()).encode()
+    plan = preflight_curated_publication(report, **args)
+    assert plan["selected_binding_evidence"] == "declared_projection_only"
+    assert plan["selected_execution_evidence"]["P0"]["status"] == "unavailable"

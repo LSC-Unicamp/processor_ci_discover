@@ -86,6 +86,7 @@ def build_curated_core_draft(
     license: Any = _MISSING, notes: Any = _MISSING,
     preparation_records: tuple[Mapping[str, Any], ...] = (),
     attribution: Mapping[str, Any] | None = None,
+    authored_source_override: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Return ``{'draft': ..., 'report_id': ..., 'candidate_id': ..., 'attribution': ...}``.
 
@@ -141,9 +142,23 @@ def build_curated_core_draft(
     if projection["top_module"] != candidate["top_module"]:
         raise ValueError("selected top differs from validated candidate")
 
+    authored_sources = proposed["source_files"]
+    if authored_source_override is not None:
+        if set(authored_source_override) != {"source_files", "reason", "evidence_ref", "review_target"}:
+            raise ValueError("reviewed authored source override fields required")
+        if any(not isinstance(authored_source_override[key], str) or not authored_source_override[key]
+               for key in ("reason", "evidence_ref", "review_target")):
+            raise ValueError("reviewed authored source attribution required")
+        authored_sources = authored_source_override["source_files"]
+        if not isinstance(authored_sources, list) or not all(isinstance(p, str) and p for p in authored_sources):
+            raise ValueError("ordered authored source override required")
+        if report.output_json is None or authored_sources != report.output_json.get("source_files"):
+            raise ValueError("authored source override differs from saved output")
+        if authored_sources == proposed["source_files"]:
+            raise ValueError("redundant authored source override")
     source_sets: dict[str, Any] = {
         "files": deepcopy(proposed["files"]),
-        "source_files": deepcopy(proposed["source_files"]),
+        "source_files": deepcopy(authored_sources),
         "include_dirs": deepcopy(candidate["include_dirs"]),
     }
     vhdl = proposed.get("vhdl", {})

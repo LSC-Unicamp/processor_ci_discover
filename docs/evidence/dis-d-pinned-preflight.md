@@ -1,0 +1,7 @@
+# DIS-D pinned preflight
+
+The read-only preflight tests use the successful ibex `cfg02-ibex/profile-report.json` and VexRiscv `cfg02-vexriscv/report.json`, with the pinned flat `ibex.json` and `vexriscv_minimal.json` and their existing family `*.params.json` catalogs. Both flat configurations select `{}`. Their 22 and 18 catalog entries remain declarations; no defaults are promoted into selected values. The broader audited inventory's 48 unselected entries remain catalog-only.
+
+Ibex resolves 58 ordered base RTL files and the reviewed eight-file simulation selection. VexRiscv resolves one generated `VexRiscv.v` RTL file. Its saved report proposal lists 11 authored Scala paths, whereas `output_json.source_files` has 12 occurrences with `MuraxUtiles.scala` twice. A bounded, attributed override retains the saved output's exact order and leaves the original proposal in the preflight plan.
+
+The VexRiscv report records a successful `runMain vexriscv.demo.VexRiscvCachedWishboneForSim` invocation; the pinned `vexriscv_minimal.json` declares `runMain vexriscv.demo.GenSmallest`. This is an **execution mismatch**, so the report does not establish execution of the minimal generator. The report contains no `candidate.build_context.selected_binding`; any selected values in a future draft would be labeled declared projection unless independently observed. Only a matching generator entry point invocation may be labeled observed, and other recipe inputs remain unavailable. Production publication remains blocked on the CFG-02 all-consumer review.
