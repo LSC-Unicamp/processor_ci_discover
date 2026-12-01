@@ -1,7 +1,7 @@
 """DIS-D detached publication preflight. No production writer lives in this module.
 
-CFG-02 publication awaits the reviewed neutral effective-job API and all-consumer
-comparison. This module owns only a read-only plan; the neutral package owns the
+CFG-02 publication awaits the all-consumer comparison. This module owns only a
+read-only plan; the neutral package owns the
 schema, source resolver and selected-value projection.
 """
 from __future__ import annotations
@@ -10,6 +10,7 @@ from copy import deepcopy
 from hashlib import sha256
 import json
 import re
+from pathlib import Path
 from typing import Any, Mapping
 
 from .api import DiscoveryReport
@@ -83,7 +84,7 @@ def preflight_curated_publication(
     load_core(draft, config_key=draft["config_key"])
     return {
         "status": "preflight_only", "publication_allowed": False,
-        "deferred_gate": "reviewed neutral effective-job result and CFG-02 all-consumer comparison",
+        "deferred_gate": "CFG-02 all-consumer comparison and publication review",
         "core_draft": deepcopy(draft), "attribution": deepcopy(result["attribution"]),
         "catalog_reference": {**catalog_ref, "family": draft["design"]["family"]},
         "report_reference": {**report_ref, "report_id": result["report_id"],
@@ -94,5 +95,34 @@ def preflight_curated_publication(
 
 
 def publish_curated_core(*_args: Any, **_kwargs: Any) -> None:
-    """Fail closed until the reviewed neutral effective-job gate is wired."""
-    raise RuntimeError("DIS-D publication requires reviewed neutral effective-job and CFG-02 gate")
+    """Fail closed until the all-consumer CFG-02 publication gate is accepted."""
+    raise RuntimeError("DIS-D publication requires reviewed CFG-02 all-consumer gate")
+
+
+def project_curated_job(
+    plan: Mapping[str, Any], *, stage: str, source_root: Path,
+    catalog: Mapping[str, Any], defaults: dict[str, Any],
+    request: dict[str, Any], consumer: str,
+) -> Any:
+    """Resolve detached preflight inputs with the approved neutral job API.
+
+    The returned job is comparison evidence, never publication authority.
+    Tool-specific final argv must still be captured by its consumer.
+    """
+    from processor_ci_configuration_contracts import load_core, resolve_job
+
+    if plan.get("status") != "preflight_only" or plan.get("publication_allowed") is not False:
+        raise ValueError("reviewed non-writing preflight required")
+    draft = plan["core_draft"]
+    core = load_core(draft, config_key=draft["config_key"])
+    job = resolve_job(
+        core, stage=stage, source_revision=draft["source_revision"],
+        source_root=source_root, catalog=catalog, defaults=defaults,
+        request=request, consumer=consumer,
+    )
+    expected = plan["source_projection"].get(stage)
+    if expected is not None:
+        actual = job.raw
+        if actual["rtl_files"] != expected["rtl_files"] or actual.get("source_files") != expected["source_files"]:
+            raise ValueError("neutral effective job differs from preflight sources")
+    return job

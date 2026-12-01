@@ -6,7 +6,9 @@ from hashlib import sha256
 import pytest
 
 from processor_discover.core.api import CandidateResult, CandidateInvocationRecord, DiscoveryReport
-from processor_discover.core.curated_publisher import preflight_curated_publication, publish_curated_core
+from processor_discover.core.curated_publisher import (
+    preflight_curated_publication, project_curated_job, publish_curated_core,
+)
 
 neutral = pytest.importorskip("processor_ci_configuration_contracts")
 
@@ -77,8 +79,10 @@ def test_failed_unreviewed_or_mismatched_evidence_rejected():
         preflight_curated_publication(report, **(args | {"catalog_sha256": "0" * 64}))
     bad = deepcopy(report)
     bad.successful_candidate.source_sets["source_files"] = ["rtl/a.scala", "rtl/a.scala"]
-    with pytest.raises(Exception):
-        preflight_curated_publication(bad, **(args | {"saved_report_bytes": json.dumps(bad.to_dict()).encode()}))
+    duplicate_plan = preflight_curated_publication(
+        bad, **(args | {"saved_report_bytes": json.dumps(bad.to_dict()).encode()}))
+    assert duplicate_plan["source_projection"]["normal"]["source_files"] == [
+        "rtl/a.scala", "rtl/a.scala"]
     bad = deepcopy(report)
     bad.preparation_invocations = [CandidateInvocationRecord(command="generator", outcome="success")]
     with pytest.raises(ValueError, match="unreviewed report preparation"):
@@ -89,3 +93,24 @@ def test_failed_unreviewed_or_mismatched_evidence_rejected():
     bad.successful_candidate.source_sets["simulation"]["effective_files"] = ["rtl/wrong.sv"]
     with pytest.raises(ValueError, match="simulation"):
         preflight_curated_publication(bad, **(args | {"saved_report_bytes": json.dumps(bad.to_dict()).encode()}))
+
+
+def test_approved_neutral_job_projection_remains_non_writing(tmp_path):
+    report, args = fixture("ibex")
+    plan = preflight_curated_publication(report, **args)
+    rtl = tmp_path / "rtl"
+    rtl.mkdir()
+    for path in report.successful_candidate.files:
+        (tmp_path / path).write_text("module ibex; endmodule\n")
+    job = project_curated_job(
+        plan, stage="simulation", source_root=tmp_path,
+        catalog=args["catalog"], defaults={},
+        request={"frontend": "verilator", "frontend_version": "5.054"},
+        consumer="rvbench",
+    )
+    assert job.raw["rtl_files"] == [report.successful_candidate.files[0]]
+    assert job.raw["source_files"] == [report.successful_candidate.files[0]]
+    assert job.raw["top"] == "ibex"
+    assert job.raw["design"]["verilog_params"] == {"P0": "2"}
+    assert plan["publication_allowed"] is False
+    assert not list(tmp_path.glob("*.json"))
