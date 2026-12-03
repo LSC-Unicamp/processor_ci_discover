@@ -104,13 +104,14 @@ from ..runners.ghdl_runner import (
 from .preparation_execution import run_preparation_command
 from .preparation_isolation import ArtifactRejected, digest_preparation_artifact
 from .manifest_proposals import propose_manifest
+from .phase7_fusesoc_targets import propose_fusesoc_targets, classify_target_status
 from .source_order import SourcePlan, order_sources
 from .define_policy import LEGACY_GLOBAL_DEFINES, define_record, parse_define
 
 
 def _static_manifest_selection(
     repo_root: str, target: str | None,
-) -> tuple[Dict[str, Any] | None, SourcePlan | None, bool]:
+) -> tuple[Dict[str, Any] | None, SourcePlan | None, bool, dict | None]:
     """Inspect root manager metadata without running a repository command.
 
     The last value says whether the legacy preparation path must be skipped.
@@ -123,14 +124,61 @@ def _static_manifest_selection(
     manifests.extend(path.name for path in sorted(root.glob("*.core")))
     if not manifests:
         if target is None:
-            return None, None, False
+            return None, None, False, None
         return {"status": "no_manifest", "manifest_path": None, "target": target,
-                "reason": "explicit target has no root Bender or CAPI 2 manifest"}, None, True
+                "reason": "explicit target has no root Bender or CAPI 2 manifest"}, None, True, None
     if len(manifests) != 1:
         return {"status": "ambiguous_manifest", "manifest_path": None, "target": target,
-                "reason": "multiple root manager manifests: " + ", ".join(manifests)}, None, True
+                "reason": "multiple root manager manifests: " + ", ".join(manifests)}, None, True, None
 
     proposal = propose_manifest(repo_root, manifests[0], target=target)
+    contract = None
+    if target is not None and proposal.manager == "fusesoc" and (
+        proposal.status == "supported" or
+        "CAPI 2 file attributes require unsupported handling" in proposal.reason
+    ):
+        # The accepted CAPI adapter carries file-level metadata that the
+        # older manifest proposal intentionally does not parse.
+        try:
+            parsed = propose_fusesoc_targets(repo_root, manifests[0], target=target)
+            selected = parsed.targets[0]
+            status = classify_target_status(selected)
+            if status != "supported":
+                raise ValueError(f"CAPI 2 target is {status}")
+            paths = [entry.path for entry in selected.sources]
+            if proposal.status == "supported" and paths != list(proposal.source_files):
+                raise ValueError("CAPI 2 file metadata differs from manifest source proposal")
+            if len(paths) != len(set(paths)):
+                raise ValueError("CAPI 2 target repeats a source path")
+            vhdl = [entry for entry in selected.sources
+                    if Path(entry.path).suffix.lower() in {".vhd", ".vhdl"}]
+            declared = [entry for entry in selected.sources if entry.vhdl_library is not None]
+            if proposal.status != "supported" and not declared:
+                raise ValueError("CAPI 2 file attributes have no bindable VHDL library metadata")
+            if declared:
+                if len(vhdl) != len(selected.sources):
+                    raise ValueError("CAPI 2 library binding requires a VHDL-only target")
+                if any(entry.vhdl_library is None for entry in vhdl):
+                    raise ValueError("CAPI 2 target has missing VHDL library metadata")
+                if any(not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", entry.vhdl_library or "")
+                       for entry in vhdl):
+                    raise ValueError("CAPI 2 target has invalid VHDL library metadata")
+                contract = {"source_sets": {"files": paths, "vhdl": {
+                    "default_library": "work",
+                    "library_overrides": {entry.path: entry.vhdl_library for entry in vhdl
+                                          if entry.vhdl_library != "work"},
+                }}}
+            proposal = SimpleNamespace(
+                status="supported", manager="fusesoc", manifest_path=parsed.manifest_path,
+                target_id=selected.target_id, reason="", source_files=tuple(paths),
+                include_dirs=selected.include_dirs, defines=selected.defines,
+            )
+        except (OSError, UnicodeError, ValueError, KeyError) as exc:
+            proposal = SimpleNamespace(
+                status="unsupported_manifest", manager="fusesoc",
+                manifest_path=manifests[0], target_id=target, reason=str(exc),
+                source_files=(), include_dirs=(), defines=(),
+            )
     record: Dict[str, Any] = {
         "status": proposal.status, "manifest_path": proposal.manifest_path,
         "manager": proposal.manager,
@@ -148,15 +196,19 @@ def _static_manifest_selection(
     if proposal.status != "supported":
         # Unsupported metadata may use heuristic scanning only when no target
         # was required. The parser cannot authorize a manager script here.
-        return record, None, True
+        return record, None, True, None
     if target is None:
-        return record, None, False
+        return record, None, False, None
     try:
         plan = order_sources(repo_root, proposal.source_files, trust_manifest_order=True,
                              include_dirs=proposal.include_dirs, defines=proposal.defines)
     except ValueError as exc:
         record.update(status="unsafe_input", reason=str(exc))
-        return record, None, True
+        return record, None, True, None
+    if contract is not None and list(plan.effective_files) != contract["source_sets"]["files"]:
+        record.update(status="invalid_source_plan",
+                      reason="CAPI 2 library metadata does not match validated manifest plan")
+        return record, None, True, None
     record["effective_files"] = list(plan.effective_files)
     record["diagnostics"] = [
         {"code": item.code, "path": item.path, "details": item.details}
@@ -167,8 +219,8 @@ def _static_manifest_selection(
     problems = [item for item in plan.diagnostics if item.code in fatal]
     if problems:
         record.update(status="invalid_source_plan", reason=problems[0].details)
-        return record, None, True
-    return record, plan, True
+        return record, None, True, None
+    return record, plan, True, contract
 
 
 def _source_plan_record(plan: SourcePlan) -> Dict[str, Any]:
@@ -2520,10 +2572,18 @@ def generate_processor_config(
                 remove_repo(repo_name)
             return {}
         run_context.top_file_override = Path(selected_file)
-    manifest_record, manifest_plan, skip_manager = _static_manifest_selection(
+    manifest_record, manifest_plan, skip_manager, manifest_vhdl_contract = _static_manifest_selection(
         destination_path, run_context.dependency_target)
     if manifest_record is not None:
         run_context.cache["manifest_selection"] = manifest_record
+    if manifest_vhdl_contract is not None:
+        existing = run_context.cache.get("vhdl_source_contract")
+        if existing is not None and existing != manifest_vhdl_contract:
+            manifest_record.update(status="unsupported_manifest",
+                                   reason="caller VHDL contract conflicts with selected CAPI 2 libraries")
+            manifest_plan = None
+        else:
+            run_context.cache["vhdl_source_contract"] = manifest_vhdl_contract
 
     # Handle dependency managers (Bender, FuseSoC, etc.)
     # This must be done BEFORE scanning for files since it fetches external dependencies
