@@ -15,7 +15,9 @@ Key constraints
 
 from __future__ import annotations
 
+import shlex
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 
@@ -341,16 +343,23 @@ def adapt_invocation(
     outcome = invocation.get("outcome", "skipped")
     reason = invocation.get("reason", "")
 
-    # Require command/tool identity: the invocation must match the recipe's
-    # declared tool and command before we accept success or failure.
-    if recipe.tool == "sbt" and command and "sbt" not in command:
-        raise ValueError(
-            f"invocation command {command!r} does not match recipe tool {recipe.tool!r}"
-        )
-    if recipe.tool == "mill" and command and "mill" not in command:
-        raise ValueError(
-            f"invocation command {command!r} does not match recipe tool {recipe.tool!r}"
-        )
+    # A missing command or a substring such as "not-sbt" is not tool
+    # identity. Successful/failed observations also need the actual argv to
+    # match the declared recipe, including target and repeated arguments.
+    try:
+        command_tokens = shlex.split(command)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("invalid invocation command") from exc
+    if recipe.tool in ("sbt", "mill"):
+        if not command_tokens or Path(command_tokens[0]).name != recipe.tool:
+            raise ValueError(
+                f"invocation command {command!r} does not match recipe tool {recipe.tool!r}"
+            )
+    if outcome in ("success", "failure"):
+        if not actual_argv or Path(actual_argv[0]).name != recipe.tool:
+            raise ValueError("actual argv does not match recipe tool")
+        if recipe.declared_argv and actual_argv[:len(recipe.declared_argv)] != recipe.declared_argv:
+            raise ValueError("actual argv does not match declared recipe")
 
     if outcome == "success":
         new_status = "success"

@@ -381,6 +381,31 @@ class TestAdaptInvocation:
                 "outcome": "success",
             })
 
+    def test_missing_or_substring_command_cannot_claim_success(self):
+        recipe = make_scala_recipe(
+            recipe_id="strict-command", tool="sbt",
+            declared_argv=("sbt", "runMain", "Cpu"),
+        )
+        for command in ("", "not-sbt runMain Cpu"):
+            with pytest.raises(ValueError, match="does not match recipe tool"):
+                adapt_invocation(recipe, {
+                    "command": command,
+                    "argv": ["sbt", "runMain", "Cpu"],
+                    "outcome": "success",
+                })
+
+    def test_other_actual_tool_cannot_claim_success(self):
+        recipe = make_scala_recipe(
+            recipe_id="strict-argv", tool="sbt",
+            declared_argv=("sbt", "runMain", "Cpu"),
+        )
+        with pytest.raises(ValueError, match="actual argv"):
+            adapt_invocation(recipe, {
+                "command": "sbt runMain Cpu",
+                "argv": ["mill", "runMain", "Cpu"],
+                "outcome": "success",
+            })
+
     def test_blocked_reason_preserved(self):
         """Blocked invocation preserves original unavailable_fields."""
         recipe = make_scala_recipe(
@@ -441,21 +466,19 @@ class TestDeclaredVsActual:
         assert updated.actual_argv == ("sbt", "runMain", "Cpu")
         assert updated.invocation_status == "success"
 
-    def test_declared_argv_preserved_after_invocation(self):
+    def test_declared_argv_mismatch_rejected(self):
         recipe = make_scala_recipe(
             recipe_id="preserved",
             tool="sbt",
             authored_inputs=("src/Cpu.scala",),
             declared_argv=("sbt", "runMain", "Cpu", "--target", "fpga"),
         )
-        updated = adapt_invocation(recipe, {
-            "command": "sbt runMain Cpu",
-            "argv": ["sbt", "runMain", "Cpu"],
-            "outcome": "success",
-        })
-        # Declared argv has extra flags not present in actual
-        assert updated.declared_argv == ("sbt", "runMain", "Cpu", "--target", "fpga")
-        assert updated.actual_argv == ("sbt", "runMain", "Cpu")
+        with pytest.raises(ValueError, match="declared recipe"):
+            adapt_invocation(recipe, {
+                "command": "sbt runMain Cpu",
+                "argv": ["sbt", "runMain", "Cpu"],
+                "outcome": "success",
+            })
 
 
 # ---------------------------------------------------------------------------
