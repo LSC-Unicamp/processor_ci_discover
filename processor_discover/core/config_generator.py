@@ -2413,6 +2413,30 @@ def generate_processor_config(
         from .legacy_input import run_legacy_candidate
         return run_legacy_candidate(url, config_path, local_repo, legacy_input, context,
                                     run_timeout=run_timeout)
+    # Resolve caller choices before any clone, preparation, or HDL command.
+    if define_mode not in {"legacy", "strict"}:
+        raise ValueError("define_mode must be legacy or strict")
+    if explicit_defines and define_mode != "strict":
+        raise ValueError("explicit defines require strict define mode")
+    explicit_define_flags = [parse_define(raw) for raw in (explicit_defines or [])]
+    if selected_values is not None:
+        try:
+            from processor_ci_configuration_contracts import project_selected_values
+        except ImportError as exc:
+            raise RuntimeError("selected bindings require processor_ci_configuration_contracts on PYTHONPATH") from exc
+        if not top_module_override:
+            raise ValueError("selected bindings require an explicit top_module_override")
+        projection = project_selected_values(
+            family=selection_family, selected_values=selected_values,
+            catalog=selection_catalog, original_top=top_module_override,
+        )
+        projection["catalog_sha256"] = hashlib.sha256(
+            json.dumps(selection_catalog, sort_keys=True, separators=(",", ":"),
+                       ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+        top_module_override = projection["top_module"]
+    else:
+        projection = None
     if reviewed_chisel_sbt is not None:
         import subprocess
         if not local_repo or not core_name or not isinstance(reviewed_chisel_sbt, dict):
@@ -2444,30 +2468,6 @@ def generate_processor_config(
                 hashlib.sha256(pinned.get("pre_script", "").encode()).hexdigest() != reviewed_chisel_sbt.get("recipe_sha256") or
                 pinned.get("pre_script", "").split('"runMain ')[-1].rstrip('"') != reviewed_chisel_sbt.get("main_class")):
             raise ValueError("reviewed SBT recipe differs from legacy config")
-    # Resolve caller choices before any clone, preparation, or HDL command.
-    if define_mode not in {"legacy", "strict"}:
-        raise ValueError("define_mode must be legacy or strict")
-    if explicit_defines and define_mode != "strict":
-        raise ValueError("explicit defines require strict define mode")
-    explicit_define_flags = [parse_define(raw) for raw in (explicit_defines or [])]
-    if selected_values is not None:
-        try:
-            from processor_ci_configuration_contracts import project_selected_values
-        except ImportError as exc:
-            raise RuntimeError("selected bindings require processor_ci_configuration_contracts on PYTHONPATH") from exc
-        if not top_module_override:
-            raise ValueError("selected bindings require an explicit top_module_override")
-        projection = project_selected_values(
-            family=selection_family, selected_values=selected_values,
-            catalog=selection_catalog, original_top=top_module_override,
-        )
-        projection["catalog_sha256"] = hashlib.sha256(
-            json.dumps(selection_catalog, sort_keys=True, separators=(",", ":"),
-                       ensure_ascii=False).encode("utf-8")
-        ).hexdigest()
-        top_module_override = projection["top_module"]
-    else:
-        projection = None
     repo_name = core_name or _extract_repo_name(url)
     if core_name is None:
         existing_config = Path(config_path) / f"{repo_name}.json"
@@ -2561,31 +2561,50 @@ def generate_processor_config(
         raise FileNotFoundError(f"Local repository path does not exist: {local_repo}")
 
     if projection is not None and projection["generator_inputs"]:
-        # The neutral contract can identify a selected generator build, but
-        # no reviewed private recipe adapter can execute it yet. Preserve a
-        # distinct, schema-valid candidate without running unbound inputs.
-        if local_repo and Path(local_repo).is_dir():
-            run_context.repo_root = Path(local_repo).resolve()
-        message = "private recipe selections require a reviewed generator adapter"
-        run_context.candidates.append(CandidateResult(
-            top_module=top_module_override, roles=["requested"],
-            status="inconclusive", errors=[message],
-            build_context={"dependency_target": run_context.dependency_target,
-                           "selected_binding": projection},
-            repo_root=str(run_context.repo_root),
-            invocations=[CandidateInvocationRecord(
-                command="generator", argv=[], input_files=[], outcome="skipped",
-                reason=message,
-            )],
-        ))
-        _remove_stale_core_output(config_path, repo_name)
-        report = build_discovery_report(
-            repo_name=repo_name, repository_url=url, candidates=run_context.candidates,
-            output_json=None, repo_root=str(run_context.repo_root),
+        # This one pinned main class fixes the value in its authored Scala
+        # source. It accepts no value argument. Reuse the reviewed SBT route
+        # only when the selected value describes that exact recipe output.
+        pinned_source = (Path(local_repo) / "src/main/scala/vexriscv/demo/"
+                         "VexRiscvCachedWishboneForSim.scala") if local_repo else None
+        reviewed_selection = (
+            reviewed_chisel_sbt is not None
+            and reviewed_chisel_sbt.get("profile") == "rv_bench_rtl_validation"
+            and selection_family == "vexriscv"
+            and top_module_override == "VexRiscv"
+            and projection["generator_inputs"] == {"branch_prediction": "STATIC"}
+            and projection["bindings"] == {"branch_prediction": {
+                "kind": "private_recipe", "recipe": "vexriscv"}}
+            and pinned_source is not None and pinned_source.is_file()
+            and hashlib.sha256(pinned_source.read_bytes()).hexdigest()
+                == "3f1faab1c1988a8a36216f681e91b4993a846f9b70c0cdde44760b3f46c81ff2"
         )
-        _save_report_with_context(report, os.path.join(config_path, "discovery", repo_name),
-                                  repo_name, run_context)
-        return {}
+        if not reviewed_selection:
+            # A private binding cannot be converted into a CLI option or
+            # applied to a different generator. Retain distinct evidence.
+            if local_repo and Path(local_repo).is_dir():
+                run_context.repo_root = Path(local_repo).resolve()
+            message = ("private recipe selection lacks an exact reviewed value-to-recipe "
+                       "mapping; required: pinned VexRiscv SBT main class, "
+                       "branch_prediction=STATIC and matching authored Scala source")
+            run_context.candidates.append(CandidateResult(
+                top_module=top_module_override, roles=["requested"],
+                status="inconclusive", errors=[message],
+                build_context={"dependency_target": run_context.dependency_target,
+                               "selected_binding": projection},
+                repo_root=str(run_context.repo_root),
+                invocations=[CandidateInvocationRecord(
+                    command="generator", argv=[], input_files=[], outcome="skipped",
+                    reason=message,
+                )],
+            ))
+            _remove_stale_core_output(config_path, repo_name)
+            report = build_discovery_report(
+                repo_name=repo_name, repository_url=url, candidates=run_context.candidates,
+                output_json=None, repo_root=str(run_context.repo_root),
+            )
+            _save_report_with_context(report, os.path.join(config_path, "discovery", repo_name),
+                                      repo_name, run_context)
+            return {}
 
     # Use local repo if provided, otherwise clone.  Supplying -l is an explicit
     # request not to clone, so a typo must be reported rather than silently
@@ -3208,6 +3227,11 @@ def generate_processor_config(
 
         authored_sources = [Path(name).relative_to(destination_path).as_posix()
                             for name in find_scala_files(destination_path)]
+        if (projection is not None and projection["generator_inputs"]
+                and lineage is not None and not lineage.errors):
+            # The selected recipe claims only the authored sources that the
+            # verified producer lineage actually bound to its RTL output.
+            authored_sources = [source.path for source in lineage.authored_sources]
         _record_recipe_proposals(run_context, selection_family or repo_name, "chisel",
                                  authored_sources, invocation_evidence, launched_recipes,
                                  "chisel-reviewed-sbt-mill-v1")
@@ -3275,6 +3299,7 @@ def generate_processor_config(
                 build_context={
                     "generator_commands": [list(e.get("argv", [])) for e in invocation_evidence],
                     "generator_inputs": [list(e.get("input_files", [])) for e in invocation_evidence],
+                    **({"selected_binding": projection} if projection is not None else {}),
                 },
                 compile_command=[],
                 exit_code=None,
@@ -3393,6 +3418,7 @@ def generate_processor_config(
                 include_dirs=list(config.get("include_dirs", [])),
                 extra_flags=config.get("extra_flags", []),
                 parameters={},
+                build_context=({"selected_binding": projection} if projection is not None else {}),
                 compile_command=list(config["discovery"]["validation_gate"]["command"]),
                 exit_code=exit_code,
                 errors=errors,

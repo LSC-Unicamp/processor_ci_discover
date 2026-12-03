@@ -3,6 +3,7 @@
 import json
 import shutil
 from pathlib import Path
+from unittest.mock import patch
 
 import jsonschema
 import pytest
@@ -111,7 +112,24 @@ def test_private_recipe_selection_has_distinct_blocked_identity_without_executio
         assert candidate["status"] == "inconclusive"
         assert candidate["build_context"]["selected_binding"]["generator_inputs"] == {"STAGES": stages}
         assert candidate["invocations"][0]["outcome"] == "skipped"
+        assert "exact reviewed value-to-recipe mapping" in candidate["errors"][0]
         assert not (out / "demo.json").exists()
         ids.append(candidate["candidate_id"])
     assert ids[0] != ids[1]
     assert list(repo.iterdir()) == []
+
+
+def test_invalid_private_value_precedes_reviewed_recipe_git_probe(tmp_path):
+    catalog = {"parameters": [{"name": "STAGES", "type": "int",
+               "application": {"kind": "private_recipe", "recipe": "cpu"}}]}
+    with patch("processor_discover.core.config_generator.subprocess.run") as command:
+        with pytest.raises(ValueError):
+            generate_processor_config(
+                "https://example.invalid/cpu", str(tmp_path / "out"),
+                local_repo=str(tmp_path / "absent"), core_name="cpu",
+                top_module_override="Cpu", selected_values={"STAGES": "bad"},
+                selection_family="cpu", selection_catalog=catalog,
+                reviewed_chisel_sbt={"profile": "rv_bench_rtl_validation"},
+            )
+    command.assert_not_called()
+    assert not (tmp_path / "out").exists()
