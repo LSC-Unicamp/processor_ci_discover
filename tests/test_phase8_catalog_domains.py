@@ -713,3 +713,102 @@ def test_source_only_evidence_ref():
     result = correlate_catalog_parameter(p, source_evidence=src)
     assert "rtl/ibex_core.sv:42" in result.evidence_refs
     assert "test:1" in result.evidence_refs
+
+
+# ---------------------------------------------------------------------------
+# Regression: step=0 causes infinite loop (defect fix)
+# ---------------------------------------------------------------------------
+
+def test_int_step_zero_raises():
+    """Neutral spec step=0 must raise before any enumeration."""
+    p = _make_param(41, "ibex", "StepZero", "int", 10, "known_catalog_value",
+                      "verilog_top_param", "StepZero")
+    spec = {"type": "int", "min": 0, "max": 100, "step": 0,
+            "application": {"kind": "verilog_top_param", "target": "StepZero"}}
+    with pytest.raises(ValueError, match="step must be a positive integer"):
+        correlate_catalog_parameter(p, catalog_spec=spec)
+
+
+def test_range_step_zero_raises():
+    """Range type with neutral spec step=0 must raise before enumeration."""
+    p = _make_param(42, "ibex", "RangeStepZero", "range", 10, "known_catalog_value",
+                      "verilog_top_param", "RangeStepZero")
+    spec = {"type": "range", "min": 0, "max": 30, "step": 0,
+            "application": {"kind": "verilog_top_param", "target": "RangeStepZero"}}
+    with pytest.raises(ValueError, match="step must be a positive integer"):
+        correlate_catalog_parameter(p, catalog_spec=spec)
+
+
+# ---------------------------------------------------------------------------
+# Regression: source value without evidence_ref/digest accepted (defect fix)
+# ---------------------------------------------------------------------------
+
+def test_source_value_no_evidence_ref_rejected():
+    """Source evidence with value but no evidence_ref must be rejected."""
+    p = _make_param(43, "ibex", "NoRef", "int", 100, "known_catalog_value",
+                      "verilog_top_param", "NoRef")
+    src = {"value": 512, "source_sha256": "a" * 64}
+    with pytest.raises(ValueError, match="must include a nonempty evidence_ref"):
+        correlate_catalog_parameter(p, source_evidence=src)
+
+
+def test_source_value_no_sha256_rejected():
+    """Source evidence with value but no source_sha256 must be rejected."""
+    p = _make_param(44, "ibex", "NoSha", "int", 100, "known_catalog_value",
+                      "verilog_top_param", "NoSha")
+    src = {"value": 512, "evidence_ref": "src:10"}
+    with pytest.raises(ValueError, match="must include a source_sha256"):
+        correlate_catalog_parameter(p, source_evidence=src)
+
+
+def test_source_value_no_ref_no_sha_rejected():
+    """Source evidence with value but neither ref nor sha256 must be rejected."""
+    p = _make_param(45, "ibex", "NoRefNoSha", "int", 100, "known_catalog_value",
+                      "verilog_top_param", "NoRefNoSha")
+    src = {"value": 512}
+    with pytest.raises(ValueError, match="must include a source_sha256"):
+        correlate_catalog_parameter(p, source_evidence=src)
+
+
+def test_source_invalid_sha256_rejected():
+    """Source evidence with invalid SHA-256 must be rejected."""
+    p = _make_param(46, "ibex", "BadSha", "int", 100, "known_catalog_value",
+                      "verilog_top_param", "BadSha")
+    src = {"value": 512, "evidence_ref": "src:10", "source_sha256": "notahash"}
+    with pytest.raises(ValueError, match="valid 64-char hex digest"):
+        correlate_catalog_parameter(p, source_evidence=src)
+
+
+# ---------------------------------------------------------------------------
+# Regression: cross-family/source evidence accepted as corroboration (defect fix)
+# ---------------------------------------------------------------------------
+
+def test_source_family_conflict_rejected():
+    """Source evidence with different family must be rejected."""
+    p = _make_param(47, "ibex", "RV32E", "bool", True, "known_catalog_value",
+                      "verilog_top_param", "RV32E")
+    src = {"value": True, "evidence_ref": "src:10", "source_sha256": "a" * 64,
+           "family": "vexriscv"}
+    with pytest.raises(ValueError, match="family conflict"):
+        correlate_catalog_parameter(p, source_evidence=src)
+
+
+def test_source_name_conflict_rejected():
+    """Source evidence with different name must be rejected."""
+    p = _make_param(48, "ibex", "RV32E", "bool", True, "known_catalog_value",
+                      "verilog_top_param", "RV32E")
+    src = {"value": True, "evidence_ref": "src:10", "source_sha256": "a" * 64,
+           "name": "SomeOtherParam"}
+    with pytest.raises(ValueError, match="name conflict"):
+        correlate_catalog_parameter(p, source_evidence=src)
+
+
+def test_source_matching_family_name_accepted():
+    """Source evidence with matching family/name must be accepted."""
+    p = _make_param(49, "ibex", "RV32E", "bool", True, "known_catalog_value",
+                      "verilog_top_param", "RV32E")
+    src = {"value": True, "evidence_ref": "src:10", "source_sha256": "a" * 64,
+           "family": "ibex", "name": "RV32E"}
+    result = correlate_catalog_parameter(p, source_evidence=src)
+    assert result.seed is True
+    assert result.disposition == "searchable"

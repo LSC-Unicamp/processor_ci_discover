@@ -102,11 +102,57 @@ def _validate_catalog_spec(catalog_spec: Any) -> dict[str, Any]:
     return dict(catalog_spec)
 
 
-def _validate_source_evidence(source_evidence: Any) -> dict[str, Any]:
-    """Ensure source declaration evidence is a mapping."""
+def _validate_source_evidence(
+    source_evidence: Any, family: str, name: str
+) -> dict[str, Any]:
+    """Ensure source declaration evidence is a mapping with required fields.
+
+    Source-backed value evidence must carry its own nonempty source reference
+    and a valid SHA-256 digest.  The evidence must reference the same
+    family/name as the catalog parameter being correlated; otherwise it is
+    a cross-family conflict.
+    """
     if not isinstance(source_evidence, Mapping):
         raise ValueError("source declaration evidence must be a mapping")
-    return dict(source_evidence)
+    src = dict(source_evidence)
+    # --- Evidence ref required for value evidence ---
+    src_ref = src.get("evidence_ref")
+    if src_ref is not None and not isinstance(src_ref, str):
+        raise ValueError("source evidence evidence_ref must be a string")
+    # --- SHA-256 required when a value is present ---
+    src_val = src.get("value")
+    if src_val is not None:
+        src_sha = src.get("source_sha256")
+        if src_sha is None or not isinstance(src_sha, str):
+            raise ValueError(
+                f"source evidence for {family}.{name} must include a "
+                "source_sha256 when a value is present"
+            )
+        if len(src_sha) != 64 or not all(
+            c in "0123456789abcdef" for c in src_sha
+        ):
+            raise ValueError("source evidence source_sha256 must be a valid 64-char hex digest")
+        if not src_ref:
+            raise ValueError(
+                f"source evidence for {family}.{name} must include a "
+                "nonempty evidence_ref when a value is present"
+            )
+    # --- Cross-family/name conflict detection ---
+    src_family = src.get("family")
+    src_name = src.get("name")
+    if src_family is not None and src_family != family:
+        raise ValueError(
+            f"family conflict: source evidence family {src_family!r} "
+            f"does not match catalog parameter family {family!r} "
+            f"for {family}.{name}"
+        )
+    if src_name is not None and src_name != name:
+        raise ValueError(
+            f"name conflict: source evidence name {src_name!r} "
+            f"does not match catalog parameter name {name!r} "
+            f"for {family}.{name}"
+        )
+    return src
 
 
 def correlate_catalog_parameter(
@@ -144,9 +190,6 @@ def correlate_catalog_parameter(
     _validate_type(parameter.catalog_type)
     if catalog_spec is not None:
         catalog_spec = _validate_catalog_spec(catalog_spec)
-    if source_evidence is not None:
-        source_evidence = _validate_source_evidence(source_evidence)
-
     # --- Type conflict detection ---
     if (catalog_spec is not None
             and "type" in catalog_spec
@@ -155,6 +198,21 @@ def correlate_catalog_parameter(
             f"type conflict: catalog parameter type {parameter.catalog_type!r} "
             f"vs neutral catalog spec type {catalog_spec['type']!r} "
             f"for {parameter.family}.{parameter.parameter}"
+        )
+
+    # --- Extract fields (needed for source validation) ---
+    catalog_id = parameter.id
+    family = parameter.family
+    name = parameter.parameter
+    catalog_type = parameter.catalog_type
+    catalog_default = parameter.catalog_default
+    default_status = parameter.default_status
+    binding_kind = parameter.binding_kind
+
+    # --- Validate source evidence (family/name required) ---
+    if source_evidence is not None:
+        source_evidence = _validate_source_evidence(
+            source_evidence, family, name
         )
 
     # --- Gather evidence references ---
@@ -178,15 +236,6 @@ def correlate_catalog_parameter(
             f"{parameter.family}.{parameter.parameter}: "
             "no evidence references available"
         )
-
-    # --- Extract fields ---
-    catalog_id = parameter.id
-    family = parameter.family
-    name = parameter.parameter
-    catalog_type = parameter.catalog_type
-    catalog_default = parameter.catalog_default
-    default_status = parameter.default_status
-    binding_kind = parameter.binding_kind
 
     # Source value from adapter evidence
     source_value: Scalar | None = None
@@ -292,6 +341,11 @@ def correlate_catalog_parameter(
                 rng_min = int(neutral_min)
                 rng_max = int(neutral_max)
                 step = int(neutral_step) if neutral_step is not None else 1
+                if step < 1:
+                    raise ValueError(
+                        f"neutral spec step must be a positive integer "
+                        f"for {family}.{name}, got {step}"
+                    )
                 val = rng_min
                 while val <= rng_max:
                     candidates.append(val)
@@ -322,6 +376,11 @@ def correlate_catalog_parameter(
             rng_min = int(neutral_min)
             rng_max = int(neutral_max)
             step = int(neutral_step) if neutral_step is not None else 1
+            if step < 1:
+                raise ValueError(
+                    f"neutral spec step must be a positive integer "
+                    f"for {family}.{name}, got {step}"
+                )
             val = rng_min
             while val <= rng_max:
                 candidates.append(val)
@@ -348,7 +407,8 @@ def correlate_catalog_parameter(
                   (catalog_type == "unknown")
         if type_ok:
             seed = source_value
-            seed_evidence_ref = source_ref or parameter.catalog_source_ref
+            # Never fall back to catalog refs for source-derived seeds
+            seed_evidence_ref = source_ref
     elif has_neutral_spec and "default" in catalog_spec:
         neutral_default = catalog_spec["default"]
         if isinstance(neutral_default, (bool, int, str)):
