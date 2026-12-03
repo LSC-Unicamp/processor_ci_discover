@@ -317,7 +317,7 @@ class HdlOrchestrationTests(unittest.TestCase):
             )
 
         self.assertEqual(written_config["kind"], "core-config")
-        self.assertEqual(written_config["schema_version"], "1.0.0")
+        self.assertEqual(written_config["schema_version"], "1.1.0")
         self.assertEqual(written_config["elaboration"]["top"], "HeuristicCore")
         self.assertEqual(written_config["source_sets"]["files"], ["heuristic_core.sv"])
         self.assertTrue(config["discovery"]["validation_gate"]["passed"])

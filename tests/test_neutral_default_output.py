@@ -8,11 +8,11 @@ from jsonschema import validate
 
 from processor_discover.core.config import save_usable_config
 from processor_discover.core.api import CandidateInvocationRecord, CandidateResult
-from processor_discover.core.config_generator import _validated_vhdl_libraries
+from processor_discover.core.config_generator import _validated_tool_options, _validated_vhdl_libraries
 from processor_discover.core.output import create_output_json
 
 
-SCHEMA = json.loads((Path(__file__).resolve().parents[1] / "schemas/core-config-v1.json").read_text())
+SCHEMA = json.loads((Path(__file__).resolve().parents[1] / "schemas/core-config-v1.1.json").read_text())
 
 
 def _validated():
@@ -33,7 +33,7 @@ def test_neutral_v1_is_default_and_does_not_promote_compatibility_assumptions(tm
     path = save_usable_config(str(tmp_path), flat, "demo")
     document = json.loads(Path(path).read_text())
     validate(document, SCHEMA)
-    assert document["schema_version"] == "1.0.0"
+    assert document["schema_version"] == "1.1.0"
     assert document["source_sets"] == {"files": ["cpu.v"], "include_dirs": ["rtl"]}
     assert document["elaboration"] == {"top": "CpuCore"}
     assert "isa" not in document and "integration" not in document
@@ -88,6 +88,54 @@ def test_selected_ghdl_library_is_preserved_in_neutral_sources(tmp_path):
     path = save_usable_config(str(tmp_path), flat, "demo", vhdl=vhdl)
     document = json.loads(Path(path).read_text())
     assert document["source_sets"]["vhdl"]["default_library"] == "corelib"
+    assert document["source_sets"]["files"] == [
+        {"file": "pkg.vhd", "library": "corelib"},
+        {"file": "cpu.vhd", "library": "corelib"},
+    ]
+
+
+def test_selected_mixed_vhdl_libraries_and_simulation_options(tmp_path):
+    flat = _validated()
+    flat["sim_files"] = ["pkg.vhd", "cpu.vhd"]
+    candidate = CandidateResult(top_module="CpuCore", files=flat["sim_files"],
+        extra_flags=["--std=08", "-frelaxed"],
+        invocations=[CandidateInvocationRecord(
+            command="ghdl", argv=["ghdl", "-a", "--std=08", "-frelaxed",
+                                  "--work=support", "pkg.vhd"],
+            input_files=["pkg.vhd"], source_files=["pkg.vhd"],
+            outcome="success", exit_code=0,
+        ), CandidateInvocationRecord(
+            command="ghdl", argv=["ghdl", "-a", "--std=08", "-frelaxed",
+                                  "--work=core", "cpu.vhd"],
+            input_files=["cpu.vhd"], source_files=["cpu.vhd"],
+            outcome="success", exit_code=0,
+        )])
+    options = _validated_tool_options(candidate)
+    assert options == {"simulation": {"flags": {"ghdl": ["--std=08", "-frelaxed"]}}}
+    path = save_usable_config(str(tmp_path), flat, "demo",
+        vhdl=_validated_vhdl_libraries(candidate, str(tmp_path)), tool_options=options)
+    document = json.loads(Path(path).read_text())
+    validate(document, SCHEMA)
+    assert document["source_sets"]["files"] == [
+        {"file": "pkg.vhd", "library": "support"},
+        {"file": "cpu.vhd", "library": "core"},
+    ]
+    assert document["tool_options"] == options
+
+
+def test_selected_verilator_defines_are_separate_from_warning_flags():
+    candidate = CandidateResult(top_module="CpuCore", files=["cpu.sv"],
+        extra_flags=["-DSIMULATION", "-DFEATURE=1", "-Wno-fatal"],
+        invocations=[CandidateInvocationRecord(
+            command="verilator", argv=["verilator", "-DSIMULATION", "-DFEATURE=1",
+                                        "-Wno-fatal", "cpu.sv"],
+            input_files=["cpu.sv"], source_files=["cpu.sv"],
+            outcome="success", exit_code=0,
+        )])
+    assert _validated_tool_options(candidate) == {"simulation": {
+        "defines": ["SIMULATION", "FEATURE=1"],
+        "flags": {"verilator": ["-Wno-fatal"]},
+    }}
 
 
 def test_invalid_neutral_projection_does_not_replace_existing_config(tmp_path):

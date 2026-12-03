@@ -56,7 +56,7 @@ def test_real_validated_fallback_text_and_legacy_consumer(tmp_path):
     # The canonical config uses the neutral v1 shape; the report keeps the
     # flat candidate evidence and its compatibility-default provenance.
     canonical = json.loads(canonical_path.read_text())
-    assert canonical["schema_version"] == "1.0.0"
+    assert canonical["schema_version"] == "1.1.0"
     assert canonical["kind"] == "core-config"
     assert canonical["name"] == "tiny"
     assert canonical["elaboration"]["top"] == "Top"
@@ -74,7 +74,7 @@ def test_real_validated_fallback_text_and_legacy_consumer(tmp_path):
     legacy = _run(repo, output, "legacy")
     assert legacy.returncode == 0
     assert "Result: \n" in legacy.stdout
-    assert json.loads(legacy.stdout.split("Result: \n", 1)[1])["schema_version"] == "1.0.0"
+    assert json.loads(legacy.stdout.split("Result: \n", 1)[1])["schema_version"] == "1.1.0"
 
 
 def test_real_no_success_blocked_and_stale_cleanup(tmp_path):

@@ -13,13 +13,14 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 
-_SCHEMA = Path(__file__).resolve().parents[2] / "schemas" / "core-config-v1.json"
+_SCHEMA = Path(__file__).resolve().parents[2] / "schemas" / "core-config-v1.1.json"
 
 
 def project_neutral_core(
     flat: dict[str, Any], *, config_key: str,
     family: str | None = None, selected_values: dict[str, Any] | None = None,
     vhdl: dict[str, Any] | None = None,
+    tool_options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Describe the validated source closure without inventing other stages.
 
@@ -31,20 +32,32 @@ def project_neutral_core(
     simulation = flat.get("sim_files")
     if not isinstance(simulation, list) or not simulation:
         raise ValueError("neutral output requires a validated HDL source list")
+    if any(not isinstance(path, str) or not path for path in simulation) or \
+            len(simulation) != len(set(simulation)):
+        raise ValueError("neutral core-config/v1 validation failed: invalid or duplicate selected source")
     if not isinstance(config_key, str) or not config_key:
         raise ValueError("neutral output requires a config key")
 
-    source_sets: dict[str, Any] = {"files": list(simulation)}
+    library_by_file = dict((vhdl or {}).get("library_overrides", {}))
+    default_library = (vhdl or {}).get("default_library", "work")
+    if library_by_file.keys() - set(simulation):
+        raise ValueError("VHDL library evidence references an unselected source")
+    source_entries = [
+        {"file": path, "library": library_by_file.get(path, default_library)}
+        if vhdl and Path(path).suffix.lower() in {".vhd", ".vhdl"} else path
+        for path in simulation
+    ]
+    source_sets: dict[str, Any] = {"files": source_entries}
     if "include_dirs" in flat:
         source_sets["include_dirs"] = list(flat["include_dirs"])
     if "source_files" in flat:
         source_sets["source_files"] = list(flat["source_files"])
     if vhdl:
-        source_sets["vhdl"] = json.loads(json.dumps(vhdl, allow_nan=False))
+        source_sets["vhdl"] = {"default_library": default_library}
 
     document: dict[str, Any] = {
         "kind": "core-config",
-        "schema_version": "1.0.0",
+        "schema_version": "1.1.0",
         "config_key": config_key,
         "name": flat.get("name"),
         "folder": flat.get("folder"),
@@ -52,6 +65,8 @@ def project_neutral_core(
         "source_sets": source_sets,
         "elaboration": {"top": flat.get("top_module")},
     }
+    if tool_options:
+        document["tool_options"] = json.loads(json.dumps(tool_options, allow_nan=False))
     if flat.get("pre_script"):
         # Preserve the declared preparation recipe as data. The report holds
         # the command that actually ran; consumers must review a recipe before

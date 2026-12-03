@@ -292,6 +292,37 @@ def _validated_vhdl_libraries(
                                   if library != default}}
 
 
+def _validated_tool_options(candidate: CandidateResult | None) -> dict[str, Any] | None:
+    """Promote only selected flags present on a successful HDL invocation."""
+    if candidate is None or not candidate.extra_flags:
+        return None
+    selected = list(candidate.extra_flags)
+    for invocation in reversed(candidate.invocations):
+        tool = invocation.command.split(" ", 1)[0]
+        if tool not in {"verilator", "ghdl"} or invocation.outcome != "success":
+            continue
+        if any(flag not in invocation.argv for flag in selected):
+            continue
+        defines: list[str] = []
+        flags: list[str] = []
+        for flag in selected:
+            macro = (flag[2:] if flag.startswith("-D") else
+                     flag[len("+define+"):] if flag.startswith("+define+") else "")
+            if tool == "verilator" and re.fullmatch(
+                r"[A-Za-z_][A-Za-z0-9_]*(?:=[A-Za-z0-9_.+\-]+)?", macro
+            ) and macro not in defines:
+                defines.append(macro)
+            else:
+                flags.append(flag)
+        stage: dict[str, Any] = {}
+        if defines:
+            stage["defines"] = defines
+        if flags:
+            stage["flags"] = {tool: flags}
+        return {"simulation": stage} if stage else None
+    return None
+
+
 def _save_report_with_context(
     report: "DiscoveryReport",
     output_dir: str,
@@ -3180,6 +3211,7 @@ def generate_processor_config(
         config_file = save_usable_config(
             config_path, config, repo_name,
             family=selection_family, selected_values=selected_values,
+            tool_options=_validated_tool_options(select_validated_candidate(run_context.candidates)),
         )
         if config_file is not None and add_to_config and is_usable_config(config):
             central_config_path = os.path.join(config_path, "config.json")
@@ -3526,6 +3558,7 @@ def generate_processor_config(
         config_file = save_usable_config(
             config_path, config, repo_name,
             family=selection_family, selected_values=selected_values,
+            tool_options=_validated_tool_options(select_validated_candidate(run_context.candidates)),
         )
         if config_file is not None and add_to_config and is_usable_config(config):
             central_config_path = os.path.join(config_path, "config.json")
@@ -4216,6 +4249,7 @@ def generate_processor_config(
         config_path, output_json, repo_name,
         family=selection_family, selected_values=selected_values,
         vhdl=_validated_vhdl_libraries(_best, destination_path),
+        tool_options=_validated_tool_options(_best),
     )
 
     # Coordinator claim (b) fix: save standalone config for successful

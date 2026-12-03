@@ -144,6 +144,7 @@ def save_usable_config(
     config_path: str, config_data: dict, processor_name: str, *,
     family: str | None = None, selected_values: dict | None = None,
     vhdl: dict | None = None,
+    tool_options: dict | None = None,
 ) -> str | None:
     """Save a config **only** when it passes :func:`is_usable_config`.
 
@@ -172,6 +173,7 @@ def save_usable_config(
     document = project_neutral_core(
         config_data, config_key=processor_name,
         family=family, selected_values=selected_values, vhdl=vhdl,
+        tool_options=tool_options,
     )
     os.makedirs(config_path, exist_ok=True)
     path = os.path.join(config_path, f"{processor_name}.json")

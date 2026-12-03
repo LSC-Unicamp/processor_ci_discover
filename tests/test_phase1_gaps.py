@@ -628,7 +628,7 @@ class GapTests(unittest.TestCase):
                 )
 
             config_data = json.loads((config_dir / "demo.json").read_text())
-            self.assertEqual(config_data["schema_version"], "1.0.0")
+            self.assertEqual(config_data["schema_version"], "1.1.0")
             self.assertNotIn("isa", config_data)
             self.assertNotIn("integration", config_data)
             report = json.loads((config_dir / "discovery/demo/report.json").read_text())
@@ -689,7 +689,7 @@ class GapTests(unittest.TestCase):
             self.assertEqual(canonical_data.get("elaboration", {}).get("top"), "ForcedTop",
                 "Canonical config top_module must match the successful override")
             self.assertEqual(canonical_data["kind"], "core-config")
-            self.assertEqual(canonical_data["schema_version"], "1.0.0")
+            self.assertEqual(canonical_data["schema_version"], "1.1.0")
 
     def test_b2_heuristic_success_produces_standalone_config(self) -> None:
         """A successful first-heuristic candidate should produce a standalone
@@ -746,7 +746,7 @@ class GapTests(unittest.TestCase):
             self.assertEqual(canonical_data.get("elaboration", {}).get("top"), "CpuCore",
                 "Canonical config top_module must match the successful heuristic")
             self.assertEqual(canonical_data["kind"], "core-config")
-            self.assertEqual(canonical_data["schema_version"], "1.0.0")
+            self.assertEqual(canonical_data["schema_version"], "1.1.0")
 
 
 if __name__ == "__main__":

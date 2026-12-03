@@ -199,7 +199,9 @@ class VariantPublication:
 
 def publish_variant(config_path: str | Path, source: str, choice: Mapping[str, Any],
                     flat: dict[str, Any], *, validated: bool, ambiguous: bool = False,
-                    source_revision: str | None = None) -> VariantPublication:
+                    source_revision: str | None = None,
+                    vhdl: dict[str, Any] | None = None,
+                    tool_options: dict[str, Any] | None = None) -> VariantPublication:
     """Atomically publish one validated neutral v1 document at its own path.
 
     A failed/ambiguous sibling raises before any filesystem mutation. Existing
@@ -212,7 +214,8 @@ def publish_variant(config_path: str | Path, source: str, choice: Mapping[str, A
     key = f"{repo}-{ident[:16]}"
     document = project_neutral_core(flat, config_key=key,
                                     family=choice.get("family"),
-                                    selected_values=choice.get("selected_values"))
+                                    selected_values=choice.get("selected_values"),
+                                    vhdl=vhdl, tool_options=tool_options)
     if choice.get("top_module") and document["elaboration"]["top"] != choice["top_module"]:
         raise ValueError("validated top does not match requested variant")
     if source_revision is not None:

@@ -35,7 +35,7 @@ def test_two_cpu_identities_and_neutral_files(tmp_path):
     assert len({p.path for p in published}) == 2
     for item in published:
         document = json.loads(item.path.read_text())
-        assert document["kind"] == "core-config" and document["schema_version"] == "1.0.0"
+        assert document["kind"] == "core-config" and document["schema_version"] == "1.1.0"
         assert document["config_key"] == item.config_key
         assert document["source_revision"] == "rev-a"
         assert item.path.parent == tmp_path / "variants" / item.repository_key
@@ -97,3 +97,13 @@ def test_bounded_order_and_legacy_path_untouched(tmp_path):
     with pytest.raises(ValueError, match="repository-relative"):
         parse_variant_request({"schema_version": "1.0", "variants":
                                [{"top_module": "A", "top_file": "../outside.v"}]})
+
+
+def test_variant_keeps_selected_simulation_options(tmp_path):
+    item = publish_variant(tmp_path, SOURCE, {"top_module": "Cpu"},
+        _flat("Cpu", "Cpu.sv"), validated=True,
+        tool_options={"simulation": {"defines": ["SIMULATION"],
+                                     "flags": {"verilator": ["-Wno-fatal"]}}})
+    document = json.loads(item.path.read_text())
+    assert document["tool_options"]["simulation"] == {
+        "defines": ["SIMULATION"], "flags": {"verilator": ["-Wno-fatal"]}}

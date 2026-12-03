@@ -111,7 +111,7 @@ def test_assembled_fallback_is_stable_when_filesystem_creation_is_reversed(tmp_p
             ("Requested", "failure"), ("CpuBad", "failure"), ("CpuGood", "compilation_success"),
         ]
         assert report["successful_candidate"]["top_module"] == "CpuGood"
-        assert canonical["schema_version"] == "1.0.0"
+        assert canonical["schema_version"] == "1.1.0"
         results.append((result["selected_candidate_id"], Path(result["canonical_config_path"]).name,
                         canonical["source_sets"]["files"]))
     assert results[0] == results[1]

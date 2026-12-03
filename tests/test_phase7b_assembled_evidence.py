@@ -77,6 +77,7 @@ def test_selected_target_job_and_neutral_closure(tmp_path, manifest_name, manife
     assert evidence["stage_attribution"] == "unproven"
     assert selected["source_sets"]["files"] == canonical["source_sets"]["files"] == expected
     assert canonical["source_sets"]["source_files"] == expected
+    assert canonical["tool_options"]["simulation"]["defines"] == ["WIDTH=2"]
     assert "stages" not in canonical["source_sets"]
 
 
@@ -98,7 +99,11 @@ sources:
     assert selected["source_sets"]["selected_target_evidence"]["job_frontends"] == ["ghdl"]
     assert selected["source_sets"]["vhdl"]["default_library"] == "work"
     assert [item["library"] for item in selected["source_sets"]["file_languages"]] == ["work", "work"]
-    assert canonical["source_sets"]["vhdl"] == {"default_library": "work", "library_overrides": {}}
+    assert canonical["source_sets"]["vhdl"] == {"default_library": "work"}
+    assert canonical["source_sets"]["files"] == [
+        {"file": "rtl/Pkg.vhd", "library": "work"},
+        {"file": "rtl/Cpu.vhd", "library": "work"},
+    ]
     assert "stages" not in canonical["source_sets"]
 
 

@@ -176,7 +176,9 @@ def _exit_code_for_status(status: str) -> int:
 def _run_variant_batch(args: argparse.Namespace) -> int:
     """Run each requested identity with its own candidate and report state."""
     from processor_discover.core.api import RunContext
-    from processor_discover.core.config_generator import generate_processor_config
+    from processor_discover.core.config_generator import (
+        generate_processor_config, _validated_tool_options, _validated_vhdl_libraries,
+    )
     from processor_discover.core.phase7_variants import (
         parse_assembled_sweep_request, parse_variant_request, publish_variant,
         select_variant_candidate, variant_id,
@@ -236,6 +238,8 @@ def _run_variant_batch(args: argparse.Namespace) -> int:
                 publication = publish_variant(
                     output_root, args.processor_url, choice, flat, validated=True,
                     source_revision=revision if revision and revision != "unavailable" else None,
+                    vhdl=_validated_vhdl_libraries(selected, str(context.repo_root)),
+                    tool_options=_validated_tool_options(selected),
                 )
                 entry.update(status=STATUS_VALIDATED, config_path=str(publication.path),
                              candidate_id=selected.candidate_id)

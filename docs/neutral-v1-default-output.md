@@ -1,6 +1,6 @@
 # Discover canonical core output: neutral v1
 
-Successful ordinary discovery now writes `core-config/v1` (`schema_version: "1.0.0"`)
+Successful ordinary discovery now writes `core-config/v1` (`schema_version: "1.1.0"`)
 to `<config-path>/<core-name>.json`. The CLI result still names that path. The
 candidate snapshots and discovery report retain flat 2.0 evidence, including
 the exact validation inputs and compatibility defaults; they are not the
@@ -8,7 +8,7 @@ canonical core document. No existing Wrapper, Inspector, NTV, Perf or RV-Bench
 consumer is switched by this output change.
 
 The canonical writer uses a pinned copy of the approved neutral schema at
-`schemas/core-config-v1.json`. It validates before an atomic replacement.
+`schemas/core-config-v1.1.json`. It validates before an atomic replacement.
 The base RTL list contains only the successful candidate's effective
 `sim_files`: the ordered list this run actually validated. A broader flat
 `files` list remains in the report and is not promoted into a second source
@@ -28,35 +28,35 @@ unreviewed execution claim.
 | Legacy field | Neutral v1 location | Current default-output status |
 | --- | --- | --- |
 | `build_tool` | None; legacy adapter only | Not emitted |
-| `defines` | `execution.*` only with reviewed policy | Report/manifest evidence only |
+| `defines` | `tool_options.simulation.defines` | Emitted only when selected frontend argv confirms the macros; ASIC/FPGA ownership stays with Performance |
 | `description` | `description` | Not inferred or emitted |
 | `discovery.*` | Separate discovery report | Report only |
-| `extra_flags` | `execution.validation` only with reviewed policy | Exact executed flags in report only |
+| `extra_flags` | `tool_options.<stage>.flags.<frontend>` | Selected validated flags emitted by stage/tool; exact argv remains in report |
 | `files` | No separate default core field | Broader flat list stays in report; not promoted as validated |
 | `folder` | `folder` | Emitted from request/repository identity |
-| `hdl_type` | Derived effective-job language | No separate core field |
+| `hdl_type` | Inspector-owned classification | No separate Discover core field |
 | `include_dirs` | `source_sets.include_dirs` | Emitted from selected closure |
-| `inspector_vhdl_lib_order` | Consumer-specific effective job | Not emitted |
+| `inspector_vhdl_lib_order` | Retired legacy corner case | Not emitted; ordered per-file library entries carry the input |
 | `is_simulable` | Separate validation report | Report only; no behavioral claim in core |
-| `java_version` | `preparation.environment.java` | Not inferred or emitted |
+| `java_version` | Authored `preparation.environment` correction | Not inferred or emitted |
 | `language_version` | Reviewed execution policy | Executed frontend evidence in report only |
-| `library_mapping` | `source_sets.vhdl.library_overrides` | Conditional on observed GHDL analyze libraries; no generic legacy map conversion |
-| `license` | `license` | Requires reviewed metadata; not emitted |
+| `library_mapping` | Per-file `{file, library}` source entry | Legacy map retired; observed GHDL library travels with each selected VHDL file |
+| `license` | Inspector-owned optional `license` | Not emitted by Discover |
 | `name` | `name` | Emitted |
 | `notes` | `notes` | Requires reviewed metadata; not emitted |
-| `param_family` | `design.family` | Emitted only for explicit selected bindings |
+| `param_family` | `design.family` | Emitted only for reviewed family identity and explicit selected bindings; core-name inference alone is insufficient |
 | `parameters` | `design.selected_values` | Emitted only for explicit selected bindings; no catalog defaults promoted |
-| `patch` | `preparation.reviewed_patches` | Not emitted without reviewed patch input |
+| `patch` | Authored `preparation.reviewed_patches` | Not emitted without reviewed patch input |
 | `patch_subdir` | `preparation.patch_subdir` | Not emitted |
 | `pre_script` | `preparation.generator.command` | Conditional declared recipe; actual executed argv stays in report |
 | `pre_script_timeout` | Reviewed execution/preparation policy | Configured ceiling not emitted; invocation may record timeout outcome |
 | `repository` | `repository` | Emitted from request |
-| `scala_version` | None; legacy adapter only | Not emitted |
-| `schema_version` | `schema_version: "1.0.0"` | Emitted |
-| `search_paths` | None; legacy adapter only | Not emitted |
+| `scala_version` | Authored preparation environment correction | Not inferred or emitted |
+| `schema_version` | `schema_version: "1.1.0"` | Emitted |
+| `search_paths` | Concrete `source_sets.include_dirs` or preparation argv | Vague legacy key not emitted |
 | `sim_files` | `source_sets.files` | Selected candidate's ordered validated HDL list |
 | `source_files` | `source_sets.source_files` | Conditional authored generator sources; duplicates retained |
-| `submodule_excludes` | `preparation.submodules` | Not emitted without reviewed input |
+| `submodule_excludes` | Legacy repository provisioning only | Not emitted |
 | `top_module` | `elaboration.top` | Emitted from validated candidate |
 | `validate_timeout` | Reviewed execution policy | Configured ceiling not emitted; invocation may record timeout outcome |
 | `work_library` | `source_sets.vhdl.default_library` | Conditional on observed GHDL analyze job |
@@ -95,6 +95,14 @@ This changes the canonical output format. It does not claim that consumers can
 already execute from neutral v1. Exact frontend flags, tool versions and run
 outcomes remain available in the saved report, and consumers must use their
 reviewed adapter or effective-job resolver before switching.
+
+RTL validation and simulation share the `simulation` source and option stage.
+The stage's options distinguish HDL preprocessor defines from remaining
+frontend flags; a successful captured invocation is required before Discover
+promotes either. The user-selected ASIC and FPGA source/option stages belong
+to Performance. `description` and `notes` are authored documentation, and
+`license` and ISA claims belong to Inspector. Discover leaves ISA absent
+rather than promoting the flat compatibility `rv32i` fallback into a fact.
 
 ## Report coverage limits
 
