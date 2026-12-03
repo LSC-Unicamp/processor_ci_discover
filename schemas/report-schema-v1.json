@@ -83,6 +83,18 @@
         "issues": {"type": "array", "items": {"type": "string"}}
       }
     },
+    "cache_evidence": {
+      "type": "object",
+      "required": ["status"],
+      "properties": {
+        "status": {"enum": ["bypassed", "miss_rebuild", "corrupt_rebuild", "verified_hit", "store_failed"]},
+        "reason": {"type": "string"},
+        "cache_key": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "artifact_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "artifact_bytes": {"type": "integer", "minimum": 0}
+      },
+      "additionalProperties": false
+    },
     "metadata_proposals": {
       "type": "object",
       "required": ["status", "provenance_state", "source_revision"],

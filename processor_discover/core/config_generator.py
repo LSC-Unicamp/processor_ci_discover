@@ -462,6 +462,7 @@ def _save_report_with_context(
         from .phase7_effective_inputs import assemble_effective_inputs
         report.effective_compilation_inputs = assemble_effective_inputs(
             report, run_context.cache.get("vhdl_source_contract"))
+        report.cache_evidence = run_context.cache.get("phase7_cache_evidence")
         report.generator_recipes = _assembled_generator_recipes(report, run_context)
         _attach_dis_proposals(report, run_context)
         _attach_source_metadata(report, run_context)
@@ -932,6 +933,7 @@ def normalize_generated_config(
     invocation_sink: list | None = None,
     context: RunContext | None = None,
     comparison_profile: str | None = None,
+    phase7_cache: dict | None = None,
 ) -> dict:
     """Apply the shared contract and validate generated RTL when a checkout is available.
 
@@ -948,6 +950,9 @@ def normalize_generated_config(
     status = "failure"
     evidence = "generator did not produce a complete RTL configuration"
     command = []
+    cache_decision = None
+    cache_root = None
+    cache_disposition = None
     if generated and repo_root:
         missing = [path for path in config["sim_files"] if not os.path.isfile(os.path.join(repo_root, path))]
         if missing:
@@ -968,11 +973,110 @@ def normalize_generated_config(
                            "-DEN_RVZICSR", "--language", "1800-2017", "--sv",
                            *_RV_BENCH_WARNINGS, "--top-module", "VexRiscv",
                            os.path.abspath(os.path.join(repo_root, "VexRiscv.v"))]
+            if phase7_cache is not None:
+                from .phase7_cache import cache_identity, read_artifact
+                policy = phase7_cache if isinstance(phase7_cache, dict) else {}
+                cache_root = Path(policy["cache_root"]) if isinstance(policy.get("cache_root"), (str, Path)) else Path(repo_root)
+                source_root = Path(policy["source_root"]) if isinstance(policy.get("source_root"), (str, Path)) else Path(repo_root)
+                source_files = policy.get("source_files", [])
+                input_files = policy.get("input_files", [])
+                # This opt-in path is limited to fully observed generated RTL.
+                # Include directories and arbitrary switches can hide inputs.
+                safe_flags = all(isinstance(flag, str) and re.fullmatch(r"-D[A-Za-z_][A-Za-z_0-9]*(?:=[A-Za-z_0-9]+)?", flag)
+                                 for flag in config.get("extra_flags", []))
+                required = {"cache_root", "source_root", "source_files", "input_files",
+                            "repository_revision", "tool_versions", "selections", "frontend_version",
+                            "container_version", "environment_policy", "effective_inputs_status", "lineage_status"}
+                well_formed = (required <= policy.keys() and isinstance(policy.get("cache_root"), (str, Path))
+                               and isinstance(policy.get("source_root"), (str, Path))
+                               and isinstance(source_files, list)
+                               and all(isinstance(item, (list, tuple)) and len(item) == 2
+                                       and isinstance(item[0], str) and isinstance(item[1], str) for item in source_files)
+                               and isinstance(input_files, list)
+                               and all(isinstance(item, (list, tuple)) and len(item) == 2
+                                       and isinstance(item[0], str) and isinstance(item[1], str) for item in input_files)
+                               and isinstance(policy.get("selections"), dict)
+                               and isinstance(policy.get("tool_versions"), dict)
+                               and isinstance(policy["tool_versions"].get("verilator"), str))
+                selected = [item[0] for item in source_files] if well_formed else []
+                complete = (well_formed and comparison_profile is None and not config.get("include_dirs")
+                            and safe_flags and bool(input_files) and selected == config["sim_files"])
+                complete = complete and (context is None or
+                    (context.stop_reason == "none" and context.remaining() != 0))
+                if complete:
+                    try:
+                        complete = not any(b"`include" in (Path(repo_root) / path).read_bytes()
+                                           for path in selected)
+                        revision = subprocess.run(["git", "-C", str(source_root), "rev-parse", "HEAD"],
+                                                  capture_output=True, text=True, check=True).stdout.strip()
+                        dirty = bool(subprocess.run(["git", "-C", str(source_root), "status", "--porcelain"],
+                                                    capture_output=True, text=True, check=True).stdout.strip())
+                        version = subprocess.run(["verilator", "--version"], capture_output=True,
+                                                 text=True, check=True).stdout.strip()
+                        complete = complete and revision == policy["repository_revision"] and not dirty
+                        complete = complete and version == policy["tool_versions"]["verilator"]
+                    except (OSError, KeyError, ValueError, subprocess.SubprocessError):
+                        complete = False
+                if complete:
+                    cache_decision = cache_identity(
+                        source_root=Path(repo_root), source_files=source_files,
+                        input_root=source_root, input_files=input_files, argv=command,
+                        selections={**policy["selections"], "selected_top": config["top_module"],
+                                    "selected_files": list(config["sim_files"]),
+                                    "selected_flags": list(config.get("extra_flags", []))},
+                        tool_versions=policy["tool_versions"],
+                        frontend_version=policy["frontend_version"],
+                        container_version=policy["container_version"],
+                        environment_policy=policy["environment_policy"],
+                        repository_revision=revision, repository_dirty=dirty,
+                        effective_inputs_status=policy["effective_inputs_status"],
+                        lineage_status=policy["lineage_status"],
+                        validation_gate_version="generated-verilator-lint-v1")
+                if cache_decision is None:
+                    cache_disposition = {"status": "bypassed", "reason": "incomplete selected job evidence"}
+                elif not cache_decision.reusable:
+                    cache_disposition = {"status": "bypassed", "reason": cache_decision.reason}
+                else:
+                    hit = read_artifact(cache_root, cache_decision.key, max_bytes=1024 * 1024)
+                    entry_exists = (cache_root / (cache_decision.key + ".entry")).exists()
+                    if hit is not None:
+                        try:
+                            payload = json.loads(hit.artifact)
+                            if (payload.get("gate") != "generated-verilator-lint-v1" or
+                                    payload.get("status") != "success" or
+                                    not isinstance(payload.get("evidence"), str)):
+                                hit = None
+                        except (ValueError, AttributeError):
+                            hit = None
+                    cache_disposition = ({**hit.evidence} if hit is not None else
+                                         {"status": "corrupt_rebuild" if entry_exists else "miss_rebuild",
+                                          "cache_key": cache_decision.key})
+                    if hit is not None:
+                        # Revalidate bytes at the point of use. Publication performs
+                        # its own current-output validation after this function.
+                        again = cache_identity(
+                            source_root=Path(repo_root), source_files=source_files,
+                            input_root=source_root, input_files=input_files, argv=command,
+                            selections={**policy["selections"], "selected_top": config["top_module"],
+                                        "selected_files": list(config["sim_files"]),
+                                        "selected_flags": list(config.get("extra_flags", []))},
+                            tool_versions=policy["tool_versions"],
+                            frontend_version=policy["frontend_version"], container_version=policy["container_version"],
+                            environment_policy=policy["environment_policy"], repository_revision=revision,
+                            repository_dirty=dirty, effective_inputs_status=policy["effective_inputs_status"],
+                            lineage_status=policy["lineage_status"], validation_gate_version="generated-verilator-lint-v1")
+                        if again.key == cache_decision.key:
+                            success, status, evidence = True, "compilation_success", payload["evidence"]
+                        else:
+                            cache_disposition = {"status": "bypassed", "reason": "inputs changed during cache read"}
+                            cache_decision = None
             stopped = context is not None and (
                 context.remaining() == 0 or context.stop_reason in
                 {"run_timeout", "command_timeout", "output_limit", "interrupted", "resource_limit"}
             )
-            if not stopped and not shutil.which("verilator"):
+            if success:
+                pass
+            elif not stopped and not shutil.which("verilator"):
                 status = "inconclusive"
                 evidence = "Verilator is unavailable for generated RTL validation"
                 if invocation_sink is not None:
@@ -1005,6 +1109,30 @@ def normalize_generated_config(
                         status = "compilation_success" if success else "failure"
                         raw_log = (result.stdout or "") + (result.stderr or "")
                         evidence = raw_log.strip() or "Verilator lint completed"
+                        if success and cache_decision is not None and cache_decision.reusable:
+                            from .phase7_cache import store_artifact
+                            # A changed selected input must never be stored under
+                            # the pre-run identity.
+                            fresh = cache_identity(
+                                source_root=Path(repo_root), source_files=source_files,
+                                input_root=source_root, input_files=input_files, argv=command,
+                                selections={**policy["selections"], "selected_top": config["top_module"],
+                                            "selected_files": list(config["sim_files"]),
+                                            "selected_flags": list(config.get("extra_flags", []))},
+                                tool_versions=policy["tool_versions"],
+                                frontend_version=policy["frontend_version"], container_version=policy["container_version"],
+                                environment_policy=policy["environment_policy"], repository_revision=revision,
+                                repository_dirty=dirty, effective_inputs_status=policy["effective_inputs_status"],
+                                lineage_status=policy["lineage_status"], validation_gate_version="generated-verilator-lint-v1")
+                            if fresh.key == cache_decision.key:
+                                try:
+                                    artifact = json.dumps({"gate": "generated-verilator-lint-v1", "status": "success",
+                                                           "evidence": evidence}, sort_keys=True).encode()
+                                    store_artifact(cache_root, cache_decision.key, artifact, max_bytes=1024 * 1024)
+                                except (OSError, ValueError):
+                                    cache_disposition = {"status": "store_failed", "cache_key": cache_decision.key}
+                            else:
+                                cache_disposition = {"status": "bypassed", "reason": "inputs changed during lint"}
                         if invocation_sink is not None:
                             invocation_sink.append({
                                 "command": "verilator",
@@ -1053,6 +1181,8 @@ def normalize_generated_config(
                                 "cwd": repo_root,
                             })
     config["is_simulable"] = success
+    if phase7_cache is not None and context is not None:
+        context.cache["phase7_cache_evidence"] = cache_disposition or {"status": "bypassed", "reason": "lint not eligible"}
     config["discovery"] = {
         "schema_version": "2.0",
         "has_successful_candidate": success,
@@ -1061,6 +1191,33 @@ def normalize_generated_config(
         "validation_gate": {"passed": success, "level": "verilator_lint" if command else "none", "command": command, "evidence": evidence},
     }
     return config
+
+
+def _recheck_generated_cache_before_publication(config: dict, context: RunContext,
+                                                policy: dict | None) -> None:
+    """Refuse publication if a verified hit's current source or output changed."""
+    if policy is None or context.cache.get("phase7_cache_evidence", {}).get("status") != "verified_hit":
+        return
+    try:
+        source_root = Path(policy["source_root"])
+        revision = subprocess.run(["git", "-C", str(source_root), "rev-parse", "HEAD"],
+                                  capture_output=True, text=True, check=True).stdout.strip()
+        dirty = subprocess.run(["git", "-C", str(source_root), "status", "--porcelain"],
+                               capture_output=True, text=True, check=True).stdout.strip()
+        if revision != policy["repository_revision"] or dirty:
+            raise ArtifactRejected("source provenance changed")
+        for root, items in ((Path(context.repo_root), policy["source_files"]),
+                            (source_root, policy["input_files"])):
+            for path, expected in items:
+                if digest_preparation_artifact(root, path, max_bytes=16 * 1024 * 1024) != expected:
+                    raise ArtifactRejected("selected bytes changed")
+    except (ArtifactRejected, OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
+        config["is_simulable"] = False
+        config["discovery"]["has_successful_candidate"] = False
+        config["discovery"]["candidate_status"] = "failure"
+        config["discovery"]["validation_gate"]["passed"] = False
+        config["discovery"]["validation_gate"]["evidence"] = "selected bytes changed before publication"
+        context.cache["phase7_cache_evidence"] = {"status": "bypassed", "reason": "selected bytes changed before publication"}
 
 
 def missing_config_inputs(repo_root: str, files: list[str], include_dirs: list[str]) -> list[str]:
@@ -2397,6 +2554,7 @@ def generate_processor_config(
     vhdl_source_contract: dict | None = None,
     legacy_input: dict | None = None,
     reviewed_chisel_sbt: dict | None = None,
+    phase7_cache: dict | None = None,
 ) -> dict:
     """
     Main function to generate a processor configuration.
@@ -2983,7 +3141,9 @@ def generate_processor_config(
 
         # Add repository URL
         config["repository"] = url
-        normalize_generated_config(config, destination_path, invocation_sink=invocation_evidence, context=run_context)
+        normalize_generated_config(config, destination_path, invocation_sink=invocation_evidence,
+                                   context=run_context, phase7_cache=phase7_cache)
+        _recheck_generated_cache_before_publication(config, run_context, phase7_cache)
 
         # Save configuration
         print_green("[LOG] Salvando configuração\n")
@@ -3334,7 +3494,9 @@ def generate_processor_config(
         normalize_generated_config(
             config, destination_path, invocation_sink=invocation_evidence, context=run_context,
             comparison_profile=reviewed_chisel_sbt.get("profile") if reviewed_chisel_sbt else None,
+            phase7_cache=phase7_cache,
         )
+        _recheck_generated_cache_before_publication(config, run_context, phase7_cache)
         config["discovery"]["max_candidates"] = run_context.max_candidates
 
         # Save configuration

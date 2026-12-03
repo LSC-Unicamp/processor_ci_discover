@@ -82,7 +82,8 @@ def cache_identity(*, source_root: Path, source_files: Sequence[tuple[str, str]]
                    tool_versions: Mapping[str, str], frontend_version: str,
                    container_version: str, environment_policy: Mapping[str, object],
                    repository_revision: str, repository_dirty: bool | None,
-                   effective_inputs_status: str, lineage_status: str = "supported") -> CacheDecision:
+                   effective_inputs_status: str, lineage_status: str = "supported",
+                   validation_gate_version: str = "unknown") -> CacheDecision:
     """Return a key only for complete, current and internally consistent evidence.
 
     File tuples preserve order. ``argv`` is the actual selected job argv, not
@@ -102,7 +103,8 @@ def cache_identity(*, source_root: Path, source_files: Sequence[tuple[str, str]]
     # An explicit empty selection is a known default choice. Tool and policy
     # identities still need concrete evidence before any hit is reusable.
     if not all(_known(x) for x in (dict(tool_versions), frontend_version,
-                                   container_version, dict(environment_policy), repository_revision)):
+                                   container_version, dict(environment_policy), repository_revision,
+                                   validation_gate_version)):
         return CacheDecision(None, "identity evidence unknown")
     if not all(isinstance(name, str) and _known(name) and _known(value)
                for name, value in selections.items()):
@@ -115,7 +117,8 @@ def cache_identity(*, source_root: Path, source_files: Sequence[tuple[str, str]]
                    "selections": dict(selections), "tool_versions": dict(tool_versions),
                    "frontend_version": frontend_version, "container_version": container_version,
                    "environment_policy": dict(environment_policy),
-                   "repository_revision": repository_revision}
+                   "repository_revision": repository_revision,
+                   "validation_gate_version": validation_gate_version}
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"),
                              ensure_ascii=False, allow_nan=False).encode("utf-8")
     except (ArtifactRejected, ValueError, TypeError, OSError) as exc:

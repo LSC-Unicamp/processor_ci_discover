@@ -24,7 +24,8 @@ def _identity(tmp_path):
                 tool_versions={"verilator": "5.4"}, frontend_version="discover-1",
                 container_version="image@sha256:abc", environment_policy={"id": "isolated-v1", "network": False},
                 repository_revision="a" * 40, repository_dirty=False,
-                effective_inputs_status="supported", lineage_status="supported")
+                effective_inputs_status="supported", lineage_status="supported",
+                validation_gate_version="generated-verilator-lint-v1")
 
 
 def test_order_define_selection_tool_and_input_content_miss(tmp_path):
@@ -36,6 +37,7 @@ def test_order_define_selection_tool_and_input_content_miss(tmp_path):
                    {"selections": {"mode": "lint", "parameter": "1", "enabled": True}},
                    {"tool_versions": {"verilator": "5.5"}},
                    {"container_version": "image@sha256:def"},
+                   {"validation_gate_version": "generated-verilator-lint-v2"},
                    {"environment_policy": {"id": "isolated-v2", "network": False}},
                    {"input_files": []}):
         assert cache_identity(**(kwargs | change)).key != first.key

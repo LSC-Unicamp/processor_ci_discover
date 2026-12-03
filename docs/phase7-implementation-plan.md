@@ -174,6 +174,24 @@ integration after effective source/command/selection inputs stabilize.
   linkage, two variants, a bounded sweep, a generator, interface clues and
   cache behavior. No full-corpus execution is required.
 
+**7H partial implementation note (2026-12-03).** The opt-in
+`generate_processor_config(..., phase7_cache=policy)` path caches the successful
+generated Verilog lint gate for a single selected job. The policy supplies a
+cache directory, clean Git source root/revision, ordered generated file and
+authored input digest pairs, typed selections, exact Verilator version,
+Discover/frontend version, container identity, environment policy, and
+supported effective-input/lineage statuses. The runner verifies current Git
+state and Verilator version, checks file bytes, and allows only explicit
+`-D` flags without include directories or source `` `include`` directives.
+Malformed or incomplete evidence bypasses reuse. The gate version is
+`generated-verilator-lint-v1` and participates in the key. A verified hit
+adds report `cache_evidence` and no Verilator invocation; corrupt entries are
+rebuilt. Selected bytes are checked again before generated configuration
+publication. This path does not cache ordinary Verilog or GHDL discovery,
+and 7H.5 remains open because the current selected generator contract does
+not provide a single assembled run spanning two variants, a bounded sweep,
+interface clues, and cache behavior.
+
 ## Dispatch, dependency and completion policy
 
 Freeze the report evidence shape and variant identity rules before dependent
