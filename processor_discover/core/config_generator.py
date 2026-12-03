@@ -274,7 +274,9 @@ def _save_report_with_context(
             # A verified generator's authored inputs are provenance only; its
             # emitted RTL is the candidate's base closure.
             job_files, job_includes = _selected_hdl_job(candidate)
-            base = generated if generated else (job_files or planned or candidate.files)
+            base = generated if generated else (
+                (job_files or planned) if planned else candidate.files
+            )
             # A lint closure is not a simulation-stage selection. Without an
             # authored stage delta, the optional simulation delta is empty.
             source_files = authored or manifest.get("source_files") or base

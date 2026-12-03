@@ -7,7 +7,8 @@ from unittest.mock import patch
 import jsonschema
 import pytest
 
-from processor_discover.core.config_generator import generate_processor_config
+from processor_discover.core.api import CandidateInvocationRecord, CandidateResult, DiscoveryReport, RunContext
+from processor_discover.core.config_generator import generate_processor_config, _save_report_with_context
 
 
 SCHEMA = json.loads((Path(__file__).parents[1] / "schemas/report-schema-v1.json").read_text())
@@ -164,3 +165,20 @@ def test_unsupported_expression_or_include_is_explicit_and_unpublished(tmp_path,
     assert report["manifest_selection"]["status"] in {"unsupported_manifest", "invalid_source_plan"}
     assert expected in report["manifest_selection"]["reason"]
     assert report["successful_candidate"] is None
+
+
+def test_unselected_candidate_source_set_keeps_existing_closure(tmp_path):
+    (tmp_path / "rtl").mkdir()
+    (tmp_path / "rtl/A.sv").write_text("module A; endmodule\n")
+    (tmp_path / "rtl/Cpu.sv").write_text("module Cpu; endmodule\n")
+    candidate = CandidateResult(
+        top_module="Cpu", files=["rtl/A.sv", "rtl/Cpu.sv"],
+        invocations=[CandidateInvocationRecord(
+            command="verilator", argv=["verilator", "rtl/A.sv"],
+            source_files=["rtl/A.sv"], outcome="success",
+        )],
+    )
+    report = DiscoveryReport(repo_name="demo", candidates=[candidate])
+    context = RunContext(repo_root=tmp_path)
+    _save_report_with_context(report, str(tmp_path / "out"), "demo", context)
+    assert candidate.source_sets["files"] == ["rtl/A.sv", "rtl/Cpu.sv"]
