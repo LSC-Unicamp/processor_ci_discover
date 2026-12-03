@@ -49,6 +49,33 @@
         "then": {"required": ["reason"]}
       }
     },
+    "metadata_proposals": {
+      "type": "object",
+      "required": ["status", "provenance_state", "source_revision"],
+      "properties": {
+        "status": {"enum": ["proposed", "unavailable"]},
+        "reason": {"type": "string"},
+        "provenance_state": {"enum": ["clean", "dirty", "unavailable"]},
+        "source_revision": {"type": "string"},
+        "description": {"type": ["string", "null"]},
+        "description_source": {"type": ["string", "null"]},
+        "license": {"type": ["string", "null"]},
+        "license_source": {"type": ["string", "null"]},
+        "notes": {"type": "array", "items": {"type": "string"}},
+        "notes_sources": {"type": "array", "items": {"type": "string"}},
+        "text_claims": {"type": "array", "items": {"type": "object", "required": ["kind", "value", "source_ref", "origin", "source_revision", "scope"], "properties": {
+          "kind": {"enum": ["description", "license", "notes"]},
+          "value": {"type": "string"}, "source_ref": {"type": "string"},
+          "origin": {"type": "string"}, "source_revision": {"type": "string"},
+          "scope": {"enum": ["repository", "file"]}
+        }}},
+        "isa_hints": {"type": "array", "items": {"type": "object", "required": ["value", "source_ref", "origin", "source_revision", "status"], "properties": {
+          "value": {"type": ["string", "null"]}, "source_ref": {"type": ["string", "null"]},
+          "origin": {"type": "string"}, "source_revision": {"type": "string"},
+          "status": {"enum": ["declared", "conflicting", "unknown"]}
+        }}}
+      }
+    },
     "core_input_digest": {"oneOf": [{"type": "null"}, {"const": "unavailable"}, {"type": "string", "pattern": "^[0-9a-f]{64}$"}]},
     "tool_versions": {"type": "object", "additionalProperties": {"type": "string"}},
     "artifact_references": {"type": "array", "items": {"type": "object", "required": ["invocation_id", "path", "sha256"], "properties": {"invocation_id": {"type": "string"}, "path": {"type": "string"}, "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "source_inputs": {"type": "array", "items": {"type": "string"}}}}},

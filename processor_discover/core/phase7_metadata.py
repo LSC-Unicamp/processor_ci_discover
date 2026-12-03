@@ -8,12 +8,14 @@ Guarantees
 ----------
 * Extraction never validates ISA or memory topology.
 * Lint success does not promote unreviewed metadata into neutral v1.
-* No 247-row ledger or report wiring is performed here.
+* The scanner reads a bounded set of repository metadata files only.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
+import re
 from typing import Iterable, Mapping
 
 
@@ -44,6 +46,7 @@ class TextClaim:
     source_ref: str
     origin: str
     source_revision: str
+    scope: str = "repository"
 
 
 @dataclass(frozen=True)
@@ -117,7 +120,7 @@ class MetadataProposal:
             "text_claims": [
                 {"kind": claim.kind, "value": claim.value,
                  "source_ref": claim.source_ref, "origin": claim.origin,
-                 "source_revision": claim.source_revision}
+                 "source_revision": claim.source_revision, "scope": claim.scope}
                 for claim in self.text_claims
             ],
             "isa_hints": [
@@ -203,7 +206,7 @@ def extract_metadata_proposals(
             if description is None:
                 description = claim.value
                 description_source = claim.source_ref
-        elif claim.kind == "license":
+        elif claim.kind == "license" and claim.scope == "repository":
             if license_text is None:
                 license_text = claim.value
                 license_source = claim.source_ref
@@ -225,7 +228,7 @@ def extract_metadata_proposals(
     # Distinct claims stay in text_claims; do not choose one for publication.
     if len({claim.value for claim in claims if claim.kind == "description"}) > 1:
         description = description_source = None
-    if len({claim.value for claim in claims if claim.kind == "license"}) > 1:
+    if len({claim.value for claim in claims if claim.kind == "license" and claim.scope == "repository"}) > 1:
         license_text = license_source = None
 
     return MetadataProposal(
@@ -239,6 +242,72 @@ def extract_metadata_proposals(
         source_revision=source_revision,
         text_claims=claims,
     )
+
+
+_METADATA_FILES = (
+    "README.md", "README.rst", "README.txt", "README",
+    "LICENSE", "LICENSE.md", "LICENSE.txt", "LICENCE", "COPYING",
+)
+_HDL_SUFFIXES = {".sv", ".v", ".vhd", ".vhdl", ".scala", ".bsv"}
+_LABEL = re.compile(r"^\s*(?:[#;/*-]+\s*)?(Description|Notes?|License|ISA)\s*:\s*(\S.*?)(?:\r?\n)?$", re.I)
+_SPDX = re.compile(r"SPDX-License-Identifier:\s*(\S[^\r\n]*?)\s*(?:\*/)?\s*$", re.I)
+
+
+def scan_source_metadata(repo_root: str | Path, source_files: Iterable[str], *,
+                         source_revision: str) -> MetadataProposal:
+    """Read explicit metadata from root documents and up to 32 selected sources.
+
+    Files larger than 64 KiB, symlinks, and paths outside the checkout are
+    skipped. Only the first 200 lines of each file are inspected. Source SPDX
+    declarations are file-scoped and cannot populate the repository license.
+    """
+    root = Path(repo_root).resolve()
+    paths: list[Path] = [root / name for name in _METADATA_FILES]
+    for raw in sorted(set(source_files))[:32]:
+        path = Path(raw)
+        if path.suffix.lower() in _HDL_SUFFIXES:
+            paths.append(root / path)
+    claims: list[TextClaim] = []
+    hints: list[IsaHint] = []
+    seen: set[str] = set()
+    for path in paths:
+        try:
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > 65536:
+                continue
+            resolved = path.resolve()
+            relative = resolved.relative_to(root).as_posix()
+            if relative in seen:
+                continue
+            seen.add(relative)
+            all_lines = resolved.read_text(encoding="utf-8").splitlines(keepends=True)
+            lines = all_lines[:200]
+        except (OSError, UnicodeError, ValueError):
+            continue
+        is_license = path.name.upper().startswith(("LICENSE", "LICENCE", "COPYING"))
+        is_source = path.suffix.lower() in _HDL_SUFFIXES
+        for number, line in enumerate(lines, 1):
+            ref = f"{relative}:{number}"
+            spdx = _SPDX.search(line)
+            if spdx:
+                claims.append(TextClaim("license", spdx.group(1), ref,
+                                        "source_declaration", source_revision,
+                                        "file" if is_source else "repository"))
+            match = _LABEL.match(line)
+            if match:
+                label, value = match.group(1).lower(), match.group(2)
+                if label == "isa":
+                    hints.append(IsaHint(value, ref, "source_declaration", source_revision, "declared"))
+                elif not is_source:
+                    kind = "notes" if label.startswith("note") else label
+                    claims.append(TextClaim(kind, value, ref, "source_declaration", source_revision))
+        if is_license and len(all_lines) <= 200 and not any(c.kind == "license" and c.source_ref.startswith(f"{relative}:")
+                                  for c in claims):
+            value = "".join(lines)
+            if value:
+                claims.append(TextClaim("license", value, f"{relative}:1", "source_declaration", source_revision))
+    if not hints:
+        hints.append(IsaHint(None, None, "source_declaration", source_revision, "unknown"))
+    return extract_metadata_proposals(claims, hints, source_revision=source_revision)
 
 
 # ---------------------------------------------------------------------------
@@ -258,6 +327,8 @@ def _validate_claims(claims: Iterable[TextClaim]) -> None:
             raise ValueError("text claim source_ref must be non-empty")
         if not claim.source_revision:
             raise ValueError("text claim source_revision must be non-empty")
+        if claim.scope not in {"repository", "file"}:
+            raise ValueError("unsupported metadata scope")
 
 
 def _validate_isa_hints(hints: Iterable[IsaHint]) -> None:

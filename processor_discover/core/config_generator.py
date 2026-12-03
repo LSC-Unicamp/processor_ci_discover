@@ -345,6 +345,7 @@ def _save_report_with_context(
         report.manifest_selection = run_context.cache.get("manifest_selection")
         report.source_plan = run_context.cache.get("source_plan")
         _attach_dis_proposals(report, run_context)
+        _attach_source_metadata(report, run_context)
         report.canonical_config_path = canonical_config_path
         path = save_discovery_report(report, output_dir, repo_name)
         with open(path, "r", encoding="utf-8") as fh:
@@ -431,6 +432,44 @@ def _attach_dis_proposals(report: "DiscoveryReport", context: "RunContext") -> N
                 record.get("evidence_reference") or f"claim:{record['property']}")
     report.provisional_clues = [clue.to_dict() for clue in
                                 build_provisional_clues(observations, source_revision=revision)]
+
+
+def _attach_source_metadata(report: "DiscoveryReport", context: "RunContext") -> None:
+    """Attach bounded source claims as report proposals, never as core values."""
+    from .phase7_metadata import scan_source_metadata
+
+    revision = report.provenance.get("repository_revision") or "unavailable"
+    dirty = report.provenance.get("repository_dirty")
+    provenance_state = "clean" if dirty is False and revision != "unavailable" else (
+        "dirty" if dirty is True else "unavailable")
+    files = [path for candidate in report.candidates for path in candidate.files]
+    try:
+        proposal = scan_source_metadata(context.repo_root, files, source_revision=revision)
+    except (OSError, ValueError) as exc:
+        report.metadata_proposals = {"status": "unavailable", "reason": str(exc),
+                                     "provenance_state": provenance_state,
+                                     "source_revision": revision}
+        return
+    report.metadata_proposals = {"status": "proposed", "provenance_state": provenance_state,
+                                 **proposal.to_dict()}
+    records = list(report.field_evidence or [])
+    for kind in ("description", "license", "notes", "isa"):
+        evidence = ([claim.source_ref for claim in proposal.text_claims if claim.kind == kind]
+                    if kind != "isa" else
+                    [hint.source_ref for hint in proposal.isa_hints if hint.source_ref])
+        conflicting = (kind in {"description", "license"} and
+                       len({claim.value for claim in proposal.text_claims
+                            if claim.kind == kind and (kind != "license" or claim.scope == "repository")}) > 1)
+        conflicting = conflicting or (kind == "isa" and any(
+            hint.status == "conflicting" for hint in proposal.isa_hints))
+        proposed = bool(evidence) and not conflicting and not (
+            kind == "license" and proposal.license is None)
+        records.append({"legacy_path": kind, "status": "proposed" if proposed else "unknown",
+                        "value_pointer": f"/metadata_proposals/{'isa_hints' if kind == 'isa' else kind}",
+                        "evidence_refs": evidence,
+                        "reason": "conflicting_source_claims" if conflicting else (
+                            "unreviewed_source_claim" if proposed else "no_repository_scoped_claim")})
+    report.field_evidence = records
 
 
 def _capture_staged_artifacts(stage: Path, original: Path, evidence: Dict[str, Any],

@@ -662,6 +662,7 @@ class DiscoveryReport:
     catalog_proposals: Optional[Dict[str, Any]] = None
     provisional_clues: Optional[List[Dict[str, Any]]] = None
     field_evidence: Optional[List[Dict[str, Any]]] = None
+    metadata_proposals: Optional[Dict[str, Any]] = None
     canonical_config_path: Optional[str] = field(default=None, repr=False)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -740,6 +741,8 @@ class DiscoveryReport:
         }
         if self.field_evidence is not None:
             data["field_evidence"] = self.field_evidence
+        if self.metadata_proposals is not None:
+            data["metadata_proposals"] = self.metadata_proposals
         temporary_root = re.escape(tempfile.gettempdir().rstrip("/"))
         staged_path = re.compile(
             temporary_root
