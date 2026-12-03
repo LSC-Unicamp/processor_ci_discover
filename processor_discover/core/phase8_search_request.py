@@ -51,6 +51,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import copy
 from dataclasses import dataclass
 from typing import Any, Mapping
 
@@ -275,16 +276,25 @@ def parse_search_request(raw: Mapping[str, Any]) -> SearchRequest:
     _reject_unknown_fields("search", set(search), _ALLOWED_SEARCH_FIELDS)
 
     # --- Required fields ---
-    family = _nonempty_string(search["family"], "family")
-    top_module = _nonempty_string(search["top_module"], "top_module")
+    family_raw = search.get("family")
+    if family_raw is None:
+        raise ValueError("family is required")
+    family = _nonempty_string(family_raw, "family")
 
-    catalog = search["catalog"]
-    if not isinstance(catalog, Mapping):
+    top_module_raw = search.get("top_module")
+    if top_module_raw is None:
+        raise ValueError("top_module is required")
+    top_module = _nonempty_string(top_module_raw, "top_module")
+
+    catalog_raw = search.get("catalog")
+    if catalog_raw is None:
+        raise ValueError("catalog is required")
+    if not isinstance(catalog_raw, Mapping):
         raise ValueError("catalog must be an object")
-    _catalog_parameter_names(catalog)  # Validate structure early.
+    _catalog_parameter_names(catalog_raw)  # Validate structure early.
 
-    parameter_names_raw = search["parameter_names"]
-    if not isinstance(parameter_names_raw, list) or not parameter_names_raw:
+    parameter_names_raw = search.get("parameter_names")
+    if parameter_names_raw is None or not isinstance(parameter_names_raw, list) or not parameter_names_raw:
         raise ValueError("parameter_names must be a nonempty ordered array")
 
     # Validate each name, reject duplicates.
@@ -299,7 +309,7 @@ def parse_search_request(raw: Mapping[str, Any]) -> SearchRequest:
         parameter_names.append(name)
 
     # Check that every parameter_name exists in the catalog.
-    catalog_names = _catalog_parameter_names(catalog)
+    catalog_names = _catalog_parameter_names(catalog_raw)
     for name in parameter_names:
         if name not in catalog_names:
             raise ValueError(
@@ -332,11 +342,14 @@ def parse_search_request(raw: Mapping[str, Any]) -> SearchRequest:
             _reject_unknown_fields(
                 "seed (explicit)", set(seed_raw), _ALLOWED_EXPLICIT_SEED_FIELDS
             )
+            selected_raw = seed_raw.get("selected_values", {})
+            if not isinstance(selected_raw, Mapping):
+                raise ValueError("seed.selected_values must be an object")
             selected = _validate_selected_values(
-                seed_raw.get("selected_values", {}),
+                selected_raw,
                 "seed.selected_values",
             )
-            seed = ExplicitSeed(selected_values=selected)
+            seed = ExplicitSeed(selected_values=dict(selected))
 
         elif kind == "reviewed_preset":
             _reject_unknown_fields(
@@ -348,19 +361,22 @@ def parse_search_request(raw: Mapping[str, Any]) -> SearchRequest:
             evidence_ref = _nonempty_string(
                 seed_raw.get("evidence_ref", ""), "seed.evidence_ref"
             )
+            selected_raw = seed_raw.get("selected_values", {})
+            if not isinstance(selected_raw, Mapping):
+                raise ValueError("seed.selected_values must be an object")
             selected = _validate_selected_values(
-                seed_raw.get("selected_values", {}),
+                selected_raw,
                 "seed.selected_values",
             )
             seed = ReviewedPresetSeed(
                 preset_id=preset_id,
-                selected_values=selected,
+                selected_values=dict(selected),
                 evidence_ref=evidence_ref,
             )
 
     return SearchRequest(
         family=family,
-        catalog=catalog,
+        catalog=copy.deepcopy(catalog_raw),
         top_module=top_module,
         parameter_names=tuple(parameter_names),
         top_file=top_file,

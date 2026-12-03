@@ -563,3 +563,99 @@ def test_seed_with_non_catalog_parameter_name():
         "selected_values": {"WIDTH": 32},
     }))
     assert isinstance(request.seed, ExplicitSeed)
+
+
+# ---------------------------------------------------------------------------
+# Regression tests for High-found contract defects
+# ---------------------------------------------------------------------------
+
+
+def test_absent_family_raises_ValueError_not_KeyError():
+    """Defect 1: missing required field must produce ValueError with field name."""
+    with pytest.raises(ValueError, match="family"):
+        parse_search_request({"schema_version": "1.0", "search": {
+            "catalog": deepcopy(_SIMPLE_CATALOG),
+            "top_module": "CpuTop",
+            "parameter_names": ["WIDTH"],
+        }})
+
+
+def test_absent_top_module_raises_ValueError():
+    """Defect 1: missing top_module must produce ValueError with field name."""
+    with pytest.raises(ValueError, match="top_module"):
+        parse_search_request({"schema_version": "1.0", "search": {
+            "family": "cpu",
+            "catalog": deepcopy(_SIMPLE_CATALOG),
+            "parameter_names": ["WIDTH"],
+        }})
+
+
+def test_absent_catalog_raises_ValueError():
+    """Defect 1: missing catalog must produce ValueError with field name."""
+    with pytest.raises(ValueError, match="catalog"):
+        parse_search_request({"schema_version": "1.0", "search": {
+            "family": "cpu",
+            "top_module": "CpuTop",
+            "parameter_names": ["WIDTH"],
+        }})
+
+
+def test_absent_parameter_names_raises_ValueError():
+    """Defect 1: missing parameter_names must produce ValueError with field name."""
+    with pytest.raises(ValueError, match="parameter_names"):
+        parse_search_request({"schema_version": "1.0", "search": {
+            "family": "cpu",
+            "catalog": deepcopy(_SIMPLE_CATALOG),
+            "top_module": "CpuTop",
+        }})
+
+
+def test_selected_values_list_raises_ValueError():
+    """Defect 2: seed.selected_values=[] must raise ValueError, not AttributeError."""
+    with pytest.raises(ValueError, match="seed.selected_values"):
+        parse_search_request(_base(seed={
+            "kind": "explicit",
+            "selected_values": [],
+        }))
+
+
+def test_selected_values_string_raises_ValueError():
+    """Defect 2: seed.selected_values='x' must raise ValueError, not AttributeError."""
+    with pytest.raises(ValueError, match="seed.selected_values"):
+        parse_search_request(_base(seed={
+            "kind": "explicit",
+            "selected_values": "x",
+        }))
+
+
+def test_selected_values_list_in_reviewed_preset_raises_ValueError():
+    """Defect 2: reviewed_preset with list selected_values must raise ValueError."""
+    with pytest.raises(ValueError, match="seed.selected_values"):
+        parse_search_request(_base(seed={
+            "kind": "reviewed_preset",
+            "preset_id": "p1",
+            "selected_values": [1, 2],
+            "evidence_ref": "r1",
+        }))
+
+
+def test_catalog_is_detached_from_caller():
+    """Defect 3: mutating caller's catalog must not change request.catalog."""
+    caller_catalog = deepcopy(_SIMPLE_CATALOG)
+    request = parse_search_request(_base(catalog=caller_catalog))
+    original_id = request.request_id
+    caller_catalog["parameters"].append({"name": "MUTATED", "type": "int"})
+    assert request.request_id == original_id  # request_id unchanged after mutation
+
+
+def test_seed_selected_values_are_detached():
+    """Defect 3: mutating seed selected_values after parse must not affect request."""
+    caller_selected = {"WIDTH": 32}
+    request = parse_search_request(_base(seed={
+        "kind": "explicit",
+        "selected_values": caller_selected,
+    }))
+    original_id = request.request_id
+    caller_selected["WIDTH"] = 64
+    assert request.request_id == original_id
+    assert request.seed.selected_values["WIDTH"] == 32
