@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -129,21 +129,14 @@ class ToolRequirementsResult:
 # Internal helpers
 # ---------------------------------------------------------------------------
 
-def _sha256_of_file(path: Path) -> str:
-    """Return the lowercase hex SHA-256 of *path*."""
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
+MAX_SOURCE_BYTES = 1024 * 1024
+MAX_DIAGNOSTIC_CHARS = 65536
+MAX_LOG_CHARS = 65536
 
 
 def _file_rel_to_root(path: Path, root: Path) -> str:
     """Return *path* relative to *root*, as a POSIX string."""
-    try:
-        return path.resolve().relative_to(root.resolve()).as_posix()
-    except ValueError:
-        return path.as_posix()
+    return path.resolve().relative_to(root).as_posix()
 
 
 # Known version patterns found in build files and source declarations.
@@ -156,13 +149,11 @@ _VERSION_PATTERNS: list[tuple[str, int]] = [
     (r'scalaVersion\s*[:=]+\s*["\'](\d+\.\d+(?:\.\d+)?)["\']', 1),
     # Scala version in log/error text: "Scala 2.12.15" or "Scala 3.3.0"
     (r'\bScala\s+(\d+\.\d+(?:\.\d+)?)', 1),
-    # sbt version in build.sbt: "libraryDependencies += \"chisel3\" % \"3.5.0\""
-    (r'["\'](?:chisel3|spinalhdl-core|spinalhdl-lib|chisel)\s*["\']\s*%\s*["\'](\d+\.\d+(?:\.\d+)?)["\']', 1),
     # Mill version in build.sc: version("0.11.0") or def version = "0.11.0"
     (r'version\s*=\s*["\'](\d+\.\d+(?:\.\d+)?)["\']', 1),
     (r'version\s*\(\s*["\'](\d+\.\d+(?:\.\d+)?)["\']', 1),
-    # sbt version file: sbt 1.6.0  (not scalaVersion)
-    (r'(?<!\w)sbt\s+(?:version\s*)?["\']?(\d+\.\d+(?:\.\d+)?)["\']?', 1),
+    # Explicit SBT declaration or versioned invocation.
+    (r'\bsbt(?:\.version\s*=|\s+(?:version\s*)?)["\']?(\d+\.\d+(?:\.\d+)?)["\']?', 1),
     # Java version in source: // java 11, // Java 8, // JDK 17
     (r'\b(?:java|JDK|Java)\b\s*(?:version\s*)?(?:(\d+))', 1),
     # Perl version: use Perl 5.32, #!/usr/bin/perl -w (Perl 5)
@@ -180,14 +171,14 @@ _VERSION_PATTERNS: list[tuple[str, int]] = [
 # patterns so that, for example, a "Scala 2.13.8" mention in a GHDL log
 # never leaks into the GHDL version.
 _TOOL_PATTERNS: dict[str, list[int]] = {
-    "sbt": [2, 5],         # chisel dep, sbt line (NOT scalaVersion — that's for scala)
+    "sbt": [4],            # explicit sbt version only
     "scala": [0, 1],        # scalaVersion, "Scala X.Y.Z"
-    "mill": [3, 4],         # version = / version(
-    "java": [6],             # \bjava/JDK/Java\b
-    "perl": [7],             # \bPerl\b
-    "verilator": [8],        # \bverilator\b
-    "ghdl": [9],             # \bghdl\b
-    "bsc": [10],             # \bbsc\b
+    "mill": [2, 3],         # version = / version(
+    "java": [5],
+    "perl": [6],
+    "verilator": [7],
+    "ghdl": [8],
+    "bsc": [9],
 }
 
 
@@ -210,7 +201,7 @@ def _extract_version_from_text(text: str, tool_name: str) -> Optional[str]:
     return None
 
 
-def _detect_tool_from_source_file(source_path: str, content: str, root: Path) -> list[ToolRequirement]:
+def _detect_tool_from_source_file(source_path: str, content: str, root: Path, file_hash: Optional[str]) -> list[ToolRequirement]:
     """Analyse a single source file for tool declarations.
 
     Returns a list of ToolRequirement proposals.  Returns at most one
@@ -219,10 +210,19 @@ def _detect_tool_from_source_file(source_path: str, content: str, root: Path) ->
     """
     results: list[ToolRequirement] = []
     rel_path = _file_rel_to_root(Path(source_path), root)
-    file_hash = _sha256_of_file(Path(source_path))
 
-    lower = content.lower()
     file_lower = Path(source_path).name.lower()
+
+    if file_lower == "build.properties" and Path(source_path).parent.name == "project":
+        match = re.search(r'^\s*sbt\.version\s*=\s*(\d+\.\d+(?:\.\d+)?)\s*$', content, re.MULTILINE)
+        if match:
+            return [ToolRequirement(
+                tool_name="sbt", version_constraint=match.group(1),
+                source_path=rel_path, source_hash=file_hash,
+                source_line=content.count("\n", 0, match.start()) + 1,
+                reason="project/build.properties declares sbt.version",
+            )]
+        return []
 
     # --- build.sbt → sbt + scala + java ---
     if file_lower == "build.sbt":
@@ -396,16 +396,20 @@ def _detect_tool_from_invocation(invocation: Dict[str, Any], diagnostic_text: st
     Returns a list of ToolRequirement proposals.
     """
     results: list[ToolRequirement] = []
-    command = (invocation.get("command") or "").lower()
+    command = Path(str(invocation.get("command") or "").split(" ", 1)[0]).name.lower()
     argv = invocation.get("argv", [])
-    raw_log = (invocation.get("raw_log") or "")
+    raw_log = str(invocation.get("raw_log") or "")[:MAX_LOG_CHARS]
     invocation_id = invocation.get("invocation_id") or ""
     outcome = invocation.get("outcome") or ""
 
-    combined = " ".join(str(a) for a in argv) + " " + raw_log + " " + diagnostic_text
+    argv_text = " ".join(str(a) for a in argv)[:MAX_DIAGNOSTIC_CHARS]
+    combined = argv_text + " " + raw_log + " " + diagnostic_text
+    # A diagnostic can mention another tool; command/argv identify the invocation.
+    if not command and argv:
+        command = Path(str(argv[0])).name.lower()
 
     # --- SBT ---
-    if command == "sbt" or ("sbt" in argv and any("sbt" in str(a).lower() for a in argv)):
+    if command == "sbt":
         # Extract version from log if present
         sbt_ver = _extract_version_from_text(combined, "sbt")
         if outcome in ("failure", "blocked", "timeout"):
@@ -459,7 +463,7 @@ def _detect_tool_from_invocation(invocation: Dict[str, Any], diagnostic_text: st
         return results
 
     # --- Mill ---
-    if command == "mill" or ("mill" in argv and any("mill" in str(a).lower() for a in argv)):
+    if command == "mill":
         mill_ver = _extract_version_from_text(combined, "mill")
         if outcome in ("failure", "blocked", "timeout"):
             if "command not found" in raw_log.lower() or "not found" in raw_log.lower():
@@ -510,7 +514,7 @@ def _detect_tool_from_invocation(invocation: Dict[str, Any], diagnostic_text: st
         return results
 
     # --- Verilator ---
-    if command == "verilator" or "verilator" in combined:
+    if command == "verilator":
         ver_ver = _extract_version_from_text(combined, "verilator")
         if outcome in ("failure", "blocked", "timeout"):
             if "command not found" in raw_log.lower() or "not found" in raw_log.lower() or "no such file" in raw_log.lower():
@@ -543,7 +547,7 @@ def _detect_tool_from_invocation(invocation: Dict[str, Any], diagnostic_text: st
         return results
 
     # --- GHDL ---
-    if command == "ghdl" or "ghdl" in combined:
+    if command == "ghdl":
         ghdl_ver = _extract_version_from_text(combined, "ghdl")
         if outcome in ("failure", "blocked", "timeout"):
             if "command not found" in raw_log.lower() or "not found" in raw_log.lower():
@@ -576,7 +580,7 @@ def _detect_tool_from_invocation(invocation: Dict[str, Any], diagnostic_text: st
         return results
 
     # --- bsc (Bluespec) ---
-    if command == "bsc" or "bsc" in combined:
+    if command == "bsc":
         bsc_ver = _extract_version_from_text(combined, "bsc")
         if outcome in ("failure", "blocked", "timeout"):
             if "command not found" in raw_log.lower() or "not found" in raw_log.lower():
@@ -628,6 +632,23 @@ def _detect_tool_from_invocation(invocation: Dict[str, Any], diagnostic_text: st
 # Public API
 # ---------------------------------------------------------------------------
 
+def _bounded_invocation_proposals(
+    invocation: Dict[str, Any], diagnostic_text: str,
+) -> tuple[list[ToolRequirement], str]:
+    bounded = diagnostic_text[:MAX_DIAGNOSTIC_CHARS]
+    raw_log = str(invocation.get("raw_log") or "")
+    argv = invocation.get("argv") or []
+    truncated = (len(diagnostic_text) > MAX_DIAGNOSTIC_CHARS
+                 or len(raw_log) > MAX_LOG_CHARS
+                 or len(" ".join(str(a) for a in argv)) > MAX_DIAGNOSTIC_CHARS)
+    proposals = _detect_tool_from_invocation(invocation, bounded)
+    if truncated:
+        proposals = [replace(p, version_constraint=None, status="unknown",
+                             reason="Invocation evidence exceeds inspection limit; version unknown")
+                     for p in proposals]
+    return proposals, bounded
+
+
 def analyse_source_declarations(
     repo_root: str,
     source_paths: Sequence[str],
@@ -646,26 +667,44 @@ def analyse_source_declarations(
     """
     root = Path(repo_root).resolve()
     all_requirements: list[ToolRequirement] = []
-    seen_tools: set[str] = set()
+    seen_tools: set[tuple[str, str]] = set()
 
     for raw_path in source_paths:
-        file_path = Path(raw_path)
-        if not file_path.is_file():
+        supplied = Path(raw_path)
+        if ".." in supplied.parts:
             continue
-        # Reject symlinks to prevent unsafe path traversal
-        if file_path.is_symlink():
+        file_path = supplied if supplied.is_absolute() else root / supplied
+        # Check the lexical path before resolving so every symlinked component
+        # remains visible, including directory links inside the repository.
+        try:
+            relative = file_path.relative_to(root)
+        except ValueError:
             continue
-        # Reject files outside the repository root
+        if any((root / Path(*relative.parts[:i])).is_symlink()
+               for i in range(1, len(relative.parts) + 1)):
+            continue
         try:
             file_path.resolve().relative_to(root)
         except ValueError:
             continue
         try:
-            content = file_path.read_text(encoding="utf-8", errors="replace")
+            with file_path.open("rb") as fh:
+                data = fh.read(MAX_SOURCE_BYTES + 1)
         except (OSError, UnicodeError):
             continue
-
-        proposals = _detect_tool_from_source_file(str(file_path), content, root)
+        oversized = len(data) > MAX_SOURCE_BYTES
+        content = "" if oversized else data.decode("utf-8", errors="replace")
+        file_hash = None if oversized else hashlib.sha256(data).hexdigest()
+        proposals = _detect_tool_from_source_file(str(file_path), content, root, file_hash)
+        if oversized:
+            if not proposals and relative.as_posix() == "project/build.properties":
+                proposals = [ToolRequirement(
+                    tool_name="sbt", version_constraint=None,
+                    source_path=relative.as_posix(), source_hash=None,
+                )]
+            proposals = [replace(p, status="unsupported", version_constraint=None,
+                                 reason="Source exceeds inspection limit; version unknown")
+                         for p in proposals]
         for p in proposals:
             # Deduplicate by tool_name + source_path
             dedup_key = (p.tool_name, p.source_path)
@@ -696,7 +735,7 @@ def analyse_failed_invocation(
     Returns a :class:`ToolRequirementsResult` with proposals derived
     from the invocation evidence.
     """
-    proposals = _detect_tool_from_invocation(invocation, diagnostic_text)
+    proposals, diagnostic_text = _bounded_invocation_proposals(invocation, diagnostic_text)
     return ToolRequirementsResult(
         requirements=proposals,
         report_invocation_id=invocation.get("invocation_id", ""),
@@ -716,8 +755,9 @@ def analyse_failed_invocations(
     seen: set[tuple[str, str]] = set()
     all_requirements: list[ToolRequirement] = []
 
+    bounded_diagnostic = diagnostic_text[:MAX_DIAGNOSTIC_CHARS]
     for inv in invocations:
-        proposals = _detect_tool_from_invocation(inv, diagnostic_text)
+        proposals, _ = _bounded_invocation_proposals(inv, diagnostic_text)
         for p in proposals:
             key = (p.tool_name, p.invocation_id or "")
             if key not in seen:
@@ -727,7 +767,7 @@ def analyse_failed_invocations(
     return ToolRequirementsResult(
         requirements=all_requirements,
         report_invocation_id=report_invocation_id,
-        diagnostic_text=diagnostic_text or None,
+        diagnostic_text=bounded_diagnostic or None,
     )
 
 
@@ -773,7 +813,7 @@ def propose_tool_requirements(
     return ToolRequirementsResult(
         requirements=merged,
         report_invocation_id=report_invocation_id or source_result.report_invocation_id or inv_result.report_invocation_id,
-        diagnostic_text=diagnostic_text or source_result.diagnostic_text or inv_result.diagnostic_text,
+        diagnostic_text=inv_result.diagnostic_text or source_result.diagnostic_text,
     )
 
 

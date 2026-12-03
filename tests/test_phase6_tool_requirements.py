@@ -16,6 +16,9 @@ from unittest.mock import patch
 import pytest
 
 from processor_discover.core.phase6_tool_requirements import (
+    MAX_DIAGNOSTIC_CHARS,
+    MAX_LOG_CHARS,
+    MAX_SOURCE_BYTES,
     ToolRequirement,
     ToolRequirementsResult,
     analyse_failed_invocation,
@@ -562,8 +565,8 @@ def test_java_version_from_source(tmp_path):
     assert java_req.version_constraint == "17"
 
 
-def test_chisel_version_from_build_sbt(tmp_path):
-    """Chisel version in build.sbt libraryDependencies should be extracted."""
+def test_chisel_version_does_not_set_sbt_version(tmp_path):
+    """A dependency version is not evidence of the SBT version."""
     _write_file(
         tmp_path,
         "build.sbt",
@@ -574,11 +577,11 @@ def test_chisel_version_from_build_sbt(tmp_path):
     result = analyse_source_declarations(str(tmp_path), [str(tmp_path / "build.sbt")])
 
     sbt_req = next(r for r in result.requirements if r.tool_name == "sbt")
-    assert sbt_req.version_constraint == "3.5.0"
+    assert sbt_req.version_constraint is None
 
 
-def test_spinalhdl_version_from_build_sbt(tmp_path):
-    """SpinalHDL version in build.sbt libraryDependencies should be extracted."""
+def test_spinalhdl_version_does_not_set_sbt_version(tmp_path):
+    """Another dependency version cannot set the SBT version."""
     _write_file(
         tmp_path,
         "build.sbt",
@@ -589,7 +592,15 @@ def test_spinalhdl_version_from_build_sbt(tmp_path):
     result = analyse_source_declarations(str(tmp_path), [str(tmp_path / "build.sbt")])
 
     sbt_req = next(r for r in result.requirements if r.tool_name == "sbt")
-    assert sbt_req.version_constraint == "1.8.3"
+    assert sbt_req.version_constraint is None
+
+
+def test_chisel_version_in_sbt_log_does_not_set_sbt_version():
+    invocation = {"command": "sbt", "argv": ["sbt", "compile"],
+                  "raw_log": 'libraryDependencies += "chisel3" % "3.5.0"',
+                  "outcome": "failure"}
+    result = analyse_failed_invocation(invocation)
+    assert next(r for r in result.requirements if r.tool_name == "sbt").version_constraint is None
 
 
 def test_no_tool_detected_for_plain_text(tmp_path):
@@ -817,6 +828,62 @@ def test_source_backed_sbt_declaration_preserved(tmp_path):
     sbt_req = next(r for r in result.requirements if r.tool_name == "sbt")
     assert sbt_req.status == "proposed"
     assert sbt_req.source_hash is not None
+
+
+def test_build_properties_version_requires_file_evidence(tmp_path):
+    (tmp_path / "project").mkdir()
+    _write_file(tmp_path / "project", "build.properties", "sbt.version=1.9.6\n")
+    result = analyse_source_declarations(str(tmp_path), ["project/build.properties"])
+    assert result.requirements[0].version_constraint == "1.9.6"
+    assert result.requirements[0].source_path == "project/build.properties"
+
+
+def test_relative_source_is_root_anchored(tmp_path, monkeypatch):
+    _write_file(tmp_path, "build.sbt", 'scalaVersion := "3.3.0"\n')
+    other = tmp_path / "other"
+    other.mkdir()
+    monkeypatch.chdir(other)
+    result = analyse_source_declarations(str(tmp_path), ["build.sbt"])
+    assert {r.source_path for r in result.requirements} == {"build.sbt"}
+    assert next(r for r in result.requirements if r.tool_name == "scala").version_constraint == "3.3.0"
+
+
+def test_parent_and_symlinked_directory_paths_rejected(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _write_file(tmp_path, "build.sbt", 'scalaVersion := "3.3.0"\n')
+    (repo / "linked").symlink_to(tmp_path, target_is_directory=True)
+    assert analyse_source_declarations(str(repo), ["../build.sbt"]).requirements == []
+    assert analyse_source_declarations(str(repo), ["linked/build.sbt"]).requirements == []
+
+
+def test_oversized_source_has_no_version_proof(tmp_path):
+    (tmp_path / "build.sbt").write_bytes(b'sbt 1.9.6\n' + b' ' * MAX_SOURCE_BYTES)
+    result = analyse_source_declarations(str(tmp_path), ["build.sbt"])
+    assert all(r.version_constraint is None and r.status == "unsupported" for r in result.requirements)
+
+
+@pytest.mark.parametrize("field,limit", [("raw_log", MAX_LOG_CHARS), ("diagnostic", MAX_DIAGNOSTIC_CHARS)])
+def test_oversized_invocation_text_has_no_version_proof(field, limit):
+    invocation = {"command": "ghdl", "argv": ["ghdl", "--version"],
+                  "raw_log": "GHDL 0.37.0", "outcome": "failure"}
+    diagnostic = ""
+    if field == "raw_log":
+        invocation["raw_log"] += " " * limit
+    else:
+        diagnostic = "GHDL 0.37.0" + " " * limit
+    result = analyse_failed_invocation(invocation, diagnostic)
+    assert result.requirements[0].version_constraint is None
+    assert result.requirements[0].status == "unknown"
+    assert len(result.diagnostic_text or "") <= MAX_DIAGNOSTIC_CHARS
+
+
+def test_diagnostic_name_cannot_change_invoked_tool():
+    invocation = {"command": "ghdl", "argv": ["ghdl", "-a", "unit.vhd"],
+                  "raw_log": "compilation failed", "outcome": "failure"}
+    result = analyse_failed_invocation(invocation, "verilator 5.006 failed")
+    assert [r.tool_name for r in result.requirements] == ["ghdl"]
+    assert result.requirements[0].version_constraint is None
 
 
 def test_source_backed_java_declaration_preserved(tmp_path):
