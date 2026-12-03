@@ -497,6 +497,9 @@ def main(argv: list[str] | None = None) -> int | None:
     # Detect the ``candidates`` subcommand before the existing discovery parser.
     if argv is None:
         argv = sys.argv[1:]
+    if argv and argv[0] == "repair":
+        from processor_discover.repair_cli import main as repair_main
+        return repair_main(argv[1:])
     if argv and argv[0] == "migrate":
         migration_parser = argparse.ArgumentParser(description="Migrate reviewed core evidence")
         migration_parser.add_argument("--report", required=True)
