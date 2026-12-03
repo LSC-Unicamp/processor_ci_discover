@@ -13,7 +13,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Iterable
 
 import yaml
 
@@ -98,11 +97,15 @@ class TargetProposal:
         The Bender target name (``"default"`` when unspecified).
     stage_proposals :
         Per-stage proposals keyed by stage name.
+    unusable :
+        True when any source file is missing on disk or has an unsupported
+        disposition, meaning the selected source set cannot be used.
     """
     manager: str
     manifest_path: str
     target_name: str
     stage_proposals: dict[str, StageProposal]
+    unusable: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -114,7 +117,10 @@ _UNSUPPORTED_FEATURES = frozenset(("dependencies", "plugins", "scripts"))
 
 
 def _defines_list(value: object) -> list[str]:
-    """Normalise a defines value to a list of ``KEY=VALUE`` strings."""
+    """Normalise a defines value to a list of ``KEY=VALUE`` strings.
+
+    Raises ValueError when *value* is present but not a dict or list of strings.
+    """
     if value is None:
         return []
     if isinstance(value, dict):
@@ -124,13 +130,12 @@ def _defines_list(value: object) -> list[str]:
         ]
     if isinstance(value, list) and all(isinstance(i, str) for i in value):
         return value
-    return []
+    raise ValueError(f"defines must be a mapping or list of strings, got {type(value).__name__}")
 
 
 def _matches_target(
     effective_target: str,
     group_target: str | None,
-    named_targets: set[str],
 ) -> bool:
     """Return True when *group_target* is applicable to *effective_target*.
 
@@ -144,18 +149,6 @@ def _matches_target(
     # Group has a target attribute — it applies only when the effective
     # target matches the group's target.
     return group_target == effective_target
-
-
-def _target_to_stage(target_name: str) -> BenderStage:
-    """Map a target name to its corresponding BenderStage.
-
-    Target names matching stage enum values (``synthesis``, ``normal``) are
-    mapped to their stage.  Arbitrary target names fall back to ``normal``.
-    """
-    try:
-        return BenderStage(target_name)
-    except ValueError:
-        return BenderStage.NORMAL
 
 
 # ---------------------------------------------------------------------------
@@ -234,11 +227,10 @@ def build_bender_target_proposals(
 
     for group in sources_list:
         if isinstance(group, str):
-            # Plain string entry: no target attribute → applies to effective target.
-            if _matches_target(effective_target, group, named_targets):
-                path = _safe_path(root, manifest_full.parent, group)
-                entry = _ensure_stage(stage_data, _target_to_stage(effective_target))
-                entry["sources"].append(path)
+            # Plain string entry: no target attribute → always applies.
+            path = _safe_path(root, manifest_full.parent, group)
+            entry = _ensure_stage(stage_data, BenderStage.NORMAL)
+            entry["sources"].append(path)
             continue
 
         if not isinstance(group, dict):
@@ -248,19 +240,22 @@ def build_bender_target_proposals(
         if group_target is not None and not isinstance(group_target, str):
             raise ValueError("Bender source group target must be a string")
 
-        # A group with no target attribute applies only to the effective target.
+        # A group with no target attribute applies to the effective target.
         if group_target is None:
-            if not _matches_target(effective_target, None, named_targets):
+            if not _matches_target(effective_target, None):
                 continue
             applicable_targets = [effective_target]
         else:
             # A group with a target attribute applies only to that specific target.
-            if not _matches_target(effective_target, group_target, named_targets):
+            if not _matches_target(effective_target, group_target):
                 continue
             applicable_targets = [group_target]
 
+        # Do NOT infer stage from target name — no independent stage label exists.
+        # All sources without an explicit stage label go to NORMAL.
+        stage = BenderStage.NORMAL
+
         for gt in applicable_targets:
-            stage = _target_to_stage(gt)
             entry = _ensure_stage(stage_data, stage)
 
             # Files
@@ -322,21 +317,36 @@ def build_bender_target_proposals(
             defines=tuple(unique_defines),
         )
 
+    # Compute target-level unusable: any missing or unsupported source makes
+    # the selected source set unusable.
+    is_unusable = False
+    for sd in stage_data.values():
+        for src in sd["sources"]:
+            if not (root / src).is_file():
+                is_unusable = True
+                break
+        if is_unusable:
+            break
+
     return TargetProposal(
         manager="bender",
         manifest_path=manifest_rel,
         target_name=effective_target,
         stage_proposals=stage_proposals,
+        unusable=is_unusable,
     )
 
 
 def _strings_list(value: object) -> list[str]:
-    """Return a list of strings or empty list."""
+    """Return a list of strings or empty list.
+
+    Raises ValueError when *value* is present but not a list of strings.
+    """
     if value is None:
         return []
     if isinstance(value, list) and all(isinstance(i, str) for i in value):
         return value
-    return []
+    raise ValueError(f"include_dirs must be a list of strings, got {type(value).__name__}")
 
 
 def _ensure_stage(stage_data: dict[str, dict], stage: BenderStage) -> dict:

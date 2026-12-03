@@ -1,9 +1,11 @@
 """Phase 7B — Target and stage source-discovery adapter tests.
 
 Focused tests covering:
-  - Normal target with default source groups
-  - Explicit target with stage-specific source groups
-  - Missing source path disposition
+  - Plain-string source order (unconditional, authored order)
+  - Explicit target selection (named target controls matching)
+  - Target named 'synthesis' without stage label → NORMAL stage
+  - Invalid defines / include_dirs → ValueError (fail closed)
+  - Missing source path → MISSING_PATH disposition + unusable target
   - Unsupported feature (dependencies) rejection
   - Conversion from existing ManifestProposal
 """
@@ -84,27 +86,59 @@ def _make_repo(tmp_path: Path, manifest: str, extra_files: list[str] | None = No
 
 
 # ---------------------------------------------------------------------------
-# Tests — normal target
+# Tests — plain-string order (unconditional, authored order)
 # ---------------------------------------------------------------------------
 
 
-def test_normal_target_retains_authored_order(tmp_path: Path) -> None:
-    """Default target sources appear in authored order with SUPPORTED disposition."""
-    root = _make_repo(tmp_path, _SIMPLE_BENDER, ["rtl/common.sv", "rtl/cpu.sv"])
+def test_plain_string_sources_always_apply_in_order(tmp_path: Path) -> None:
+    """Plain string entries always apply in authored order, regardless of target."""
+    manifest = """package:
+  name: plain
+sources:
+  - rtl/a.sv
+  - rtl/b.sv
+  - target: sim
+    files: [rtl/c.sv]
+"""
+    root = _make_repo(tmp_path, manifest, ["rtl/a.sv", "rtl/b.sv", "rtl/c.sv"])
+    # Default target: all plain strings apply
     proposal = build_bender_target_proposals(str(root), "Bender.yml")
-
-    assert proposal.manager == "bender"
     assert proposal.target_name == "default"
+    normal = proposal.stage_proposals["normal"]
+    paths = [sf.path for sf in normal.source_files]
+    assert paths == ["rtl/a.sv", "rtl/b.sv"]
 
-    stage = proposal.stage_proposals["normal"]
-    assert stage.stage == BenderStage.NORMAL
-    paths = [sf.path for sf in stage.source_files]
-    assert paths == ["rtl/common.sv", "rtl/cpu.sv"]
-    assert all(sf.disposition == SourceDisposition.SUPPORTED for sf in stage.source_files)
+    # Explicit target: plain strings still apply, plus matching group
+    proposal2 = build_bender_target_proposals(str(root), "Bender.yml", target_name="sim")
+    assert proposal2.target_name == "sim"
+    normal2 = proposal2.stage_proposals["normal"]
+    paths2 = [sf.path for sf in normal2.source_files]
+    assert paths2 == ["rtl/a.sv", "rtl/b.sv", "rtl/c.sv"]
+
+
+def test_plain_string_sources_preserve_order_with_mixed_groups(tmp_path: Path) -> None:
+    """Plain strings interspersed with dict groups retain authored order."""
+    manifest = """package:
+  name: mixed
+sources:
+  - rtl/top.sv
+  - target: sim
+    files: [rtl/sim.sv]
+  - rtl/bottom.sv
+  - files: [rtl/common.sv]
+"""
+    root = _make_repo(tmp_path, manifest, [
+        "rtl/top.sv", "rtl/bottom.sv", "rtl/sim.sv", "rtl/common.sv",
+    ])
+    proposal = build_bender_target_proposals(str(root), "Bender.yml", target_name="sim")
+    normal = proposal.stage_proposals["normal"]
+    paths = [sf.path for sf in normal.source_files]
+    # Plain strings + sim-targeted group + default group, all in order
+    assert paths == ["rtl/top.sv", "rtl/sim.sv", "rtl/bottom.sv", "rtl/common.sv"]
 
 
 # ---------------------------------------------------------------------------
-# Tests — explicit target with stage-specific groups
+# Tests — explicit target selection
 # ---------------------------------------------------------------------------
 
 
@@ -122,36 +156,88 @@ def test_explicit_target_selects_matching_groups(tmp_path: Path) -> None:
     assert normal.defines == ("SIM_MODE=1",)
 
 
-def test_synth_target_maps_to_normal_stage(tmp_path: Path) -> None:
-    """A target named 'synth' (not a stage enum) maps to the normal stage."""
-    root = _make_repo(tmp_path, _SIMPLE_BENDER, ["rtl/common.sv", "rtl/cpu.sv", "rtl/synth.sv"])
-    proposal = build_bender_target_proposals(str(root), "Bender.yml", target_name="synth")
-
-    # 'synth' is not a BenderStage enum value, so it maps to normal
-    assert "normal" in proposal.stage_proposals
+def test_non_matching_target_excludes_groups(tmp_path: Path) -> None:
+    """A target that does not match any group only gets default sources."""
+    manifest = """package:
+  name: nomatch
+sources:
+  - rtl/top.sv
+  - target: sim
+    files: [rtl/sim.sv]
+  - target: synth
+    files: [rtl/synth.sv]
+"""
+    root = _make_repo(tmp_path, manifest, ["rtl/top.sv", "rtl/sim.sv", "rtl/synth.sv"])
+    proposal = build_bender_target_proposals(str(root), "Bender.yml", target_name="sim")
     normal = proposal.stage_proposals["normal"]
     paths = [sf.path for sf in normal.source_files]
-    assert paths == ["rtl/common.sv", "rtl/cpu.sv", "rtl/synth.sv"]
-    assert normal.include_dirs == ("rtl/inc",)
-    assert normal.defines == ()
+    assert paths == ["rtl/top.sv", "rtl/sim.sv"]
+    assert "synth" not in [sf.path for sf in normal.source_files]
 
 
-def test_explicit_stage_name_groups_correctly(tmp_path: Path) -> None:
-    """Target names matching stage enums create separate stage proposals."""
+# ---------------------------------------------------------------------------
+# Tests — target named 'synthesis' without stage label → NORMAL stage
+# ---------------------------------------------------------------------------
+
+
+def test_target_named_synthesis_without_stage_goes_to_normal(tmp_path: Path) -> None:
+    """A target named 'synthesis' without an independent stage label
+    must NOT create a synthesis stage — it goes to NORMAL.
+    """
     root = _make_repo(tmp_path, _MULTI_STAGE_BENDER, [
         "rtl/top.sv", "rtl/synth_pass.sv", "rtl/sim_pass.sv",
     ])
     proposal = build_bender_target_proposals(str(root), "Bender.yml", target_name="synthesis")
 
-    # Default group + 'target: synthesis' group apply; 'target: normal' does not
-    assert "synthesis" in proposal.stage_proposals
-    synth = proposal.stage_proposals["synthesis"]
-    assert [sf.path for sf in synth.source_files] == ["rtl/top.sv", "rtl/synth_pass.sv"]
-    assert synth.defines == ("SYNTH=1",)
+    # Only NORMAL stage exists — no synthesis stage inferred from target name
+    assert "normal" in proposal.stage_proposals
+    assert "synthesis" not in proposal.stage_proposals
+
+    normal = proposal.stage_proposals["normal"]
+    assert normal.stage == BenderStage.NORMAL
+    paths = [sf.path for sf in normal.source_files]
+    # Default group + target:synthesis group apply (target matches)
+    assert paths == ["rtl/top.sv", "rtl/synth_pass.sv"]
+    assert normal.defines == ("SYNTH=1",)
+    # target:normal group does NOT apply
+    assert "rtl/sim_pass.sv" not in paths
 
 
 # ---------------------------------------------------------------------------
-# Tests — unsupported / dynamic / missing-path dispositions
+# Tests — invalid defines / include_dirs fail closed
+# ---------------------------------------------------------------------------
+
+
+def test_invalid_defines_raises_value_error(tmp_path: Path) -> None:
+    """Invalid defines (not dict or list of strings) raises ValueError."""
+    manifest = """package:
+  name: bad_defines
+sources:
+  - target: sim
+    files: [rtl/sim.sv]
+    defines: "not_a_dict_or_list"
+"""
+    root = _make_repo(tmp_path, manifest, ["rtl/sim.sv"])
+    with pytest.raises(ValueError, match="defines must be a mapping or list"):
+        build_bender_target_proposals(str(root), "Bender.yml", target_name="sim")
+
+
+def test_invalid_include_dirs_raises_value_error(tmp_path: Path) -> None:
+    """Invalid include_dirs (not a list of strings) raises ValueError."""
+    manifest = """package:
+  name: bad_includes
+sources:
+  - target: sim
+    files: [rtl/sim.sv]
+    include_dirs: "not_a_list"
+"""
+    root = _make_repo(tmp_path, manifest, ["rtl/sim.sv"])
+    with pytest.raises(ValueError, match="include_dirs must be a list"):
+        build_bender_target_proposals(str(root), "Bender.yml", target_name="sim")
+
+
+# ---------------------------------------------------------------------------
+# Tests — missing-path unusable disposition
 # ---------------------------------------------------------------------------
 
 
@@ -175,6 +261,37 @@ sources:
     missing = normal.source_files[1]
     assert missing.disposition == SourceDisposition.MISSING_PATH
     assert "does not exist" in missing.reason
+
+
+def test_missing_source_makes_target_unusable(tmp_path: Path) -> None:
+    """When any source file is missing, the target proposal is unusable."""
+    manifest = """package:
+  name: gaps
+sources:
+  - files: [rtl/exists.sv, rtl/missing.sv]
+"""
+    root = _make_repo(tmp_path, manifest, ["rtl/exists.sv"])
+    proposal = build_bender_target_proposals(str(root), "Bender.yml")
+
+    assert proposal.unusable is True
+
+
+def test_all_sources_present_makes_target_usable(tmp_path: Path) -> None:
+    """When all source files exist, the target proposal is usable."""
+    manifest = """package:
+  name: complete
+sources:
+  - files: [rtl/a.sv, rtl/b.sv]
+"""
+    root = _make_repo(tmp_path, manifest, ["rtl/a.sv", "rtl/b.sv"])
+    proposal = build_bender_target_proposals(str(root), "Bender.yml")
+
+    assert proposal.unusable is False
+
+
+# ---------------------------------------------------------------------------
+# Tests — unsupported / dynamic / missing-path dispositions
+# ---------------------------------------------------------------------------
 
 
 def test_dependencies_mark_manifest_as_unsupported(tmp_path: Path) -> None:
