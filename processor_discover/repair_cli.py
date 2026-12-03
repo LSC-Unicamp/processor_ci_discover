@@ -10,6 +10,7 @@ import json
 import os
 import re
 import subprocess
+import stat as stat_module
 from pathlib import Path
 
 MAX_REPORT = 4 * 1024 * 1024
@@ -50,7 +51,6 @@ def _safe_relative(raw: str) -> list[str]:
 
 def _source_bytes(root: Path, raw: str, limit: int = MAX_SOURCE) -> bytes:
     """Walk each component with O_NOFOLLOW; reject symlinks and special files."""
-    import stat
     parts = _safe_relative(raw)
     directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
@@ -62,7 +62,7 @@ def _source_bytes(root: Path, raw: str, limit: int = MAX_SOURCE) -> bytes:
         try:
             mode = os.fstat(fd).st_mode
             size = os.fstat(fd).st_size
-            if not stat.S_ISREG(mode) or size > limit:
+            if not stat_module.S_ISREG(mode) or size > limit:
                 raise RepairInputError("source is not a bounded regular file")
             with os.fdopen(fd, "rb", closefd=False) as stream:
                 data = stream.read(limit + 1)
@@ -176,6 +176,10 @@ def _pin(report: dict, root: Path, proposal) -> None:
         raise RepairInputError("config digest mismatch")
 
 
+# ---------------------------------------------------------------------------
+# Atomic attempt marker helpers
+# ---------------------------------------------------------------------------
+
 def _attempt_marker(state: Path, proposal_digest: str) -> Path:
     """Return the path for the atomic attempt marker."""
     return state / (proposal_digest + ".attempt")
@@ -192,36 +196,100 @@ def _try_acquire_attempt(state: Path, proposal_digest: str) -> bool:
         return False
 
 
-def _read_saved_report(state: Path, proposal_digest: str) -> dict | None:
-    """Read a saved revalidation report from state_dir, or None."""
+# ---------------------------------------------------------------------------
+# Saved revalidation report validation
+# ---------------------------------------------------------------------------
+
+def _validate_saved_report(state: Path, proposal_digest: str) -> dict | None:
+    """Strictly validate a saved revalidation report; return it or None."""
     path = state / (proposal_digest + "-revalidation.json")
-    if path.is_file():
-        try:
-            return _bounded_json(path, MAX_REPORT)
-        except (RepairInputError, OSError, json.JSONDecodeError):
-            return None
-    return None
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    # Must be a regular file — reject symlinks and special files.
+    if not stat_module.S_ISREG(st.st_mode):
+        return None
+    if st.st_size > MAX_REPORT:
+        return None
+    # Must have an attempt marker paired with it.
+    marker = _attempt_marker(state, proposal_digest)
+    if not marker.exists():
+        return None
+    try:
+        report = _bounded_json(path, MAX_REPORT)
+    except (RepairInputError, OSError, json.JSONDecodeError):
+        return None
+    # Verify kind and schema.
+    if report.get("kind") != "phase6-patch-revalidation":
+        return None
+    if report.get("schema_version") != "1.0.0":
+        return None
+    report_id = report.get("report_id")
+    if not isinstance(report_id, str) or not _SHA.fullmatch(report_id):
+        return None
+    # Verify proposal_digest in repair_result matches submitted proposal.
+    rr = report.get("repair_result")
+    if not isinstance(rr, dict):
+        return None
+    if rr.get("proposal_digest") != proposal_digest:
+        return None
+    # Verify stable_identity fields.
+    si = report.get("stable_identity")
+    if not isinstance(si, dict):
+        return None
+    if si.get("proposal_digest") != proposal_digest:
+        return None
+    # Verify new_report_id matches the report's report_id.
+    if rr.get("new_report_id") != report_id:
+        return None
+    # Verify candidate_id is present and valid.
+    if not isinstance(rr.get("candidate_id"), str) or not _SHA.fullmatch(rr["candidate_id"]):
+        return None
+    # Verify parent_invocation_id is present.
+    if si.get("parent_report_id") is None:
+        return None
+    return report
 
 
 def _write_revalidation_result(state: Path, proposal_digest: str, report: dict) -> dict:
-    """Write the revalidation report to state_dir and return the structured reply."""
-    output_path = state / (proposal_digest + "-revalidation.json")
-    output_path.write_text(
-        json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    """Format the structured reply from a validated saved report.
+
+    Does NOT write to disk — the revalidation engine creates the output once.
+    """
+    rr = report.get("repair_result", {})
+    outcome = rr.get("outcome") if isinstance(rr, dict) else None
+    if outcome == "validated":
+        status = "validated"
+    elif outcome == "rejected":
+        status = "rejected"
+    else:
+        status = "blocked"
     return {
-        "status": "validated",
+        "status": status,
         "proposal_digest": proposal_digest,
-        "outcome": _visible(report.get("repair_result", {}).get("outcome")),
+        "outcome": _visible(outcome),
         "report_id": _visible(report.get("report_id")),
         "invocation_id": _visible(report.get("stable_invocation_id")),
-        "report_path": str(output_path),
+        "report_path": str(state / (proposal_digest + "-revalidation.json")),
     }
 
+
+# ---------------------------------------------------------------------------
+# Proposal submission verification
+# ---------------------------------------------------------------------------
 
 def _ensure_proposal_submitted(state: Path, proposal_digest: str) -> None:
     """Verify the canonical proposal file exists and matches its digest."""
     target = state / (proposal_digest + ".json")
-    if not target.is_file():
+    # Must be a regular file — reject symlinks.
+    try:
+        st = target.stat()
+    except OSError:
+        raise RepairInputError("proposal has not been submitted")
+    if stat_module.S_ISLNK(st.st_mode):
+        raise RepairInputError("proposal has not been submitted")
+    if not stat_module.S_ISREG(st.st_mode):
         raise RepairInputError("proposal has not been submitted")
     # Verify stored bytes match digest: read canonical file, compute SHA-256.
     stored_bytes = target.read_bytes()
@@ -232,37 +300,36 @@ def _ensure_proposal_submitted(state: Path, proposal_digest: str) -> None:
         raise RepairInputError("stored proposal bytes do not match digest")
 
 
+# ---------------------------------------------------------------------------
+# State directory privacy check
+# ---------------------------------------------------------------------------
+
+def _state_is_private(state: Path) -> None:
+    """Reject state directories that are group- or other-writable."""
+    st = state.stat()
+    mode = st.st_mode
+    if mode & (stat_module.S_IWGRP | stat_module.S_IWOTH):
+        raise RepairInputError("state directory is group or other writable")
+    if not (mode & stat_module.S_IRWXU):
+        raise RepairInputError("state directory is not owned by the caller")
+
+
+# ---------------------------------------------------------------------------
+# Operation handlers
+# ---------------------------------------------------------------------------
+
 def _handle_validate(args, root, report, proposal, state, proposal_path: Path) -> int:
     """Handle the validate operation with bounded revalidation."""
-    # Non-patch actions retain explicit pending_runner_integration (no marker).
+    # Non-patch actions: proposal comes from CLI argument, validated by _pin in main.
     if proposal.action_type != "patch":
         _reply({"status": "valid", "proposal_digest": proposal.proposal_digest,
                 "execution": "pending_runner_integration"})
         return 0
 
-    marker = _attempt_marker(state, proposal.proposal_digest)
+    # Patch actions: verify proposal was submitted before any marker or I/O.
+    _ensure_proposal_submitted(state, proposal.proposal_digest)
 
-    # If marker already exists, check for saved report
-    if marker.exists():
-        saved = _read_saved_report(state, proposal.proposal_digest)
-        if saved is not None:
-            _reply(_write_revalidation_result(state, proposal.proposal_digest, saved))
-            return 0
-        _reply({"status": "blocked", "proposal_digest": proposal.proposal_digest,
-                "reason": "validation attempt already in progress"})
-        return 0
-
-    # Try to acquire the marker atomically
-    if not _try_acquire_attempt(state, proposal.proposal_digest):
-        saved = _read_saved_report(state, proposal.proposal_digest)
-        if saved is not None:
-            _reply(_write_revalidation_result(state, proposal.proposal_digest, saved))
-            return 0
-        _reply({"status": "blocked", "proposal_digest": proposal.proposal_digest,
-                "reason": "validation attempt already in progress"})
-        return 0
-
-    # Patch actions: require scratch root and execute bounded revalidation
+    # Preflight: validate scratch-root BEFORE acquiring the marker.
     if not args.scratch_root:
         _reply({"status": "input_error", "error": "scratch root required"})
         return 2
@@ -284,7 +351,33 @@ def _handle_validate(args, root, report, proposal, state, proposal_path: Path) -
         _reply({"status": "input_error", "error": "invalid scratch root"})
         return 2
 
-    # Run the bounded revalidation
+    # Verify state directory is private.
+    _state_is_private(state)
+
+    # Now safe to acquire the atomic attempt marker.
+    marker = _attempt_marker(state, proposal.proposal_digest)
+
+    # If marker already exists, check for saved report.
+    if marker.exists():
+        saved = _validate_saved_report(state, proposal.proposal_digest)
+        if saved is not None:
+            _reply(_write_revalidation_result(state, proposal.proposal_digest, saved))
+            return 0
+        _reply({"status": "blocked", "proposal_digest": proposal.proposal_digest,
+                "reason": "validation attempt already in progress"})
+        return 0
+
+    # Try to acquire the marker atomically.
+    if not _try_acquire_attempt(state, proposal.proposal_digest):
+        saved = _validate_saved_report(state, proposal.proposal_digest)
+        if saved is not None:
+            _reply(_write_revalidation_result(state, proposal.proposal_digest, saved))
+            return 0
+        _reply({"status": "blocked", "proposal_digest": proposal.proposal_digest,
+                "reason": "validation attempt already in progress"})
+        return 0
+
+    # Run the bounded revalidation (creates output_path once).
     from processor_discover.core.phase6_revalidation import revalidate_patch
     try:
         result = revalidate_patch(
@@ -303,19 +396,18 @@ def _handle_validate(args, root, report, proposal, state, proposal_path: Path) -
 
 def _handle_result(args, root, report, proposal, state) -> int:
     """Handle the result operation."""
-    if state is None or not (state / (proposal.proposal_digest + ".json")).is_file():
-        _reply({"status": "input_error", "error": "proposal has not been submitted"})
-        return 2
-
-    # Non-patch actions always return pending_runner_integration
+    # Non-patch actions always return pending_runner_integration.
     if proposal.action_type != "patch":
         _reply({"status": "pending_runner_integration", "proposal_digest": proposal.proposal_digest})
         return 0
 
-    # Patch actions: read the saved bounded result without executing.
+    # Patch actions: verify proposal was submitted before reading.
+    _ensure_proposal_submitted(state, proposal.proposal_digest)
+
+    # Read the saved bounded result without executing.
     marker = _attempt_marker(state, proposal.proposal_digest)
     if marker.exists():
-        saved = _read_saved_report(state, proposal.proposal_digest)
+        saved = _validate_saved_report(state, proposal.proposal_digest)
         if saved is not None:
             _reply(_write_revalidation_result(state, proposal.proposal_digest, saved))
             return 0

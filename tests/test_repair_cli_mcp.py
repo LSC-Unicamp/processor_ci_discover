@@ -398,7 +398,7 @@ def test_patch_validate_bad_fix(tmp_path, capsys):
     _call_with_scratch(root, report, state, scratch, bad_path, "propose", capsys)
     code, resp = _call_with_scratch(
         root, report, state, scratch, bad_path, "validate", capsys)
-    assert code == 0 and resp["status"] == "validated"
+    assert code == 0 and resp["status"] == "rejected"
     assert resp["outcome"] == "rejected"
 
 
@@ -464,3 +464,135 @@ def test_result_unsubmitted_digest(tmp_path, capsys):
     code, resp = _call_with_scratch(
         root, report, state, scratch, fake_proposal, "result", capsys)
     assert code == 2 and resp["status"] == "input_error"
+
+
+# ---------------------------------------------------------------------------
+# Defect-specific focused tests
+# ---------------------------------------------------------------------------
+
+
+@_verilator_unavailable
+def test_validate_without_propose_fails(tmp_path, capsys):
+    """Validate on a patch proposal that was never submitted to state_dir fails."""
+    root, report, state, scratch, proposal = _make_verilator_case(tmp_path)
+    # Do NOT call propose — just call validate directly.
+    code, resp = _call_with_scratch(
+        root, report, state, scratch, proposal, "validate", capsys)
+    assert code == 2 and resp["status"] == "input_error"
+    # No marker should have been created — verify by checking state dir is empty.
+    assert list(state.iterdir()) == []
+
+
+@_verilator_unavailable
+def test_invalid_scratch_no_marker(tmp_path, capsys):
+    """An invalid scratch path does not consume the attempt marker."""
+    root, report, state, scratch, proposal = _make_verilator_case(tmp_path)
+    _call_with_scratch(root, report, state, scratch, proposal, "propose", capsys)
+    # Use an invalid scratch (inside source root).
+    nested = root / "scratch_bad"
+    nested.mkdir()
+    code, resp = _call_with_scratch(
+        root, report, state, nested, proposal, "validate", capsys)
+    assert code == 2 and resp["status"] == "input_error"
+    # No marker should have been created — only .json in state (no .attempt).
+    files = [f.name for f in state.iterdir()]
+    assert all(f.endswith(".json") for f in files)
+    assert not any(f.endswith(".attempt") for f in files)
+
+
+@_verilator_unavailable
+def test_altered_stored_proposal(tmp_path, capsys):
+    """Alter the stored proposal after propose; validate rejects it."""
+    root, report, state, scratch, proposal = _make_verilator_case(tmp_path)
+    _call_with_scratch(root, report, state, scratch, proposal, "propose", capsys)
+    # Read the stored proposal to get its digest.
+    stored_files = list(state.iterdir())
+    assert len(stored_files) == 1
+    stored = stored_files[0]
+    assert stored.suffix == ".json"
+    digest = stored.name[:-5]  # strip .json
+    # Corrupt the stored proposal.
+    stored.write_text(json.dumps({"corrupted": True}) + "\n")
+    code, resp = _call_with_scratch(
+        root, report, state, scratch, proposal, "validate", capsys)
+    assert code == 2 and resp["status"] == "input_error"
+    # No marker created.
+    assert not (state / (digest + ".attempt")).exists()
+
+
+@_verilator_unavailable
+def test_forged_saved_report_rejected(tmp_path, capsys):
+    """A forged saved report (wrong kind) is rejected without executing."""
+    root, report, state, scratch, proposal = _make_verilator_case(tmp_path)
+    _call_with_scratch(root, report, state, scratch, proposal, "propose", capsys)
+    stored_files = list(state.iterdir())
+    assert len(stored_files) == 1
+    digest = stored_files[0].name[:-5]  # strip .json
+    # Write a forged saved report with wrong kind.
+    forged = state / (digest + "-revalidation.json")
+    forged.write_text(json.dumps({
+        "kind": "wrong-kind", "schema_version": "1.0.0",
+        "report_id": "f" * 64, "stable_identity": {"proposal_digest": digest},
+        "repair_result": {"proposal_digest": digest, "new_report_id": "f" * 64},
+    }))
+    # Create a marker so the forged report is paired.
+    _try_marker = state / (digest + ".attempt")
+    _try_marker.touch()
+    code, resp = _call_with_scratch(
+        root, report, state, scratch, proposal, "validate", capsys)
+    assert code == 0 and resp["status"] == "blocked"
+
+
+@_verilator_unavailable
+def test_result_read_unchanged_bytes(tmp_path, capsys):
+    """result reads the saved report without modifying it."""
+    root, report, state, scratch, proposal = _make_verilator_case(tmp_path)
+    _call_with_scratch(root, report, state, scratch, proposal, "propose", capsys)
+    code, _ = _call_with_scratch(
+        root, report, state, scratch, proposal, "validate", capsys)
+    assert code == 0
+    # After propose+validate: .json, .attempt, -revalidation.json
+    stored_files = list(state.iterdir())
+    assert len(stored_files) == 3
+    digest = None
+    for f in stored_files:
+        if f.name.endswith("-revalidation.json"):
+            digest = f.name[:-len("-revalidation.json")]
+            break
+    assert digest is not None
+    saved_path = state / (digest + "-revalidation.json")
+    mtime_before = saved_path.stat().st_mtime_ns
+    # Call result multiple times.
+    for _ in range(3):
+        code, resp = _call_with_scratch(
+            root, report, state, scratch, proposal, "result", capsys)
+        assert code == 0 and resp["status"] == "validated"
+    # File should not have been rewritten.
+    assert saved_path.stat().st_mtime_ns == mtime_before
+
+
+@_verilator_unavailable
+def test_result_rejected_fix_status(tmp_path, capsys):
+    """A rejected fix returns top-level status 'rejected' in result."""
+    root, report, state, scratch, proposal = _make_verilator_case(tmp_path)
+    bad_diff = ("diff --git a/rtl/defs.svh b/rtl/defs.svh\n"
+                "new file mode 100644\n--- /dev/null\n+++ b/rtl/defs.svh\n"
+                "@@ -0,0 +1 @@\n+" + "`define VALUE missing_symbol\n")
+    bad_proposal = contracts.make_repair_proposal(
+        report_id=report.read_text().split('"report_id": "')[1].split('"')[0],
+        candidate_id=CANDIDATE_ID,
+        source_revision=_git("rev-parse", "HEAD", cwd=root),
+        source_input_digest=contracts.compute_input_digest(
+            {"rtl/top.sv": hashlib.sha256(
+                (root / "rtl/top.sv").read_bytes()).hexdigest()}),
+        gate_stage="verilator_lint",
+        action={"type": "patch", "diff": bad_diff,
+                "allowed_paths": ["rtl/defs.svh"]})
+    bad_path = tmp_path / "bad_proposal.json"
+    bad_path.write_text(json.dumps(bad_proposal.raw))
+    _call_with_scratch(root, report, state, scratch, bad_path, "propose", capsys)
+    _call_with_scratch(root, report, state, scratch, bad_path, "validate", capsys)
+    code, resp = _call_with_scratch(
+        root, report, state, scratch, bad_path, "result", capsys)
+    assert code == 0 and resp["status"] == "rejected"
+    assert resp["outcome"] == "rejected"
