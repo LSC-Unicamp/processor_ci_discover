@@ -667,6 +667,7 @@ class DiscoveryReport:
     interface_clues: Optional[Dict[str, Any]] = None
     effective_compilation_inputs: Optional[Dict[str, Any]] = None
     cache_evidence: Optional[Dict[str, Any]] = None
+    parameter_search: Optional[Dict[str, Any]] = None
     canonical_config_path: Optional[str] = field(default=None, repr=False)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -754,6 +755,8 @@ class DiscoveryReport:
             data["effective_compilation_inputs"] = self.effective_compilation_inputs
         if self.cache_evidence is not None:
             data["cache_evidence"] = self.cache_evidence
+        if self.parameter_search is not None:
+            data["parameter_search"] = self.parameter_search
         temporary_root = re.escape(tempfile.gettempdir().rstrip("/"))
         staged_path = re.compile(
             temporary_root

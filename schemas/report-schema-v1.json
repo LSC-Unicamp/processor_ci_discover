@@ -49,6 +49,15 @@
         "then": {"required": ["reason"]}
       }
     },
+    "parameter_search": {
+      "type": "object", "additionalProperties": false,
+      "required": ["request_id", "domains", "attempt"],
+      "properties": {
+        "request_id": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "domains": {"type": "array", "items": {"$ref": "#/definitions/parameter_domain"}},
+        "attempt": {"$ref": "#/definitions/parameter_attempt"}
+      }
+    },
     "effective_compilation_inputs": {
       "type": "object", "additionalProperties": false,
       "required": ["status", "candidate_id", "reason", "authored", "jobs", "tool_defaults", "issues"],
@@ -476,6 +485,46 @@
     }
   },
   "definitions": {
+    "parameter_scalar": {"oneOf": [{"type": "boolean"}, {"type": "integer"}, {"type": "string"}]},
+    "parameter_domain": {
+      "type": "object", "additionalProperties": false,
+      "required": ["family", "name", "value_type", "domain_kind", "disposition", "evidence_refs", "candidates"],
+      "properties": {
+        "family": {"type": "string", "minLength": 1},
+        "name": {"type": "string", "minLength": 1},
+        "value_type": {"enum": ["bool", "int", "range", "enum"]},
+        "domain_kind": {"enum": ["declared", "catalog_correlated", "trial_window", "unknown"]},
+        "disposition": {"enum": ["searchable", "unsupported", "unknown"]},
+        "evidence_refs": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+        "candidates": {"type": "array", "items": {"$ref": "#/definitions/parameter_scalar"}},
+        "catalog_id": {"type": "string", "minLength": 1},
+        "source_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "binding": {"type": "object", "minProperties": 1},
+        "seed": {"$ref": "#/definitions/parameter_scalar"},
+        "seed_evidence_ref": {"type": "string", "minLength": 1},
+        "reason": {"type": "string", "minLength": 1}
+      },
+      "dependencies": {"seed": ["seed_evidence_ref"]},
+      "if": {"properties": {"disposition": {"const": "searchable"}}},
+      "then": {"required": ["binding"]},
+      "else": {"required": ["reason"]}
+    },
+    "parameter_attempt": {
+      "type": "object", "additionalProperties": false,
+      "required": ["index", "selected_values", "stage_defines", "outcome", "variant_id", "invocation_ids"],
+      "properties": {
+        "index": {"type": "integer", "minimum": 0},
+        "selected_values": {"type": "object", "propertyNames": {"minLength": 1},
+          "additionalProperties": {"$ref": "#/definitions/parameter_scalar"}},
+        "stage_defines": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "outcome": {"enum": ["validated", "rejected", "blocked", "untried"]},
+        "variant_id": {"type": "string", "minLength": 1},
+        "invocation_ids": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "reason": {"type": "string", "minLength": 1}
+      },
+      "if": {"properties": {"outcome": {"const": "validated"}}},
+      "else": {"required": ["reason"]}
+    },
     "manifest_source_proposal": {
       "type": "object", "additionalProperties": false,
       "required": ["order", "path", "manifest_path", "target", "origin"],

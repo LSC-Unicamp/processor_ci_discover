@@ -156,7 +156,7 @@ catalog parameter rows. Compile-valid results are per complete selection and
 source revision; no behavioral qualification is implied. Phase 7 stays closed,
 Phase 6 stays deferred, and ordinary neutral output remains unchanged.
 
-- [ ] **8A — Domain and evidence interface**: checks 8A.1–8A.3; freeze typed domain, binding, attempt and report records.
+- [x] **8A — Domain and evidence interface**: checks 8A.1–8A.3. Frozen typed domain/attempt records, a 179-ID disposition validator and optional schema-valid report evidence distinguish proposals from selected, validated vectors. Nine focused Phase 8/Phase 7 report checks passed; ordinary report identity and neutral output remain unchanged.
 - [ ] **8B — Source-backed domain extraction**: checks 8B.1–8B.3; obtain evidenced finite domains and labeled integer trial windows.
 - [ ] **8C — Binding resolution**: checks 8C.1–8C.3; resolve or evidence-disposition the 48 unbound catalog rows.
 - [ ] **8D — Seed and constraint preflight**: checks 8D.1–8D.3; form source/reviewed seeds and reject invalid combinations before tools.
