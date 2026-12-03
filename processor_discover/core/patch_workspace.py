@@ -34,6 +34,12 @@ class PatchBlocked(ValueError):
 _HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 
 
+def _git_env() -> dict[str, str]:
+    """Keep Git's repository and configuration overrides out of subprocesses."""
+    return {**{key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
+            "GIT_OPTIONAL_LOCKS": "0"}
+
+
 def _positive(value: int, name: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         raise PatchBlocked(f"{name} must be a positive integer")
@@ -111,10 +117,17 @@ def _snapshot(root: Path, max_bytes: int, max_files: int) -> tuple[dict[str, str
     hashes: dict[str, str] = {}
     data: dict[str, bytes] = {}
     total = 0
+    if (root / ".git").is_symlink():
+        raise PatchBlocked("source contains symlink or special file")
     for base, dirs, files in os.walk(root, followlinks=False):
         dirs[:] = sorted(d for d in dirs if not (Path(base) == root and d == ".git"))
+        if Path(base) == root and ".git" in files:
+            if not (root / ".git").is_file():
+                raise PatchBlocked("source contains symlink or special file")
+            files.remove(".git")
         for name in dirs + sorted(files):
             entry = Path(base) / name
+            _path(entry.relative_to(root).as_posix())
             mode = entry.lstat().st_mode
             if stat.S_ISLNK(mode) or not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
                 raise PatchBlocked("source contains symlink or special file")
@@ -209,11 +222,13 @@ def apply_pinned_patch(
         elif source_pin.startswith("git:") and re.fullmatch(r"[0-9a-f]{40}", source_pin[4:]):
             if not (source / ".git").exists():
                 raise PatchBlocked("git revision pin requires a repository")
-            git_env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+            git_env = _git_env()
+            top = subprocess.run(["git", "-C", str(source), "rev-parse", "--show-toplevel"], capture_output=True, timeout=10, env=git_env)
             head = subprocess.run(["git", "-C", str(source), "rev-parse", "HEAD"], capture_output=True, timeout=10, env=git_env)
             status = subprocess.run(["git", "-C", str(source), "status", "--porcelain", "--untracked-files=all"], capture_output=True, timeout=10, env=git_env)
             tracked = subprocess.run(["git", "-C", str(source), "ls-files", "-z", "--cached"], capture_output=True, timeout=10, env=git_env)
-            if (head.returncode or status.returncode or tracked.returncode
+            if (top.returncode or head.returncode or status.returncode or tracked.returncode
+                    or Path(os.fsdecode(top.stdout).strip()).resolve() != source
                     or head.stdout.decode().strip() != source_pin[4:] or status.stdout
                     or {os.fsdecode(p) for p in tracked.stdout.split(b"\x00") if p} != set(before)):
                 raise PatchBlocked("git revision pin mismatch or dirty source")
@@ -229,7 +244,8 @@ def apply_pinned_patch(
             raise PatchBlocked("source changed during copy")
         for args in (["git", "apply", "--check", "--whitespace=nowarn", "-"],
                      ["git", "apply", "--whitespace=nowarn", "-"]):
-            proc = subprocess.run(args, input=diff_bytes, cwd=workspace, capture_output=True, timeout=30)
+            proc = subprocess.run(args, input=diff_bytes, cwd=workspace, capture_output=True, timeout=30,
+                                  env=_git_env())
             if proc.returncode:
                 raise PatchBlocked("git apply failed")
         after, after_payloads = _snapshot(workspace, max_source_bytes, max_source_files)

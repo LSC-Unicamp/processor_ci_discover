@@ -135,3 +135,85 @@ def test_binary_source_is_blocked_without_workspace(tmp_path):
     result = apply(source, scratch, "sha256:" + source_tree_digest(manifest))
     assert result.workspace is None and "binary" in result.blocked_reason
     assert not list(scratch.iterdir())
+
+
+def test_git_pin_accepts_clean_linked_worktree(tmp_path):
+    source, scratch, _ = setup(tmp_path)
+    subprocess.run(["git", "init", "-q", str(source)], check=True)
+    subprocess.run(["git", "-C", str(source), "add", "rtl/top.sv", "config.json"], check=True)
+    subprocess.run(["git", "-C", str(source), "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                    "commit", "-qm", "pin"], check=True)
+    linked = tmp_path / "linked"
+    subprocess.run(["git", "-C", str(source), "worktree", "add", "-q", "--detach", str(linked)], check=True)
+    assert (linked / ".git").is_file()
+    revision = subprocess.check_output(["git", "-C", str(linked), "rev-parse", "HEAD"], text=True).strip()
+    result = apply(linked, scratch, "git:" + revision)
+    assert result.blocked_reason is None
+    assert result.workspace is not None
+    assert ".git" not in result.before_sha256
+    assert (result.workspace / "rtl/top.sv").read_bytes() == b"module new; endmodule\n"
+    shutil.rmtree(result.workspace)
+    (linked / "rtl/.git").write_text("nested metadata\n")
+    blocked = apply(linked, scratch, "git:" + revision)
+    assert blocked.workspace is None and "git metadata is out of scope" in blocked.blocked_reason
+    (linked / "rtl/.git").unlink()
+    (linked / "rtl/.git").mkdir()
+    blocked = apply(linked, scratch, "git:" + revision)
+    assert blocked.workspace is None and "git metadata is out of scope" in blocked.blocked_reason
+
+
+def test_inherited_git_environment_cannot_redirect_probes_or_apply(tmp_path, monkeypatch):
+    source, scratch, _ = setup(tmp_path)
+    subprocess.run(["git", "init", "-q", str(source)], check=True)
+    subprocess.run(["git", "-C", str(source), "add", "rtl/top.sv", "config.json"], check=True)
+    subprocess.run(["git", "-C", str(source), "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                    "commit", "-qm", "pin"], check=True)
+    revision = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
+    inherited = {
+        "GIT_DIR": str(tmp_path / "missing-git-dir"),
+        "GIT_WORK_TREE": str(tmp_path / "elsewhere"),
+        "GIT_INDEX_FILE": str(tmp_path / "missing-index"),
+        "GIT_COMMON_DIR": str(tmp_path / "missing-common-dir"),
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "core.bare",
+        "GIT_CONFIG_VALUE_0": "true",
+    }
+    for key, value in inherited.items():
+        monkeypatch.setenv(key, value)
+    real_run = subprocess.run
+    seen = []
+
+    def checked_run(*args, **kwargs):
+        seen.append(kwargs.get("env"))
+        return real_run(*args, **kwargs)
+
+    with patch("processor_discover.core.patch_workspace.subprocess.run", side_effect=checked_run):
+        result = apply(source, scratch, "git:" + revision)
+    assert result.blocked_reason is None
+    assert len(seen) == 6  # top level, HEAD, status, ls-files, and two apply calls
+    assert all(env is not None and not (set(env) & inherited.keys()) and env["GIT_OPTIONAL_LOCKS"] == "0"
+               for env in seen)
+    shutil.rmtree(result.workspace)
+
+
+def test_git_pin_rejects_outer_repository_as_source(tmp_path):
+    outer = tmp_path / "outer"
+    outer.mkdir()
+    subprocess.run(["git", "init", "-q", str(outer)], check=True)
+    source = outer / "source"
+    source.mkdir()
+    (source / "rtl").mkdir()
+    (source / "rtl/top.sv").write_bytes(b"module old; endmodule\n")
+    (source / "config.json").write_bytes(b'{}\n')
+    subprocess.run(["git", "-C", str(outer), "add", "source/rtl/top.sv", "source/config.json"], check=True)
+    subprocess.run(["git", "-C", str(outer), "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                    "commit", "-qm", "pin"], check=True)
+    revision = subprocess.check_output(["git", "-C", str(outer), "rev-parse", "HEAD"], text=True).strip()
+    (source / ".git").write_text("gitdir: ../.git\n")
+    subprocess.run(["git", "-C", str(outer), "config", "core.worktree", str(outer)], check=True)
+    assert Path(subprocess.check_output(["git", "-C", str(source), "rev-parse", "--show-toplevel"],
+                                        text=True).strip()) == outer
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    result = apply(source, scratch, "git:" + revision)
+    assert result.workspace is None and "pin mismatch" in result.blocked_reason
