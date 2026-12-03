@@ -80,6 +80,26 @@
     "tool_versions": {"type": "object", "additionalProperties": {"type": "string"}},
     "artifact_references": {"type": "array", "items": {"type": "object", "required": ["invocation_id", "path", "sha256"], "properties": {"invocation_id": {"type": "string"}, "path": {"type": "string"}, "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "source_inputs": {"type": "array", "items": {"type": "string"}}}}},
     "generated_lineage": {"type": ["object", "null"]},
+    "generator_recipes": {"type": ["array", "null"], "items": {
+      "type": "object", "additionalProperties": false,
+      "required": ["recipe_id", "language", "tool", "target", "preset", "authored_inputs", "declared_argv", "actual_argv", "review_state", "invocation_status", "environment", "source_to_output", "unresolved_legacy_fields"],
+      "properties": {
+        "recipe_id": {"type": "string", "minLength": 1},
+        "language": {"enum": ["chisel", "bluespec"]},
+        "tool": {"enum": ["sbt", "mill", "bsc"]},
+        "target": {"type": ["string", "null"]},
+        "preset": {"type": ["string", "null"]},
+        "authored_inputs": {"type": "array", "items": {"type": "string"}},
+        "declared_argv": {"type": "array", "items": {"type": "string"}},
+        "actual_argv": {"type": ["array", "null"], "items": {"type": "string"}},
+        "review_state": {"enum": ["reviewed", "unreviewed"]},
+        "review_reference": {"type": ["string", "null"]},
+        "invocation_status": {"enum": ["success", "failure", "blocked", "unavailable", "timeout", "output_limit", "resource_limit", "interrupted", "skipped"]},
+        "environment": {"type": "object", "properties": {"tool_version": {"type": "string"}, "jdk": {"type": ["string", "null"]}, "network": {"enum": ["isolated", "unavailable"]}}, "required": ["tool_version", "jdk", "network"]},
+        "source_to_output": {"type": "array", "items": {"type": "object", "required": ["source", "source_sha256", "output", "output_sha256"], "properties": {"source": {"type": "string"}, "source_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "output": {"type": "string"}, "output_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}}},
+        "unresolved_legacy_fields": {"type": "array", "items": {"enum": ["build_tool", "scala_version"]}}
+      }
+    }},
     "source_sets": {"type": ["object", "null"], "properties": {"files": {"type": "array", "items": {"type": "string"}}, "source_files": {"type": "array", "items": {"type": "string"}}}},
     "report_schema_version": {
       "type": "string",

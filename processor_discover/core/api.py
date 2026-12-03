@@ -658,6 +658,7 @@ class DiscoveryReport:
     manifest_selection: Optional[Dict[str, Any]] = None
     source_plan: Optional[Dict[str, Any]] = None
     generated_lineage: Optional[Dict[str, Any]] = None
+    generator_recipes: Optional[List[Dict[str, Any]]] = None
     provenance_records: Optional[List[Dict[str, Any]]] = None
     catalog_proposals: Optional[Dict[str, Any]] = None
     provisional_clues: Optional[List[Dict[str, Any]]] = None
@@ -730,6 +731,7 @@ class DiscoveryReport:
             "manifest_selection": self.manifest_selection,
             "source_plan": self.source_plan,
             "generated_lineage": self.generated_lineage,
+            "generator_recipes": self.generator_recipes,
             "provenance_records": self.provenance_records,
             "catalog_proposals": self.catalog_proposals,
             "provisional_clues": self.provisional_clues,

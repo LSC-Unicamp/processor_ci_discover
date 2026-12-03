@@ -344,6 +344,7 @@ def _save_report_with_context(
         report.ranking = ranking
         report.manifest_selection = run_context.cache.get("manifest_selection")
         report.source_plan = run_context.cache.get("source_plan")
+        report.generator_recipes = _assembled_generator_recipes(report, run_context)
         _attach_dis_proposals(report, run_context)
         _attach_source_metadata(report, run_context)
         report.canonical_config_path = canonical_config_path
@@ -572,6 +573,103 @@ def _record_recipe_proposals(context, family, language, authored_sources, eviden
         if review_reference:
             proposal["review_reference"] = review_reference
         context.selection_recipes.append(proposal)
+
+
+def _assembled_generator_recipes(report, context):
+    """Bind branch-local reviewed declarations to captured commands and bytes."""
+    from .phase7_scala_recipes import adapt_invocation, make_scala_recipe
+    from .phase7_bsc_recipes import extract_bsc_recipe_proposals
+
+    records = [inv for candidate in report.candidates for inv in candidate.invocations]
+    lineage = report.generated_lineage or {}
+    publishable = (bool(lineage.get("generated_files")) and not lineage.get("errors")
+                   and all(edge.get("outcome") == "success" for edge in lineage.get("edges", [])))
+    recipes = []
+    used = set()
+    for index, proposal in enumerate(context.selection_recipes):
+        argv = proposal.get("argv", [])
+        tool = argv[0] if argv else None
+        language = proposal.get("language")
+        if (language == "chisel" and tool not in {"sbt", "mill"}) or (
+                language == "bluespec" and tool != "bsc"):
+            continue
+        matched = next(((position, inv) for position, inv in enumerate(records)
+                        if position not in used and inv.command == tool and inv.argv == argv), None)
+        if matched:
+            used.add(matched[0])
+        invocation = matched[1] if matched else None
+        reviewed = bool(proposal.get("review_reference") and invocation
+                        and invocation.isolation_mode == "bubblewrap")
+        # The runner records the exact command; declaration remains a separate
+        # review claim, even when the two argument vectors have equal bytes.
+        target = None
+        if tool == "sbt":
+            target = next((arg for arg in argv[1:] if arg.startswith("runMain ")), None)
+        elif tool == "mill" and len(argv) > 1:
+            target = argv[1]
+        elif tool == "bsc" and "-g" in argv:
+            position = argv.index("-g")
+            target = argv[position + 1] if position + 1 < len(argv) else None
+        recipe_id = hashlib.sha256(json.dumps([proposal.get("review_reference"), language, argv],
+                                              separators=(",", ":")).encode()).hexdigest()
+        try:
+            if language == "chisel":
+                declared = make_scala_recipe(
+                    recipe_id=recipe_id, tool=tool, target_or_preset=target,
+                    authored_inputs=proposal.get("source_files", []), declared_argv=argv,
+                    unresolved_fields=("build_tool", "scala_version"),
+                    review_state="reviewed" if reviewed else "unreviewed",
+                    review_reference=proposal.get("review_reference") if reviewed else None,
+                )
+                if invocation:
+                    adapted = adapt_invocation(declared, {"command": invocation.command,
+                                                          "argv": invocation.argv, "outcome": invocation.outcome})
+                    reviewed = reviewed and adapted.actual_argv == tuple(argv)
+            else:
+                # The pure BSC adapter validates ordered inputs and the
+                # declaration; execution remains proven by the runner record.
+                extract_bsc_recipe_proposals([{
+                    "recipe_id": recipe_id, "tool": "bsc", "target": target,
+                    "source_files": proposal.get("source_files", []), "argv": argv,
+                    "review_reference": proposal.get("review_reference") if reviewed else None,
+                }])
+        except ValueError:
+            reviewed = False
+        jdk = None
+        if tool == "sbt" and "-java-home" in argv:
+            position = argv.index("-java-home")
+            jdk = argv[position + 1] if position + 1 < len(argv) else None
+        if jdk is None and invocation:
+            match = re.search(r"(?i)(?:java|jdk)[^\n]*?\b(\d+(?:\.\d+)+)\b", invocation.raw_log)
+            jdk = match.group(1) if match else None
+        links = []
+        successful_producers = [position for position, record in enumerate(records)
+                                if record.command in {"sbt", "mill", "bsc"}
+                                and record.outcome == "success"]
+        produced_by_record = bool(
+            matched and successful_producers and matched[0] == successful_producers[-1]
+            and any(edge.get("command") == tool and edge.get("generated_files")
+                    for edge in lineage.get("edges", []))
+        )
+        if reviewed and invocation and invocation.outcome == "success" and publishable and produced_by_record:
+            for source in lineage.get("authored_sources", []):
+                for output in lineage.get("generated_files", []):
+                    links.append({"source": source["path"], "source_sha256": source["sha256"],
+                                  "output": output["path"], "output_sha256": output["sha256"]})
+        recipes.append({
+            "recipe_id": recipe_id,
+            "language": language, "tool": tool, "target": target, "preset": None,
+            "authored_inputs": list(proposal.get("source_files", [])),
+            "declared_argv": list(argv), "actual_argv": list(invocation.argv) if invocation else None,
+            "review_state": "reviewed" if reviewed else "unreviewed",
+            "review_reference": proposal.get("review_reference") if reviewed else None,
+            "invocation_status": invocation.outcome if invocation else "skipped",
+            "environment": {"tool_version": report.provenance.get("tool_versions", {}).get(tool, "unavailable"),
+                            "jdk": jdk, "network": "isolated" if invocation and invocation.isolation_mode == "bubblewrap" else "unavailable"},
+            "source_to_output": links,
+            "unresolved_legacy_fields": ["build_tool", "scala_version"],
+        })
+    return recipes or None
 
 
 def _build_bluespec_candidate_result(
