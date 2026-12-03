@@ -44,7 +44,7 @@ def test_selected_capi_libraries_bind_package_and_top(tmp_path):
     pytest.importorskip("processor_ci_configuration_contracts")
     _, report, canonical = _run(tmp_path,
         "      - pkg.vhd: {vhdl_library: special}\n"
-        "      - top.vhd: {vhdl_library: work}")
+        "      - top.vhd")
     assert report["final_status"] == "success"
     assert canonical is not None
     selected = report["successful_candidate"]
@@ -60,8 +60,6 @@ def test_selected_capi_libraries_bind_package_and_top(tmp_path):
 
 
 @pytest.mark.parametrize("entries,extra,reason", [
-    ("      - pkg.vhd: {vhdl_library: special}\n      - top.vhd",
-     "", "missing VHDL library metadata"),
     ("      - pkg.vhd: {vhdl_library: ''}\n"
      "      - top.vhd: {vhdl_library: ''}",
      "", "no bindable VHDL library metadata"),

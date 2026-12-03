@@ -158,15 +158,13 @@ def _static_manifest_selection(
             if declared:
                 if len(vhdl) != len(selected.sources):
                     raise ValueError("CAPI 2 library binding requires a VHDL-only target")
-                if any(entry.vhdl_library is None for entry in vhdl):
-                    raise ValueError("CAPI 2 target has missing VHDL library metadata")
-                if any(not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", entry.vhdl_library or "")
-                       for entry in vhdl):
+                if any(not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", entry.vhdl_library)
+                       for entry in vhdl if entry.vhdl_library is not None):
                     raise ValueError("CAPI 2 target has invalid VHDL library metadata")
                 contract = {"source_sets": {"files": paths, "vhdl": {
                     "default_library": "work",
                     "library_overrides": {entry.path: entry.vhdl_library for entry in vhdl
-                                          if entry.vhdl_library != "work"},
+                                          if entry.vhdl_library not in (None, "work")},
                 }}}
             proposal = SimpleNamespace(
                 status="supported", manager="fusesoc", manifest_path=parsed.manifest_path,
