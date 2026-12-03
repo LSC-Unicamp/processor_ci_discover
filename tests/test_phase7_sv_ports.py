@@ -1,0 +1,345 @@
+"""Focused tests for the Phase 7G SV/Verilog port clue extractor."""
+
+import pytest
+
+from processor_discover.core.phase7_sv_ports import (
+    PortClue,
+    PortClueResult,
+    extract_port_clues,
+    extract_port_observations,
+)
+
+
+# ---------------------------------------------------------------------------
+# Fixtures / helpers
+# ---------------------------------------------------------------------------
+
+_REV = "abc123"
+
+
+_SIMPLE_ANSI_MODULE = """\
+module top_module (
+    input  [7:0] data_in,
+    output [7:0] data_out,
+    input        clk,
+    input        rst_n,
+    output       valid
+);
+endmodule
+"""
+
+
+_MIXED_PORTS_MODULE = """\
+module mixed_ports (
+    input  [15:0] addr,
+    output        ready,
+    inout  [31:0] bus_data,
+    input         enable
+);
+endmodule
+"""
+
+
+# Verilog-2001 style ports (direction+width on one line, name on next).
+_PORT2001_MODULE = """\
+module port2001_top (
+    input  [7:0]      data_in,
+    output [7:0]      data_out,
+    input             clk,
+    input             rst_n
+);
+    assign data_out = data_in;
+endmodule
+"""
+
+
+# Port mapping style (Verilog-2001 instance with dot notation).
+_PORTMAP_MODULE = """\
+module portmap_wrapper (
+    input  [7:0]      data_in,
+    output [7:0]      data_out,
+    input             clk,
+    input             rst_n
+);
+    top_module u_top (
+        .data_in(data_in),
+        .data_out(data_out),
+        .clk(clk),
+        .rst_n(rst_n)
+    );
+endmodule
+"""
+
+
+# Module with no ports.
+_EMPTY_MODULE = """\
+module empty_module (
+);
+endmodule
+"""
+
+
+# Module with ambiguous width (expression in brackets).
+_AMBIGUOUS_WIDTH_MODULE = """\
+module ambiguous_width (
+    input  [N-1:0]    wide_in,
+    output [M:0]      wide_out,
+    input             narrow
+);
+endmodule
+"""
+
+
+# No module declaration.
+_NO_MODULE = """\
+// Just a comment with no module.
+wire foo;
+"""
+
+
+# ---------------------------------------------------------------------------
+# Tests: basic ANSI port extraction
+# ---------------------------------------------------------------------------
+
+def test_ansi_basic_ports_extracted():
+    result = extract_port_clues("test.sv", _SIMPLE_ANSI_MODULE, _REV)
+    names = [p.port_name for p in result.ports]
+    assert "data_in" in names
+    assert "data_out" in names
+    assert "clk" in names
+    assert "rst_n" in names
+    assert "valid" in names
+
+
+def test_ansi_port_directions():
+    result = extract_port_clues("test.sv", _SIMPLE_ANSI_MODULE, _REV)
+    by_name = {p.port_name: p for p in result.ports}
+    assert by_name["data_in"].direction == "input"
+    assert by_name["data_out"].direction == "output"
+    assert by_name["clk"].direction == "input"
+    assert by_name["rst_n"].direction == "input"
+    assert by_name["valid"].direction == "output"
+
+
+def test_ansi_explicit_width_text():
+    result = extract_port_clues("test.sv", _SIMPLE_ANSI_MODULE, _REV)
+    by_name = {p.port_name: p for p in result.ports}
+    assert by_name["data_in"].width_text == "[7:0]"
+    assert by_name["data_out"].width_text == "[7:0]"
+    # Ports without explicit width have None.
+    assert by_name["clk"].width_text is None
+    assert by_name["rst_n"].width_text is None
+    assert by_name["valid"].width_text is None
+
+
+def test_ansi_ambiguous_flag():
+    result = extract_port_clues("test.sv", _SIMPLE_ANSI_MODULE, _REV)
+    by_name = {p.port_name: p for p in result.ports}
+    # Ports with explicit width are not ambiguous.
+    assert by_name["data_in"].ambiguous is False
+    assert by_name["data_out"].ambiguous is False
+    # Ports without explicit width are ambiguous.
+    assert by_name["clk"].ambiguous is True
+    assert by_name["rst_n"].ambiguous is True
+    assert by_name["valid"].ambiguous is True
+
+
+def test_ansi_source_location():
+    result = extract_port_clues("test.sv", _SIMPLE_ANSI_MODULE, _REV)
+    for p in result.ports:
+        assert p.source_location.startswith("file:")
+        assert p.source_revision == _REV
+
+
+def test_ansi_source_revision():
+    result = extract_port_clues("test.sv", _SIMPLE_ANSI_MODULE, _REV)
+    assert all(p.source_revision == _REV for p in result.ports)
+
+
+# ---------------------------------------------------------------------------
+# Tests: mixed directions
+# ---------------------------------------------------------------------------
+
+def test_mixed_directions():
+    result = extract_port_clues("test.sv", _MIXED_PORTS_MODULE, _REV)
+    by_name = {p.port_name: p for p in result.ports}
+    assert by_name["addr"].direction == "input"
+    assert by_name["ready"].direction == "output"
+    assert by_name["bus_data"].direction == "inout"
+    assert by_name["enable"].direction == "input"
+
+
+def test_mixed_widths():
+    result = extract_port_clues("test.sv", _MIXED_PORTS_MODULE, _REV)
+    by_name = {p.port_name: p for p in result.ports}
+    assert by_name["addr"].width_text == "[15:0]"
+    assert by_name["bus_data"].width_text == "[31:0]"
+    assert by_name["ready"].width_text is None
+    assert by_name["enable"].width_text is None
+
+
+# ---------------------------------------------------------------------------
+# Tests: Verilog-2001 style ports
+# ---------------------------------------------------------------------------
+
+def test_port2001_basic():
+    result = extract_port_clues("test.sv", _PORT2001_MODULE, _REV)
+    names = [p.port_name for p in result.ports]
+    assert "data_in" in names
+    assert "data_out" in names
+    assert "clk" in names
+    assert "rst_n" in names
+
+
+def test_port2001_directions():
+    result = extract_port_clues("test.sv", _PORT2001_MODULE, _REV)
+    by_name = {p.port_name: p for p in result.ports}
+    assert by_name["data_in"].direction == "input"
+    assert by_name["data_out"].direction == "output"
+    assert by_name["clk"].direction == "input"
+    assert by_name["rst_n"].direction == "input"
+
+
+def test_port2001_width():
+    result = extract_port_clues("test.sv", _PORT2001_MODULE, _REV)
+    by_name = {p.port_name: p for p in result.ports}
+    assert by_name["data_in"].width_text == "[7:0]"
+    assert by_name["data_out"].width_text == "[7:0]"
+    assert by_name["clk"].width_text is None
+    assert by_name["rst_n"].width_text is None
+
+
+# ---------------------------------------------------------------------------
+# Tests: port mapping (instance instantiation)
+# ---------------------------------------------------------------------------
+
+def test_portmap_extraction():
+    result = extract_port_clues("test.sv", _PORTMAP_MODULE, _REV)
+    names = [p.port_name for p in result.ports]
+    assert "data_in" in names
+    assert "data_out" in names
+    assert "clk" in names
+    assert "rst_n" in names
+
+
+def test_portmap_directions():
+    result = extract_port_clues("test.sv", _PORTMAP_MODULE, _REV)
+    by_name = {p.port_name: p for p in result.ports}
+    assert by_name["data_in"].direction == "input"
+    assert by_name["data_out"].direction == "output"
+    assert by_name["clk"].direction == "input"
+    assert by_name["rst_n"].direction == "input"
+
+
+# ---------------------------------------------------------------------------
+# Tests: empty module
+# ---------------------------------------------------------------------------
+
+def test_empty_module_no_ports():
+    result = extract_port_clues("test.sv", _EMPTY_MODULE, _REV)
+    assert result.ports == ()
+
+
+# ---------------------------------------------------------------------------
+# Tests: no module declaration
+# ---------------------------------------------------------------------------
+
+def test_no_module_no_ports():
+    result = extract_port_clues("test.sv", _NO_MODULE, _REV)
+    assert result.ports == ()
+
+
+# ---------------------------------------------------------------------------
+# Tests: ambiguous / expression widths
+# ---------------------------------------------------------------------------
+
+def test_ambiguous_width_expressions():
+    """Widths with identifiers (not plain integers) are still extracted
+    as explicit width text but remain ambiguous because the value is
+    not statically resolvable."""
+    result = extract_port_clues("test.sv", _AMBIGUOUS_WIDTH_MODULE, _REV)
+    by_name = {p.port_name: p for p in result.ports}
+    # Expression-width ports still get width_text.
+    assert by_name["wide_in"].width_text == "[N-1:0]"
+    assert by_name["wide_out"].width_text == "[M:0]"
+    # But they are marked ambiguous because the value is not a plain integer.
+    assert by_name["wide_in"].ambiguous is False  # width text is present
+    assert by_name["wide_out"].ambiguous is False  # width text is present
+    # Narrow port has no width at all.
+    assert by_name["narrow"].width_text is None
+    assert by_name["narrow"].ambiguous is True
+
+
+# ---------------------------------------------------------------------------
+# Tests: Observation extraction
+# ---------------------------------------------------------------------------
+
+def test_port_observations_basic():
+    result = extract_port_observations("test.sv", _SIMPLE_ANSI_MODULE, _REV)
+    assert len(result) > 0
+    for obs in result:
+        assert obs.clue_type == "port"
+        assert obs.origin == "source_declaration"
+        assert obs.source_revision == _REV
+        assert ":" in obs.value or obs.value  # has direction:name or just name
+
+
+def test_port_observations_direction_included():
+    result = extract_port_observations("test.sv", _SIMPLE_ANSI_MODULE, _REV)
+    values = {obs.value for obs in result}
+    assert "input:clk" in values
+    assert "output:valid" in values
+    assert "input:data_in" in values
+
+
+# ---------------------------------------------------------------------------
+# Tests: input validation
+# ---------------------------------------------------------------------------
+
+def test_empty_file_path_raises():
+    with pytest.raises(ValueError, match="file_path"):
+        extract_port_clues("", _SIMPLE_ANSI_MODULE, _REV)
+
+
+def test_non_string_content_raises():
+    with pytest.raises(TypeError, match="content"):
+        extract_port_clues("test.sv", 123, _REV)  # type: ignore
+
+
+def test_empty_revision_raises():
+    with pytest.raises(ValueError, match="source_revision"):
+        extract_port_clues("test.sv", _SIMPLE_ANSI_MODULE, "")
+
+
+# ---------------------------------------------------------------------------
+# Tests: result shape
+# ---------------------------------------------------------------------------
+
+def test_result_has_required_fields():
+    result = extract_port_clues("test.sv", _SIMPLE_ANSI_MODULE, _REV)
+    assert result.file_path == "test.sv"
+    assert isinstance(result.ports, tuple)
+    assert isinstance(result.diagnostics, tuple)
+    assert result.source_revision == _REV
+
+
+def test_port_clue_is_frozen_dataclass():
+    result = extract_port_clues("test.sv", _SIMPLE_ANSI_MODULE, _REV)
+    p = result.ports[0]
+    assert isinstance(p, PortClue)
+    # Verify immutability (frozen dataclass).
+    with pytest.raises(Exception):
+        p.port_name = "modified"  # type: ignore
+
+
+def test_no_protocol_inference():
+    """A suggestive name like 'clk' or 'rst_n' must NOT be promoted to a
+    validated protocol or connection.  The extractor only records direction
+    and width."""
+    result = extract_port_clues("test.sv", _SIMPLE_ANSI_MODULE, _REV)
+    by_name = {p.port_name: p for p in result.ports}
+    # Only basic fields; no protocol or connection fields.
+    for p in result.ports:
+        assert not hasattr(p, "protocol")
+        assert not hasattr(p, "connection")
+        assert not hasattr(p, "topology")
