@@ -35,6 +35,9 @@ class DomainEvidence:
     binding: Mapping[str, object] | None = None
     seed: Scalar | None = None
     seed_evidence_ref: str | None = None
+    range_min: int | None = None
+    range_max: int | None = None
+    range_step: int | None = None
     reason: str | None = None
 
     def to_dict(self) -> dict:
@@ -54,6 +57,16 @@ class DomainEvidence:
             raise ValueError("non-searchable parameter requires a reason")
         if self.disposition == "searchable" and not self.binding:
             raise ValueError("searchable parameter requires a binding")
+        if any(bound is not None for bound in (self.range_min, self.range_max, self.range_step)):
+            if self.value_type not in {"int", "range"}:
+                raise ValueError("integer bounds require an integer domain")
+            if any(bound is not None and type(bound) is not int
+                   for bound in (self.range_min, self.range_max, self.range_step)):
+                raise ValueError("integer bounds must be integers")
+            if self.range_step is not None and self.range_step < 1:
+                raise ValueError("integer range step must be positive")
+            if self.range_min is not None and self.range_max is not None and self.range_min > self.range_max:
+                raise ValueError("integer range minimum exceeds maximum")
         if self.source_sha256 is not None and (len(self.source_sha256) != 64
                                                or any(ch not in "0123456789abcdef" for ch in self.source_sha256)):
             raise ValueError("invalid source SHA-256")
@@ -68,6 +81,9 @@ class DomainEvidence:
             **({"binding": dict(self.binding)} if self.binding is not None else {}),
             **({"seed": self.seed, "seed_evidence_ref": self.seed_evidence_ref}
                if self.seed is not None else {}),
+            **({"range_min": self.range_min} if self.range_min is not None else {}),
+            **({"range_max": self.range_max} if self.range_max is not None else {}),
+            **({"range_step": self.range_step} if self.range_step is not None else {}),
             **({"reason": self.reason} if self.reason is not None else {}),
         }
 

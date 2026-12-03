@@ -502,6 +502,9 @@
         "binding": {"type": "object", "minProperties": 1},
         "seed": {"$ref": "#/definitions/parameter_scalar"},
         "seed_evidence_ref": {"type": "string", "minLength": 1},
+        "range_min": {"type": "integer"},
+        "range_max": {"type": "integer"},
+        "range_step": {"type": "integer", "minimum": 1},
         "reason": {"type": "string", "minLength": 1}
       },
       "dependencies": {"seed": ["seed_evidence_ref"]},

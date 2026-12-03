@@ -55,3 +55,17 @@ def test_frozen_ledger_and_untried_attempt_require_honest_evidence():
                        ("rtl/ibex_core.sv:RV32E",), (False, True),
                        binding={"kind": "verilog_top_param", "target": "RV32E"},
                        seed=False).to_dict()
+
+
+def test_documented_integer_bounds_survive_report_evidence(tmp_path):
+    domain = DomainEvidence(
+        "ibex", "ICacheSize", "range", "catalog_correlated", "searchable",
+        ("doc:ICacheSize",), (0, 4096), binding={"kind": "verilog_top_param", "target": "ICacheSize"},
+        range_min=0, range_max=4096, range_step=1024,
+    )
+    report = DiscoveryReport(repo_name="tiny", parameter_search={
+        "request_id": "c" * 64, "domains": [domain.to_dict()],
+        "attempt": SearchAttemptEvidence(0, {}, (), "untried", "v0", (), "budget").to_dict(),
+    })
+    saved = json.loads(open(save_discovery_report(report, str(tmp_path), "tiny"), encoding="utf-8").read())
+    assert saved["parameter_search"]["domains"][0]["range_step"] == 1024
