@@ -149,9 +149,9 @@ _VERSION_PATTERNS: list[tuple[str, int]] = [
     (r'scalaVersion\s*[:=]+\s*["\'](\d+\.\d+(?:\.\d+)?)["\']', 1),
     # Scala version in log/error text: "Scala 2.12.15" or "Scala 3.3.0"
     (r'\bScala\s+(\d+\.\d+(?:\.\d+)?)', 1),
-    # Mill version in build.sc: version("0.11.0") or def version = "0.11.0"
-    (r'version\s*=\s*["\'](\d+\.\d+(?:\.\d+)?)["\']', 1),
-    (r'version\s*\(\s*["\'](\d+\.\d+(?:\.\d+)?)["\']', 1),
+    # A generic `def version` in build.sc is the project's version, not Mill's.
+    (r'\bmillVersion\s*[:=]+\s*["\'](\d+\.\d+(?:\.\d+)?)["\']', 1),
+    (r'\bMill\s+(?:Build\s+Tool\s+)?(?:version\s+)?(\d+\.\d+(?:\.\d+)?)', 1),
     # Explicit SBT declaration or versioned invocation.
     (r'\bsbt(?:\.version\s*=|\s+(?:version\s*)?)["\']?(\d+\.\d+(?:\.\d+)?)["\']?', 1),
     # Java version in source: // java 11, // Java 8, // JDK 17
@@ -173,7 +173,7 @@ _VERSION_PATTERNS: list[tuple[str, int]] = [
 _TOOL_PATTERNS: dict[str, list[int]] = {
     "sbt": [4],            # explicit sbt version only
     "scala": [0, 1],        # scalaVersion, "Scala X.Y.Z"
-    "mill": [2, 3],         # version = / version(
+    "mill": [2, 3],         # explicit Mill declaration or tool output
     "java": [5],
     "perl": [6],
     "verilator": [7],

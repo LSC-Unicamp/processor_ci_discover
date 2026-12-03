@@ -106,7 +106,13 @@ def test_build_sc_proposes_mill_scala_java(tmp_path):
 
     mill_req = next(r for r in result.requirements if r.tool_name == "mill")
     assert mill_req.status == "proposed"
-    assert mill_req.version_constraint == "0.11.0"
+    assert mill_req.version_constraint is None  # `def version` is the project version.
+
+
+def test_build_sc_explicit_mill_version_is_evidence(tmp_path):
+    _write_file(tmp_path, "build.sc", 'millVersion = "0.11.0"\n')
+    result = analyse_source_declarations(str(tmp_path), ["build.sc"])
+    assert next(r for r in result.requirements if r.tool_name == "mill").version_constraint == "0.11.0"
 
 
 def test_scala_file_proposes_scala(tmp_path):
