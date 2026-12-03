@@ -151,7 +151,7 @@ def test_bool_parameter_domain(tmp_path):
     assert ev.candidates == (False, True)
     # Seed retains the source literal value
     assert ev.seed is True
-    assert ev.binding == {"kind": "verilog_top_param", "target": "ENABLE", "top_name": "mytop"}
+    assert ev.binding == {"kind": "verilog_top_param", "target": "ENABLE"}
     assert ev.source_sha256 is not None
     assert len(ev.source_sha256) == 64
 
@@ -194,7 +194,7 @@ def test_integer_parameter_domain(tmp_path):
     assert ev.disposition == "searchable"
     assert ev.candidates == (32, 31, 33)
     assert ev.seed == 32
-    assert ev.binding == {"kind": "verilog_top_param", "target": "WIDTH", "top_name": "mytop"}
+    assert ev.binding == {"kind": "verilog_top_param", "target": "WIDTH"}
     # No false packed-width bounds
     assert ev.range_min is None
     assert ev.range_max is None
@@ -383,7 +383,7 @@ def test_source_order_includes_empty_selected_files(tmp_path):
     assert (ev.family, ev.domain_kind, ev.candidates, ev.seed) == (
         "cpu", "trial_window", (32, 31, 33), 32,
     )
-    assert ev.to_dict()["binding"]["top_name"] == "cpu"
+    assert ev.to_dict()["binding"] == {"kind": "verilog_top_param", "target": "WIDTH"}
 
 
 # ---------------------------------------------------------------------------

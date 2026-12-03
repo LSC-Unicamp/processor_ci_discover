@@ -307,10 +307,11 @@ def infer_sv_domain_evidence(
         # Build range bounds
         range_min, range_max, range_step = _build_range_bounds(value_type, decl.type_text)
 
-        # Build binding with exact selected top name
+        # The selected top scopes extraction; the binding must match the
+        # accepted neutral selected-value projection exactly.
         binding: Mapping[str, object] | None = None
         if top_name is not None and decl.module_name == top_name and not unavailable:
-            binding = {"kind": "verilog_top_param", "target": decl.name, "top_name": top_name}
+            binding = {"kind": "verilog_top_param", "target": decl.name}
 
         # Determine disposition
         if value_type in ("bool", "int", "range") and binding is not None:
