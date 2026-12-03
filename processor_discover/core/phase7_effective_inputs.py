@@ -11,12 +11,7 @@ from .phase7_vhdl_inputs import extract_ghdl_analyze_argv
 _SV_CONTROLS = {"verilator", "--lint-only", "-Wall", "-Wno-fatal",
                 "--no-timing", "-Wno-PROCASSWIRE", "--relative-includes",
                 "--language", "--sv", "--top-module"}
-_GHDL_CONTROLS = {"ghdl", "-a", "--warn-error=binding", "-Wno-hide",
-                  "-frelaxed", "-fsynopsys"}
-
-
-def _ordered_flags(argv, prefix):
-    return [arg for arg in argv if arg.startswith(prefix)]
+_GHDL_CONTROLS = {"ghdl", "-a", "--warn-error=binding", "-Wno-hide"}
 
 
 def _sv_job(inv, authored):
@@ -64,6 +59,7 @@ def _vhdl_job(inv, authored):
     parsed = extract_ghdl_analyze_argv([inv])[0]
     switches = []
     files = parsed["source_files"]
+    standard_seen = False
     for arg in argv:
         if arg in files:
             kind, origin = "source_file", ("authored_selection" if arg in authored["files"] else "unknown")
@@ -75,7 +71,11 @@ def _vhdl_job(inv, authored):
         elif arg.startswith("--work="):
             kind, origin = "library", ("authored_selection" if authored["libraries"].get(files[0] if files else "") == arg[7:] else "unknown")
         elif arg.startswith("--std="):
-            kind, origin = "language", "discover_control" if arg == "--std=08" else "unknown"
+            kind = "language"
+            # The runner contributes the first --std=08. Any later occurrence
+            # came from extra flags and has no separately recorded origin.
+            origin = "discover_control" if arg == "--std=08" and not standard_seen else "unknown"
+            standard_seen = True
         elif arg.startswith("--workdir=") or arg in _GHDL_CONTROLS:
             kind, origin = "control", "discover_control"
         else:

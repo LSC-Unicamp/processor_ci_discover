@@ -108,6 +108,11 @@ def test_opt_in_binding_is_reported_by_generator_and_invalid_override_cannot_pub
     assert effective["jobs"][0]["libraries"] == [{"source_file": "pkg.vhd", "library": "special", "origin": "authored_selection"}]
     assert effective["jobs"][1]["libraries"][0]["origin"] == "unknown"
     assert all(job["language"] == ["--std=08", "--std=08"] for job in effective["jobs"])
+    first_switches = effective["jobs"][0]["switches"]
+    assert [s["origin"] for s in first_switches if s["token"] == "--std=08"] == [
+        "discover_control", "unknown"]
+    assert any(s["token"] == "-frelaxed" and s["origin"] == "unknown"
+               for s in first_switches)
     assert effective["status"] == "unknown"  # implicit work default and repeated std remain unresolved
     assert "--work=special" in candidate["invocations"][0]["argv"]
     assert candidate["invocations"][-1]["argv"][1] == "-r"
