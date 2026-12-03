@@ -39,10 +39,10 @@ propose, validate, and result operations are fixed here before dependent work.
 copy, recording exact touched paths and before/after digests. Agent execution
 mounts only the needed source and toolchain paths, not a readable whole host.
 
-- [ ] **6B.1** An allowed HDL patch changes only the disposable copy and leaves
+- [x] **6B.1** An allowed HDL patch changes only the disposable copy and leaves
   original source and canonical config bytes unchanged.
-- [ ] **6B.2** Binary, oversized, escaping, and out-of-scope patches fail closed.
-- [ ] **6B.3** A changed source revision or digest invalidates the proposal;
+- [x] **6B.2** Binary, oversized, escaping, and out-of-scope patches fail closed.
+- [x] **6B.3** A changed source revision or digest invalidates the proposal;
   failed application retains evidence but no usable patched candidate.
 
 ## 6C — Repository-backed preparation and advice (D6-A/B/C)
