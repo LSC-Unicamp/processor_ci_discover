@@ -462,6 +462,7 @@ def _save_report_with_context(
         report.generator_recipes = _assembled_generator_recipes(report, run_context)
         _attach_dis_proposals(report, run_context)
         _attach_source_metadata(report, run_context)
+        _attach_interface_clues(report, run_context)
         report.canonical_config_path = canonical_config_path
         path = save_discovery_report(report, output_dir, repo_name)
         with open(path, "r", encoding="utf-8") as fh:
@@ -472,6 +473,78 @@ def _save_report_with_context(
         run_context.report_path = None
         run_context.report_data = None
         raise
+
+
+def _attach_interface_clues(report: "DiscoveryReport", context: "RunContext") -> None:
+    """Observe only the selected top declaration in its selected source file."""
+    candidate = report.successful_candidate
+    revision = report.provenance.get("repository_revision") or "unavailable"
+    clue = {"status": "unknown", "candidate_id": candidate.candidate_id if candidate else None,
+            "top_module": candidate.top_module if candidate else None,
+            "top_file": candidate.top_file if candidate else None,
+            "source_revision": revision, "ports": [], "diagnostics": []}
+    report.interface_clues = clue
+    if candidate is None or not candidate.top_module or not candidate.top_file:
+        clue["reason"] = "selected top declaration is unavailable"
+        return
+    root = Path(context.repo_root).resolve()
+    source = Path(candidate.top_file)
+    try:
+        if source.is_absolute():
+            source = source.relative_to(root)
+        if ".." in source.parts or not source.parts:
+            raise ValueError("source path escapes repository")
+        target = (root / source).resolve()
+        if not target.is_relative_to(root) or not target.is_file():
+            raise ValueError("selected source is unavailable")
+        content = target.read_text(encoding="utf-8")
+        if source.suffix.lower() in {".v", ".sv"}:
+            from .phase7_sv_ports import extract_port_clues
+            result = extract_port_clues(source.as_posix(), content, revision)
+            selected = [port for port in result.ports if port.module_name == candidate.top_module]
+            detail = "width_text"
+        elif source.suffix.lower() in {".vhd", ".vhdl"}:
+            from .phase7_vhdl_ports import extract_port_clues
+            result = extract_port_clues(source.as_posix(), content, revision)
+            selected = [port for port in result.ports
+                        if port.entity_name.lower() == candidate.top_module.lower()]
+            detail = "type_text"
+        else:
+            raise ValueError("selected source language has no port extractor")
+    except (OSError, UnicodeError, ValueError) as exc:
+        clue["reason"] = str(exc)
+        return
+    clue["top_file"] = source.as_posix()
+    clue["diagnostics"] = list(result.diagnostics)
+    if not selected:
+        clue["reason"] = "selected top has no observed port declarations"
+        return
+    counts: dict[str, int] = {}
+    for port in selected:
+        key = port.port_name.lower() if detail == "type_text" else port.port_name
+        counts[key] = counts.get(key, 0) + 1
+    duplicate_diagnostics = [item for item in result.diagnostics if "duplicate port " in item]
+    for port in selected:
+        key = port.port_name.lower() if detail == "type_text" else port.port_name
+        conflict = counts[key] > 1 or any(
+            f"duplicate port {port.port_name} ".lower() in item.lower()
+            for item in duplicate_diagnostics)
+        unknown = conflict or not port.direction or (detail == "type_text" and port.type_text is None)
+        record = {"name": port.port_name, "direction": port.direction or None,
+                  "width_or_type_text": getattr(port, detail),
+                  "source_location": port.source_location,
+                  "source_revision": port.source_revision,
+                  "ambiguous": port.ambiguous or unknown,
+                  "status": "unknown" if unknown else "observed"}
+        if unknown:
+            record["reason"] = ("conflicting declaration" if conflict else
+                                "direction or type is unavailable")
+            record["direction"] = None
+            record["width_or_type_text"] = None
+        clue["ports"].append(record)
+    clue["status"] = "observed" if any(p["status"] == "observed" for p in clue["ports"]) else "unknown"
+    if clue["status"] == "unknown":
+        clue["reason"] = "selected top declarations are unresolved"
 
 
 def _attach_dis_proposals(report: "DiscoveryReport", context: "RunContext") -> None:

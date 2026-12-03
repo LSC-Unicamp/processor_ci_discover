@@ -76,6 +76,33 @@
         }}}
       }
     },
+    "interface_clues": {
+      "type": "object", "additionalProperties": false,
+      "required": ["status", "candidate_id", "top_module", "top_file", "source_revision", "ports", "diagnostics"],
+      "properties": {
+        "status": {"enum": ["observed", "unknown"]},
+        "candidate_id": {"type": ["string", "null"]},
+        "top_module": {"type": ["string", "null"]},
+        "top_file": {"type": ["string", "null"]},
+        "source_revision": {"type": "string"},
+        "reason": {"type": "string"},
+        "diagnostics": {"type": "array", "items": {"type": "string"}},
+        "ports": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false,
+          "required": ["name", "direction", "width_or_type_text", "source_location", "source_revision", "ambiguous", "status"],
+          "properties": {
+            "name": {"type": "string", "minLength": 1},
+            "direction": {"type": ["string", "null"]},
+            "width_or_type_text": {"type": ["string", "null"]},
+            "source_location": {"type": "string", "minLength": 1},
+            "source_revision": {"type": "string"},
+            "ambiguous": {"type": "boolean"},
+            "status": {"enum": ["observed", "unknown"]},
+            "reason": {"type": "string"}
+          }
+        }}
+      }
+    },
     "core_input_digest": {"oneOf": [{"type": "null"}, {"const": "unavailable"}, {"type": "string", "pattern": "^[0-9a-f]{64}$"}]},
     "tool_versions": {"type": "object", "additionalProperties": {"type": "string"}},
     "artifact_references": {"type": "array", "items": {"type": "object", "required": ["invocation_id", "path", "sha256"], "properties": {"invocation_id": {"type": "string"}, "path": {"type": "string"}, "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "source_inputs": {"type": "array", "items": {"type": "string"}}}}},

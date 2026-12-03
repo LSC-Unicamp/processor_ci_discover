@@ -122,5 +122,15 @@ def build_handoff_reference(report: Mapping[str, Any]) -> HandoffReference:
         "connection_candidates": _state(report, "connection_candidates"),
         "ambiguity": ambiguity,
     }
+    if isinstance(report.get("interface_clues"), Mapping):
+        clue_digest = hashlib.sha256(
+            _encode(report["interface_clues"], sorted_keys=True).encode("utf-8")
+        ).hexdigest()
+        payload["interface_clue_ref"] = {
+            "report_id": report.get("report_id"),
+            "json_pointer": "/interface_clues",
+            "candidate_id": report["interface_clues"].get("candidate_id"),
+            "sha256": clue_digest,
+        }
     digest = hashlib.sha256(_encode(payload, sorted_keys=True).encode("utf-8")).hexdigest()
     return HandoffReference(_encode(payload, sorted_keys=False), digest)
