@@ -550,3 +550,64 @@ class TestMalformedGenerics:
         assert len(result.entities) == 1
         assert len(result.entities[0].generics) == 1
         assert result.entities[0].generics[0].generic_name == "WIDTH"
+
+
+def test_incompatible_literal_defaults_are_not_known(tmp_path):
+    path = tmp_path / "incompatible.vhd"
+    path.write_text(
+        "entity e is generic (FLAG : boolean := 7; N : integer := 2.5; "
+        "LABEL : string := 3; P : std_logic := true); end;"
+    )
+    generics = extract_vhdl_generics([path]).entities[0].generics
+    assert [g.generic_name for g in generics] == ["FLAG", "N", "LABEL", "P"]
+    assert [g.default_text for g in generics] == ["7", "2.5", "3", "true"]
+    assert all(g.default_status == DISPOSITION_UNSUPPORTED for g in generics)
+    assert get_known_defaults(extract_vhdl_generics([path])) == {}
+
+
+def test_compatible_literal_defaults_remain_known(tmp_path):
+    path = tmp_path / "compatible.vhd"
+    path.write_text(
+        'entity e is generic (N : integer := 7; FLAG : boolean := false; '
+        'LABEL : string := "cpu"; P : std_logic := \'1\'); end entity e;'
+    )
+    generics = extract_vhdl_generics([path]).entities[0].generics
+    assert [g.disposition for g in generics] == [DISPOSITION_KNOWN] * 4
+    assert get_known_defaults(extract_vhdl_generics([path])) == {
+        "N": "7", "FLAG": "false", "LABEL": '"cpu"', "P": "'1'",
+    }
+
+
+@pytest.mark.parametrize("ending", ["end;", "end entity;", "end entity e;", "end e;"])
+def test_entity_end_prevents_component_generic_attribution(tmp_path, ending):
+    path = tmp_path / "boundary.vhd"
+    path.write_text(
+        f"entity e is port(clk: in std_logic); {ending}\n"
+        "architecture rtl of e is\n"
+        "  component child is generic (BAD : integer := 7); end component;\n"
+        "begin end architecture rtl;\n"
+    )
+    assert extract_vhdl_generics([path]).entities == ()
+
+
+def test_entity_boundary_keeps_inline_and_multiline_identity(tmp_path):
+    path = tmp_path / "identity.vhd"
+    path.write_text(
+        "entity first is generic (A : integer := 1); end;\n"
+        "architecture rtl of first is component c is generic (BAD : integer := 7); "
+        "end component; begin end architecture;\n"
+        "entity second is\n"
+        "  generic (\n"
+        "    B : integer := (2 + 3); -- nested expression stays unknown\n"
+        "    C : boolean := true\n"
+        "  );\n"
+        "end entity second;\n"
+    )
+    entities = extract_vhdl_generics([path]).entities
+    assert [(e.entity_name, e.entity_start_line) for e in entities] == [
+        ("first", 1), ("second", 3),
+    ]
+    assert [[g.generic_name for g in e.generics] for e in entities] == [["A"], ["B", "C"]]
+    assert [g.line_number for g in entities[1].generics] == [5, 6]
+    assert entities[1].generics[0].default_text == "(2 + 3)"
+    assert entities[1].generics[0].disposition == DISPOSITION_UNKNOWN

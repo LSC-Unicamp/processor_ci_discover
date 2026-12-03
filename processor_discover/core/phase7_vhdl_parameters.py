@@ -230,24 +230,42 @@ def _classify_default(
     # Type is simple; check the default value
     default_stripped = default_text.strip()
 
-    # String literal → known only for string-compatible types
-    if default_stripped.startswith('"') and default_stripped.endswith('"'):
-        if type_lower in ("string", "character", "bit_vector", "std_logic_vector"):
-            return DISPOSITION_KNOWN, DISPOSITION_KNOWN
-        # String literal on non-string type → unsupported (type mismatch)
-        return DISPOSITION_UNSUPPORTED, DISPOSITION_UNSUPPORTED
+    # Recognise only literal forms whose type is compatible.  A bare
+    # identifier may denote a constant of the right type, so it stays unknown.
+    if re.fullmatch(r'"(?:[^"]|"")*"', default_stripped):
+        contents = default_stripped[1:-1]
+        compatible = (
+            type_lower == "string"
+            or (type_lower == "bit_vector" and bool(re.fullmatch(r"[01]*", contents)))
+            or (type_lower == "std_logic_vector" and bool(re.fullmatch(r"[UX01ZWLH-]*", contents, re.IGNORECASE)))
+        )
+        status = DISPOSITION_KNOWN if compatible else DISPOSITION_UNSUPPORTED
+        return status, status
 
-    # Numeric literal (integer or real) → known
-    if re.match(r"^[+-]?\d+(\.\d+)?([eE][+-]?\d+)?$", default_stripped):
-        return DISPOSITION_KNOWN, DISPOSITION_KNOWN
+    if re.fullmatch(r"'[^']'", default_stripped):
+        value = default_stripped[1]
+        compatible = (
+            type_lower == "character"
+            or (type_lower == "bit" and value in "01")
+            or (type_lower == "std_logic" and value.upper() in "UX01ZWLH-")
+        )
+        status = DISPOSITION_KNOWN if compatible else DISPOSITION_UNSUPPORTED
+        return status, status
 
-    # Boolean literal → known
+    if re.fullmatch(r"[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?", default_stripped):
+        is_integer = bool(re.fullmatch(r"[+-]?\d+", default_stripped))
+        compatible = (
+            type_lower == "real"
+            or (is_integer and type_lower == "integer")
+            or (is_integer and type_lower in ("natural", "positive")
+                and int(default_stripped) >= (1 if type_lower == "positive" else 0))
+        )
+        status = DISPOSITION_KNOWN if compatible else DISPOSITION_UNSUPPORTED
+        return status, status
+
     if default_stripped.lower() in ("true", "false"):
-        return DISPOSITION_KNOWN, DISPOSITION_KNOWN
-
-    # Bit literal (single character) → known
-    if re.match(r"^[01xzLH-]$", default_stripped):
-        return DISPOSITION_KNOWN, DISPOSITION_KNOWN
+        status = DISPOSITION_KNOWN if type_lower == "boolean" else DISPOSITION_UNSUPPORTED
+        return status, status
 
     # Identifier reference → unknown (we can't resolve it statically)
     if _RE_IDENTIFIER_DEFAULT.match(default_stripped):
@@ -274,82 +292,61 @@ def _parse_generic_declarations(
         A list of :class:`GenericDeclaration` objects.
     """
     results: list[GenericDeclaration] = []
-    lines = source.splitlines()
+    cleaned = "\n".join(_strip_vhdl_comment(line) for line in source.splitlines())
 
-    entity_start: int | None = None
-    entity_name: str | None = None
-    in_generic: bool = False
-    generic_lines: list[str] = []
-    generic_start_line: int = 0
-    _paren_depth: int = 0  # tracks nesting inside generic clause
-
-    for idx, line in enumerate(lines):
-        line_number = idx + 1  # 1-based
-
-        # Strip VHDL comments so that -- and content inside comments
-        # do not produce fake declarations or corrupt parsing.
-        line_clean = _strip_vhdl_comment(line)
-
-        # ── detect entity start ──────────────────────────────────
-        if not in_generic:
-            m = _RE_ENTITY_START.search(line_clean)
-            if m:
-                entity_start = line_number
-                entity_name = m.group(1)
-                generic_lines = []
-                _paren_depth = 0
-                # Do NOT continue here: the generic clause may be on
-                # the same line (e.g. "entity cpu is; generic (...);")
-
-        # ── inside an entity, look for generic clause ────────────
-        if entity_name is not None and not in_generic:
-            if _RE_GENERIC_OPEN.search(line_clean):
-                in_generic = True
-                generic_start_line = line_number
-                generic_lines = []
-                # Reset depth and let the walk below count all parens
-                _paren_depth = 0
-                # The part after '(' on the same line is still part of
-                # the generic clause body; we add the full line and let
-                # the collector handle it.
-                generic_lines.append(line_clean)
-                # Walk the line to set up nesting depth
-                for ch in line_clean:
-                    if ch == "(":
-                        _paren_depth += 1
-                    elif ch == ")":
-                        _paren_depth -= 1
-                # Check if the generic clause closes on this line
-                if _paren_depth <= 0:
-                    in_generic = False
-                    _collect_generics(
-                        entity_name, generic_lines, source_file,
-                        generic_start_line, entity_start, results,
-                    )
-                    entity_name = None
-                    entity_start = None
+    # Mask quoted text for structural searches while retaining character
+    # positions and newlines in the source used for declaration text.
+    masked = list(cleaned)
+    in_string = False
+    i = 0
+    while i < len(masked):
+        if cleaned[i] == '"':
+            masked[i] = " "
+            if in_string and i + 1 < len(masked) and cleaned[i + 1] == '"':
+                masked[i + 1] = " "
+                i += 2
                 continue
+            in_string = not in_string
+        elif in_string and cleaned[i] != "\n":
+            masked[i] = " "
+        i += 1
+    structure = "".join(masked)
 
-        # ── collect generic clause lines ─────────────────────────
-        if in_generic:
-            generic_lines.append(line_clean)
-            # Walk the line to update nesting depth
-            for ch in line_clean:
-                if ch == "(":
-                    _paren_depth += 1
-                elif ch == ")":
-                    _paren_depth -= 1
-            # Check if this line closes the generic clause (depth reaches 0)
-            if _paren_depth <= 0:
-                in_generic = False
-                # Process collected lines
-                _collect_generics(
-                    entity_name, generic_lines, source_file,
-                    generic_start_line, entity_start, results,
-                )
-                entity_name = None
-                entity_start = None
-                _paren_depth = 0
+    for entity in _RE_ENTITY_START.finditer(structure):
+        name = entity.group(1)
+        # Only inspect this entity's declaration.  An architecture can contain
+        # a component generic clause after an entity with no generics.
+        end_pattern = re.compile(
+            rf"\bend\s*(?:(?:entity(?:\s+{re.escape(name)})?)|{re.escape(name)})?\s*;",
+            re.IGNORECASE,
+        )
+        end = end_pattern.search(structure, entity.end())
+        if end is None:
+            continue  # ambiguous declaration boundary: fail closed
+        generic = _RE_GENERIC_OPEN.search(structure, entity.end(), end.start())
+        if generic is None:
+            continue
+
+        open_paren = structure.find("(", generic.start(), generic.end())
+        depth = 0
+        close_paren = None
+        for pos in range(open_paren, end.start()):
+            if structure[pos] == "(":
+                depth += 1
+            elif structure[pos] == ")":
+                depth -= 1
+                if depth == 0:
+                    close_paren = pos
+                    break
+        if close_paren is None:
+            continue
+
+        start_line = cleaned.count("\n", 0, generic.start()) + 1
+        entity_line = cleaned.count("\n", 0, entity.start()) + 1
+        clause = cleaned[generic.start():close_paren + 1]
+        _collect_generics(
+            name, clause.split("\n"), source_file, start_line, entity_line, results,
+        )
 
     return results
 
@@ -389,37 +386,31 @@ def _collect_generics(
 
     # Split on semicolons to get individual declarations
     # But be careful: semicolons can appear inside string literals
-    parts: list[str] = []
+    parts: list[tuple[str, int]] = []
     current: list[str] = []
     in_string = False
+    part_start = 0
 
-    for char in body:
+    for pos, char in enumerate(body):
         if char == '"' and (not current or current[-1] != "\\"):
             in_string = not in_string
             current.append(char)
         elif char == ";" and not in_string:
-            parts.append("".join(current).strip())
+            parts.append(("".join(current), part_start))
             current = []
+            part_start = pos + 1
         else:
             current.append(char)
     if current:
-        remaining = "".join(current).strip()
-        if remaining:
-            parts.append(remaining)
+        parts.append(("".join(current), part_start))
 
-    for part in parts:
+    for part, part_start in parts:
+        leading = len(part) - len(part.lstrip())
+        decl_line_offset = full_text[:open_paren + 1].count("\n")
+        decl_line_offset += body[:part_start + leading].count("\n")
         part = part.strip()
         if not part:
             continue
-
-        # Find the line number for this declaration within the source
-        # We search from the start of the generic clause
-        decl_text_upper = part.upper()
-        decl_line_offset = 0
-        for i, gline in enumerate(generic_lines):
-            if decl_text_upper[:20] in gline.upper():
-                decl_line_offset = i
-                break
 
         m = _RE_GENERIC_DECL.match(part)
         if m:
