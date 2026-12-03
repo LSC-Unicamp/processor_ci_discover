@@ -137,13 +137,13 @@ def test_bool_source_corroborated_candidates():
 
 
 def test_bool_neutral_corroborated():
-    """Neutral spec default: seed from reviewed preset."""
+    """Neutral catalog default remains a proposal without source or preset."""
     p = _make_param(3, "ibex", "RV32E", "bool", True, "known_catalog_value",
                      "verilog_top_param", "RV32E")
     spec = _neutral_bool("RV32E")
     result = correlate_catalog_parameter(p, catalog_spec=spec)
-    assert result.seed is False  # neutral default
-    assert result.seed_evidence_ref == "neutral:ibex.RV32E"
+    assert result.seed is None
+    assert result.seed_evidence_ref is None
     assert result.domain_kind == "catalog_correlated"
 
 
@@ -157,15 +157,12 @@ def test_bool_neutral_spec_type_match():
 
 
 def test_bool_source_value_not_bool():
-    """Source value that is not a bool: candidates still both for bool type."""
+    """A mismatched source value cannot corroborate a Boolean domain."""
     p = _make_param(5, "ibex", "RV32E", "bool", True, "known_catalog_value",
                      "verilog_top_param", "RV32E")
     src = _source(1)  # int, not bool
-    result = correlate_catalog_parameter(p, source_evidence=src)
-    # Both candidates present for bool regardless of source type
-    assert result.candidates == (True, False)
-    # Seed: source value 1 is not bool, so no seed from source
-    assert result.seed is None
+    with pytest.raises(ValueError, match="type conflict"):
+        correlate_catalog_parameter(p, source_evidence=src)
 
 
 # ---------------------------------------------------------------------------
@@ -505,7 +502,7 @@ def test_batch_correlation():
     results = correlate_batch((p1, p2), catalog_specs=specs)
     assert len(results) == 2
     assert results[0].name == "RV32E"
-    assert results[0].seed is False  # neutral default
+    assert results[0].seed is None  # neutral catalog default is not a reviewed preset
     assert results[1].range_min == 0
     assert results[1].range_max == 4096
 
@@ -882,3 +879,14 @@ def test_source_matching_family_name_accepted():
     result = correlate_catalog_parameter(p, source_evidence=src)
     assert result.seed is True
     assert result.disposition == "searchable"
+
+
+@pytest.mark.parametrize("source", [
+    {"value": 1, "evidence_ref": "rtl:1", "source_sha256": "a" * 64},
+    {"value": True, "type": "int", "evidence_ref": "rtl:1", "source_sha256": "a" * 64},
+])
+def test_source_type_conflict_cannot_correlate(source):
+    p = _make_param(50, "ibex", "RV32E", "bool", True, "known_catalog_value",
+                    "verilog_top_param", "RV32E")
+    with pytest.raises(ValueError, match="type conflict"):
+        correlate_catalog_parameter(p, source_evidence=source)

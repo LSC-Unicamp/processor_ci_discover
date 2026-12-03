@@ -141,7 +141,7 @@ def _validate_catalog_spec(catalog_spec: Any) -> dict[str, Any]:
 
 
 def _validate_source_evidence(
-    source_evidence: Any, family: str, name: str
+    source_evidence: Any, family: str, name: str, catalog_type: str
 ) -> dict[str, Any]:
     """Ensure source declaration evidence is a mapping with required fields.
 
@@ -160,6 +160,14 @@ def _validate_source_evidence(
     # --- SHA-256 required when a value is present ---
     src_val = src.get("value")
     if src_val is not None:
+        declared_type = src.get("type")
+        if declared_type is not None and declared_type != catalog_type:
+            raise ValueError(f"source type conflict for {family}.{name}")
+        valid_value = (type(src_val) is bool if catalog_type == "bool" else
+                       type(src_val) is int if catalog_type in ("int", "range") else
+                       type(src_val) in (bool, int, str) if catalog_type == "enum" else False)
+        if not valid_value:
+            raise ValueError(f"source value type conflict for {family}.{name}")
         src_sha = src.get("source_sha256")
         if src_sha is None or not isinstance(src_sha, str):
             raise ValueError(
@@ -257,7 +265,7 @@ def correlate_catalog_parameter(
     # --- Validate source evidence (family/name required) ---
     if source_evidence is not None:
         source_evidence = _validate_source_evidence(
-            source_evidence, family, name
+            source_evidence, family, name, catalog_type
         )
 
     # --- Gather evidence references ---
@@ -409,7 +417,9 @@ def correlate_catalog_parameter(
     else:
         disposition = "unsupported"
 
-    # --- Seed: only when corroborated (source or reviewed neutral preset) ---
+    # --- Seed: only a source declaration can seed this catalog adapter.
+    # Reviewed presets are handled explicitly by Phase 8D preflight; a
+    # neutral catalog default alone is still a proposal. ---
     seed: Scalar | None = None
     seed_evidence_ref: str | None = None
 
@@ -423,12 +433,7 @@ def correlate_catalog_parameter(
             seed = source_value
             # Never fall back to catalog refs for source-derived seeds
             seed_evidence_ref = source_ref
-    elif has_neutral_spec and "default" in catalog_spec:
-        neutral_default = catalog_spec["default"]
-        if isinstance(neutral_default, (bool, int, str)):
-            seed = neutral_default
-            seed_evidence_ref = f"neutral:{family}.{name}"
-    # Catalog default alone: NEVER becomes a seed.
+    # Catalog and neutral defaults alone never become a seed.
 
     # --- Integer bounds (preserve documented min/max/step) ---
     rng_min, rng_max, rng_step = bounds if bounds is not None else (None, None, None)
