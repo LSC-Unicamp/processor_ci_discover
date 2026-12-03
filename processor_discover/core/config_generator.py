@@ -551,7 +551,8 @@ def _verify_generated_lineage(repo_root, stage, source_files, generated_files,
 def _record_recipe_proposals(context, family, language, authored_sources, evidence,
                              launched_argv, recipe_id):
     """Project ordered branch evidence; only our bounded launches attest review."""
-    source_files = list(dict.fromkeys(authored_sources))
+    # Authored occurrences are provenance, including intentional repeats.
+    source_files = list(authored_sources)
     launch_index = 0
     for item in evidence:
         argv = item.get("argv")
@@ -643,13 +644,18 @@ def _assembled_generator_recipes(report, context):
             match = re.search(r"(?i)(?:java|jdk)[^\n]*?\b(\d+(?:\.\d+)+)\b", invocation.raw_log)
             jdk = match.group(1) if match else None
         links = []
-        successful_producers = [position for position, record in enumerate(records)
-                                if record.command in {"sbt", "mill", "bsc"}
-                                and record.outcome == "success"]
         produced_by_record = bool(
-            matched and successful_producers and matched[0] == successful_producers[-1]
-            and any(edge.get("command") == tool and edge.get("generated_files")
-                    for edge in lineage.get("edges", []))
+            matched and invocation and any(
+                edge.get("invocation_index") == invocation.invocation_index
+                and edge.get("command") == tool
+                and edge.get("outcome") == "success"
+                and edge.get("generated_files")
+                and edge.get("authored_sources") == proposal.get("source_files")
+                and edge.get("authored_sources") == [
+                    source.get("path") for source in lineage.get("authored_sources", [])
+                ]
+                for edge in lineage.get("edges", [])
+            )
         )
         if reviewed and invocation and invocation.outcome == "success" and publishable and produced_by_record:
             for source in lineage.get("authored_sources", []):
