@@ -1,43 +1,26 @@
-"""Phase 7E — Pure no-execution VHDL effective-input comparison helper.
+"""Pure Phase 7E comparison of ordered VHDL proposals with captured GHDL analyze argv.
 
-This module compares selected ordered VHDL file/library and include/standard
-proposals (from CAPI 2 library binding or manifest source plans) against
-actual captured GHDL analyze argv from invocation records.
-
-It preserves each invocation's file order, --work library, --std flag,
-include directories and source path, plus provenance of authored versus
-Discover/tool control where independently supported.
-
-Missing, contradictory, duplicate or unavailable analyze evidence is
-reported as explicit unknown/unsupported, never silently equal.
-No consumer-specific VHDL order or arbitrary search_paths is inserted.
-
-This is a helper for 7E.2 / 7E.3; it does not close 7E or wire reports.
+No commands are executed. Only .vhd/.vhdl argv tokens count as source files;
+unrecognized switches and positional tokens remain visible as unknown evidence.
+The caller supplies an already selected source order. This module does not infer
+consumer order or insert search_paths into a neutral proposal.
 """
 
 from __future__ import annotations
 
-import re
-from dataclasses import dataclass, field
-from pathlib import Path
+from collections import Counter
+from dataclasses import dataclass
 from typing import Iterable, Mapping, Optional
 
 
-# ---------------------------------------------------------------------------
-# Public data model
-# ---------------------------------------------------------------------------
-
-
 class Provenance(str):
-    """Source of a VHDL input proposal."""
-    AUTHORED = "authored"           # From CAPI 2 / manifest selection
-    DISCOVER = "discover"           # From Discover tool ordering / heuristics
-    TOOL = "tool"                   # From GHDL analyze argv (effective)
-    UNKNOWN = "unknown"             # Cannot determine provenance
+    AUTHORED = "authored"
+    DISCOVER = "discover"
+    TOOL = "tool"
+    UNKNOWN = "unknown"
 
 
 class EvidenceStatus(str):
-    """Disposition of a comparison point."""
     SUPPORTED = "supported"
     UNSUPPORTED = "unsupported"
     UNKNOWN = "unknown"
@@ -46,34 +29,13 @@ class EvidenceStatus(str):
 
 
 class VhdlStandard(str):
-    """Recognised VHDL standard flags."""
     VHDL2008 = "08"
     VHDL2002 = "02"
     VHDL93 = "93"
 
 
-# ---------------------------------------------------------------------------
-# Data classes
-# ---------------------------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class VhdlFileEntry:
-    """A single VHDL file with its library and provenance.
-
-    Attributes
-    ----------
-    path :
-        Repository-relative file path (POSIX separators).
-    library :
-        Library the file is bound to (``"work"`` when default).
-    provenance :
-        How the binding was determined.
-    standard :
-        VHDL standard observed on the analyze argv, or ``None`` when absent.
-    include_dirs :
-        Include directories observed on the analyze argv, or empty tuple.
-    """
     path: str
     library: str
     provenance: Provenance
@@ -83,27 +45,7 @@ class VhdlFileEntry:
 
 @dataclass(frozen=True)
 class VhdlInvocation:
-    """A single GHDL analyze invocation captured from evidence.
-
-    Attributes
-    ----------
-    invocation_index :
-        One-based index within the candidate's invocations list.
-    argv :
-        Exact argument vector passed to GHDL.
-    replay_argv :
-        Normalised argv with transient workdir paths replaced.
-    source_files :
-        Ordered list of source files as recorded by the runner.
-    include_dirs :
-        Include directories passed to GHDL for this invocation.
-    work_library :
-        Library name from ``--work=`` (or ``None`` when not specified).
-    standard :
-        Standard flag value from ``--std=`` (or ``None``).
-    workdir :
-        ``--workdir=`` value (or ``None``).
-    """
+    """One analyze record; argv is preserved verbatim, including unknown switches."""
     invocation_index: int
     argv: tuple[str, ...]
     replay_argv: tuple[str, ...]
@@ -112,21 +54,13 @@ class VhdlInvocation:
     work_library: Optional[str]
     standard: Optional[str]
     workdir: Optional[str]
+    unknown_flags: tuple[str, ...] = ()
+    captured: bool = True
+    succeeded: bool = True
 
 
 @dataclass(frozen=True)
 class ProposalBinding:
-    """A per-file library binding proposal from CAPI 2 / manifest.
-
-    Attributes
-    ----------
-    path :
-        Repository-relative file path.
-    library :
-        Declared library name (``"work"`` when default).
-    provenance :
-        Always ``Provenance.AUTHORED``.
-    """
     path: str
     library: str
     provenance: Provenance = Provenance.AUTHORED
@@ -134,25 +68,6 @@ class ProposalBinding:
 
 @dataclass(frozen=True)
 class FileComparison:
-    """Comparison result for a single VHDL file.
-
-    Attributes
-    ----------
-    path :
-        Repository-relative file path.
-    proposal_library :
-        Library from the proposal (``None`` when absent).
-    actual_library :
-        Library from the GHDL argv (``None`` when absent).
-    proposal_provenance :
-        Provenance of the proposal side.
-    actual_provenance :
-        Provenance of the actual side.
-    status :
-        Comparison outcome.
-    reason :
-        Human-readable explanation.
-    """
     path: str
     proposal_library: Optional[str]
     actual_library: Optional[str]
@@ -164,37 +79,7 @@ class FileComparison:
 
 @dataclass(frozen=True)
 class VhdlInputComparison:
-    """Complete comparison between a proposal and actual GHDL analyze argv.
-
-    Attributes
-    ----------
-    proposal_files :
-        Ordered file list from the proposal.
-    actual_files :
-        Ordered file list from the GHDL argv.
-    file_comparisons :
-        Per-file comparison results.
-    proposal_include_dirs :
-        Include dirs from the proposal.
-    actual_include_dirs :
-        Include dirs from the GHDL argv.
-    proposal_standard :
-        Standard from the proposal (``None`` when absent).
-    actual_standard :
-        Standard from the GHDL argv.
-    proposal_work_library :
-        Default library from the proposal.
-    actual_work_library :
-        Default library from the GHDL argv.
-    invocations :
-        Captured GHDL analyze invocations.
-    unmatched_proposal :
-        Files in proposal but not in any actual argv.
-    unmatched_actual :
-        Files in actual argv but not in proposal.
-    conflicts :
-        Files where proposal and actual disagree on library.
-    """
+    """Occurrence-preserving comparison; status is never supported with issues."""
     proposal_files: tuple[str, ...]
     actual_files: tuple[str, ...]
     file_comparisons: tuple[FileComparison, ...]
@@ -208,562 +93,237 @@ class VhdlInputComparison:
     unmatched_proposal: tuple[str, ...]
     unmatched_actual: tuple[str, ...]
     conflicts: tuple[str, ...]
-
-
-# ---------------------------------------------------------------------------
-# Internal helpers
-# ---------------------------------------------------------------------------
-
-_WORK_LIB_RE = re.compile(r"^--work=(.+)$")
-_STD_RE = re.compile(r"^--std=(.+)$")
-_WORKDIR_RE = re.compile(r"^--workdir=(.+)$")
-_INCLUDE_RE = re.compile(r"^(-I.+)$")
-_P_INCLUDE_RE = re.compile(r"^(-P.+)$")
-_A_RE = re.compile(r"^(-a)$")
+    issues: tuple[str, ...] = ()
+    status: EvidenceStatus = EvidenceStatus.UNKNOWN
 
 
 def _extract_argv_fields(argv: tuple[str, ...]) -> dict:
-    """Parse argv into structured fields.
+    """Parse only explicit GHDL analyze syntax and VHDL source suffixes.
 
-    Returns a dict with keys: source_files, include_dirs, work_library,
-    standard, workdir.  Source files are everything after the last
-    recognised flag.
+    Include paths retain their argv spelling and occurrence order. An unknown
+    option is never promoted to a source, even when it precedes one.
     """
-    source_files: list[str] = []
-    include_dirs: list[str] = []
-    work_library: Optional[str] = None
-    standard: Optional[str] = None
-    workdir: Optional[str] = None
-    found_flags = False
-
-    for arg in argv:
-        match = _WORK_LIB_RE.match(arg)
-        if match:
-            work_library = match.group(1)
-            found_flags = True
-            continue
-        match = _STD_RE.match(arg)
-        if match:
-            standard = match.group(1)
-            found_flags = True
-            continue
-        match = _WORKDIR_RE.match(arg)
-        if match:
-            workdir = match.group(1)
-            found_flags = True
-            continue
-        match = _INCLUDE_RE.match(arg)
-        if match:
-            include_dirs.append(arg)
-            found_flags = True
-            continue
-        match = _P_INCLUDE_RE.match(arg)
-        if match:
-            include_dirs.append(arg)
-            found_flags = True
-            continue
-        if _A_RE.match(arg):
-            found_flags = True
-            continue
-        if found_flags:
-            source_files.append(arg)
-
-    # When no flags were found, everything after "-a" is a source file.
-    if not found_flags and len(argv) > 1:
-        source_files = list(argv[1:])
-
+    files: list[str] = []
+    includes: list[str] = []
+    unknown: list[str] = []
+    libraries: list[str] = []
+    standards: list[str] = []
+    workdirs: list[str] = []
+    for arg in (argv[2:] if len(argv) >= 2 and argv[1] == "-a" else ()):
+        if arg.startswith("--work=") and arg[7:]:
+            libraries.append(arg[7:])
+        elif arg.startswith("--std=") and arg[6:]:
+            standards.append(arg[6:])
+        elif arg.startswith("--workdir=") and arg[10:]:
+            workdirs.append(arg[10:])
+        elif (arg.startswith("-I") or arg.startswith("-P")) and len(arg) > 2:
+            includes.append(arg)
+        elif arg.lower().endswith((".vhd", ".vhdl")) and not arg.startswith("-"):
+            files.append(arg)
+        else:
+            unknown.append(arg)
+    # Repeated scalar flags are ambiguous even if the repeated value is equal.
+    for name, values in (("--work", libraries), ("--std", standards), ("--workdir", workdirs)):
+        if len(values) > 1:
+            unknown.append(f"repeated {name}")
     return {
-        "source_files": tuple(source_files),
-        "include_dirs": tuple(include_dirs),
-        "work_library": work_library,
-        "standard": standard,
-        "workdir": workdir,
+        "source_files": tuple(files), "include_dirs": tuple(includes),
+        "work_library": libraries[0] if len(libraries) == 1 else None,
+        "standard": standards[0] if len(standards) == 1 else None,
+        "workdir": workdirs[0] if len(workdirs) == 1 else None,
+        "unknown_flags": tuple(unknown),
     }
 
 
-def _is_dict_invocation(inv) -> bool:
-    """Return True if *inv* is a dict (from ``to_dict()``)."""
-    return isinstance(inv, dict)
+def _value(record, key, default=None):
+    return record.get(key, default) if isinstance(record, Mapping) else getattr(record, key, default)
 
 
-def _capture_invocations(
-    invocations: Iterable[Mapping],
-) -> tuple[VhdlInvocation, ...]:
-    """Extract GHDL analyze invocations from a candidate's invocation records.
-
-    Parameters
-    ----------
-    invocations :
-        Iterable of ``CandidateInvocationRecord`` dicts (from ``to_dict()``).
-
-    Returns
-    -------
-    tuple[VhdlInvocation, ...]
-        Ordered analyze invocations.
-    """
-    result: list[VhdlInvocation] = []
-    for inv in invocations:
-        if inv.get("command") != "ghdl" or "-a" not in (inv.get("argv") or []):
+def _capture_invocations(records: Iterable) -> tuple[VhdlInvocation, ...]:
+    result = []
+    for record in records:
+        argv = tuple(_value(record, "argv") or ())
+        command = _value(record, "command")
+        if command != "ghdl" or len(argv) < 2 or argv[1] != "-a":
             continue
-        argv = tuple(inv.get("argv") or [])
-        replay = tuple(inv.get("replay_argv") or [])
-        # Include dirs come from the dict field, not re-parsed from argv.
-        include_dirs = tuple(inv.get("include_dirs") or [])
         fields = _extract_argv_fields(argv)
+        outcome = _value(record, "outcome")
+        exit_code = _value(record, "exit_code")
         result.append(VhdlInvocation(
-            invocation_index=inv.get("invocation_index", 0),
-            argv=argv,
-            replay_argv=replay,
-            source_files=fields["source_files"],
-            include_dirs=include_dirs,
-            work_library=fields["work_library"],
-            standard=fields["standard"],
-            workdir=fields["workdir"],
+            invocation_index=_value(record, "invocation_index", 0),
+            argv=argv, replay_argv=tuple(_value(record, "replay_argv") or ()),
+            source_files=fields["source_files"], include_dirs=fields["include_dirs"],
+            work_library=fields["work_library"], standard=fields["standard"],
+            workdir=fields["workdir"], unknown_flags=fields["unknown_flags"],
+            captured=bool(argv),
+            succeeded=exit_code == 0 and outcome in (None, "success"),
         ))
     return tuple(result)
-
-
-def _capture_invocations_from_records(
-    invocations,
-) -> tuple[VhdlInvocation, ...]:
-    """Extract GHDL analyze invocations from CandidateInvocationRecord objects.
-
-    Parameters
-    ----------
-    invocations :
-        Iterable of ``CandidateInvocationRecord`` dataclass instances.
-
-    Returns
-    -------
-    tuple[VhdlInvocation, ...]
-        Ordered analyze invocations.
-    """
-    result: list[VhdlInvocation] = []
-    for inv in invocations:
-        # Handle both dict and dataclass forms.
-        if _is_dict_invocation(inv):
-            argv = list(inv.get("argv") or [])
-            if inv.get("command") != "ghdl" or "-a" not in argv:
-                continue
-            replay = list(inv.get("replay_argv") or [])
-            include_dirs = list(inv.get("include_dirs") or [])
-            index = inv.get("invocation_index", 0)
-        else:
-            argv = list(inv.argv) if inv.argv else []
-            if inv.command != "ghdl" or "-a" not in argv:
-                continue
-            replay = list(inv.replay_argv) if inv.replay_argv else []
-            include_dirs = list(inv.include_dirs) if inv.include_dirs else []
-            index = inv.invocation_index
-        fields = _extract_argv_fields(tuple(argv))
-        result.append(VhdlInvocation(
-            invocation_index=index,
-            argv=tuple(argv),
-            replay_argv=tuple(replay),
-            source_files=fields["source_files"],
-            include_dirs=tuple(include_dirs),
-            work_library=fields["work_library"],
-            standard=fields["standard"],
-            workdir=fields["workdir"],
-        ))
-    return tuple(result)
-
-
-def _build_proposal_map(
-    bindings: Iterable[ProposalBinding],
-) -> dict[str, ProposalBinding]:
-    """Build an ordered dict from proposal bindings."""
-    seen: dict[str, ProposalBinding] = {}
-    for b in bindings:
-        if b.path not in seen:
-            seen[b.path] = b
-    return seen
-
-
-# ---------------------------------------------------------------------------
-# Public API
-# ---------------------------------------------------------------------------
 
 
 def compare_vhdl_inputs(
-    proposal_bindings: Iterable[ProposalBinding],
-    actual_invocations: Iterable[Mapping],
-    *,
-    proposal_include_dirs: Iterable[str] = (),
+    proposal_bindings: Iterable[ProposalBinding], actual_invocations: Iterable,
+    *, proposal_include_dirs: Optional[Iterable[str]] = None,
     proposal_work_library: Optional[str] = None,
     proposal_standard: Optional[str] = None,
 ) -> VhdlInputComparison:
-    """Compare a CAPI 2 / manifest VHDL proposal against actual GHDL argv.
+    """Compare selected ordered bindings with captured analyze invocations.
 
-    Parameters
-    ----------
-    proposal_bindings :
-        Per-file library bindings from CAPI 2 or manifest selection.
-    actual_invocations :
-        Iterable of GHDL analyze invocation records (dicts from ``to_dict()``).
-    proposal_include_dirs :
-        Include directories from the proposal.
-    proposal_work_library :
-        Default library from the proposal.
-    proposal_standard :
-        VHDL standard from the proposal.
-
-    Returns
-    -------
-    VhdlInputComparison
-        Complete comparison with per-file results.
+    A supplied include or standard proposal is checked at every invocation
+    boundary. Unspecified dimensions remain unknown, not silently equal.
+    No invocation, failed capture, unknown flag, or mismatch can yield an
+    overall supported status. Repeated source occurrences are retained.
     """
-    proposal_map = _build_proposal_map(proposal_bindings)
+    bindings = tuple(proposal_bindings)
+    proposal_files = tuple(b.path for b in bindings)
+    proposal_includes = tuple(proposal_include_dirs or ())
     invocations = _capture_invocations(actual_invocations)
-
-    # Collect all actual files in order, preserving first-seen order.
-    actual_files_ordered: list[str] = []
-    actual_by_path: dict[str, VhdlInvocation] = {}
+    actual_occurrences = [(path, inv) for inv in invocations for path in inv.source_files]
+    actual_files = tuple(path for path, _ in actual_occurrences)
+    actual_includes = tuple(d for inv in invocations for d in inv.include_dirs)
+    issues: list[str] = []
+    if not invocations:
+        issues.append("no captured GHDL analyze invocation")
     for inv in invocations:
-        for fpath in inv.source_files:
-            if fpath not in actual_by_path:
-                actual_files_ordered.append(fpath)
-                actual_by_path[fpath] = inv
+        if not inv.succeeded:
+            issues.append(f"invocation {inv.invocation_index}: failed or unavailable analyze result")
+        for flag in inv.unknown_flags:
+            issues.append(f"invocation {inv.invocation_index}: unknown argv token {flag}")
+        if proposal_include_dirs is not None and inv.include_dirs != proposal_includes:
+            issues.append(f"invocation {inv.invocation_index}: include order/membership mismatch")
+        if proposal_standard is not None and inv.standard != proposal_standard:
+            issues.append(f"invocation {inv.invocation_index}: standard mismatch")
+    if proposal_files != actual_files:
+        issues.append("source occurrence/order mismatch")
+    if len(bindings) != len(set(proposal_files)):
+        issues.append("duplicate proposal source occurrence")
+    if len(actual_files) != len(set(actual_files)):
+        issues.append("duplicate actual source occurrence")
 
-    proposal_files = tuple(proposal_map.keys())
-    actual_files = tuple(actual_files_ordered)
-
-    # Per-file comparison.
-    file_comparisons: list[FileComparison] = []
-    unmatched_proposal: list[str] = []
-    unmatched_actual: list[str] = []
-    conflicts: list[str] = []
-
-    # Check proposal files.
+    proposal_counts = Counter(proposal_files)
+    actual_counts = Counter(actual_files)
+    remaining_actual = Counter(actual_files)
+    unmatched_proposal_list = []
     for path in proposal_files:
-        binding = proposal_map[path]
-        if path in actual_by_path:
-            actual_inv = actual_by_path[path]
-            actual_lib = actual_inv.work_library or "work"
-            if binding.library == actual_lib:
-                status = EvidenceStatus.SUPPORTED
-                reason = ""
-            else:
-                status = EvidenceStatus.UNSUPPORTED
-                reason = f"library mismatch: proposal={binding.library}, actual={actual_lib}"
-                conflicts.append(path)
-            file_comparisons.append(FileComparison(
-                path=path,
-                proposal_library=binding.library,
-                actual_library=actual_lib,
-                proposal_provenance=Provenance.AUTHORED,
-                actual_provenance=Provenance.TOOL,
-                status=status,
-                reason=reason,
-            ))
+        if remaining_actual[path]:
+            remaining_actual[path] -= 1
         else:
-            file_comparisons.append(FileComparison(
-                path=path,
-                proposal_library=binding.library,
-                actual_library=None,
-                proposal_provenance=Provenance.AUTHORED,
-                actual_provenance=Provenance.UNKNOWN,
-                status=EvidenceStatus.MISSING,
-                reason="no analyze evidence for proposal file",
-            ))
-            unmatched_proposal.append(path)
-
-    # Check actual files not in proposal.
+            unmatched_proposal_list.append(path)
+    unmatched_proposal = tuple(unmatched_proposal_list)
+    remaining_proposal = Counter(proposal_files)
+    unmatched_actual_list = []
     for path in actual_files:
-        if path not in proposal_map:
-            actual_inv = actual_by_path[path]
-            file_comparisons.append(FileComparison(
-                path=path,
-                proposal_library=None,
-                actual_library=actual_inv.work_library or "work",
-                proposal_provenance=Provenance.UNKNOWN,
-                actual_provenance=Provenance.TOOL,
-                status=EvidenceStatus.UNKNOWN,
-                reason="file in actual argv but not in proposal",
-            ))
-            unmatched_actual.append(path)
+        if remaining_proposal[path]:
+            remaining_proposal[path] -= 1
+        else:
+            unmatched_actual_list.append(path)
+    unmatched_actual = tuple(unmatched_actual_list)
 
-    # Check for duplicates in actual files (after the first occurrence).
-    # We need to look at the raw argv source files for duplicates.
-    seen_paths: dict[str, int] = {}
-    for inv in invocations:
-        for i, fpath in enumerate(inv.source_files):
-            if fpath in seen_paths:
-                file_comparisons.append(FileComparison(
-                    path=fpath,
-                    proposal_library=None,
-                    actual_library=inv.work_library or "work",
-                    proposal_provenance=Provenance.UNKNOWN,
-                    actual_provenance=Provenance.TOOL,
-                    status=EvidenceStatus.DUPLICATE,
-                    reason=f"duplicate at index {seen_paths[fpath]} and {i}",
-                ))
-                conflicts.append(fpath)
-            else:
-                seen_paths[fpath] = i
+    comparisons: list[FileComparison] = []
+    conflicts: list[str] = []
+    available = all(inv.succeeded for inv in invocations)
+    actual_by_path: dict[str, list[VhdlInvocation]] = {}
+    for path, inv in actual_occurrences:
+        actual_by_path.setdefault(path, []).append(inv)
+    seen_proposal: Counter[str] = Counter()
+    for index, binding in enumerate(bindings):
+        occurrence_index = seen_proposal[binding.path]
+        seen_proposal[binding.path] += 1
+        matched = actual_by_path.get(binding.path, ())
+        inv = matched[occurrence_index] if occurrence_index < len(matched) else None
+        actual_path = actual_occurrences[index][0] if index < len(actual_occurrences) else None
+        actual_library = (inv.work_library or "work") if inv else None
+        if inv and binding.library != actual_library:
+            conflicts.append(binding.path)
+            issues.append(f"library mismatch: {binding.path}: proposal={binding.library}, actual={actual_library}")
+        if not available:
+            status, reason = EvidenceStatus.UNKNOWN, "analyze evidence unavailable"
+        elif inv is None:
+            status, reason = EvidenceStatus.MISSING, "no analyze evidence for proposal source occurrence"
+        elif actual_path != binding.path:
+            status, reason = EvidenceStatus.UNSUPPORTED, f"source order mismatch: actual={actual_path}"
+        elif binding.library != actual_library:
+            status, reason = EvidenceStatus.UNSUPPORTED, f"library mismatch: proposal={binding.library}, actual={actual_library}"
+        elif inv.unknown_flags:
+            status, reason = EvidenceStatus.UNKNOWN, "unknown analyze argv flags"
+        elif proposal_include_dirs is not None and inv.include_dirs != proposal_includes:
+            status, reason = EvidenceStatus.UNSUPPORTED, "include order/membership mismatch"
+        elif proposal_standard is not None and inv.standard != proposal_standard:
+            status, reason = EvidenceStatus.UNSUPPORTED, "standard mismatch"
+        elif proposal_counts[binding.path] > 1 or actual_counts[binding.path] > 1:
+            status, reason = EvidenceStatus.DUPLICATE, "duplicate source occurrence"
+        else:
+            status, reason = EvidenceStatus.SUPPORTED, ""
+        comparisons.append(FileComparison(binding.path, binding.library, actual_library,
+            binding.provenance, Provenance.TOOL if inv and available else Provenance.UNKNOWN,
+            status, reason))
+    for path in unmatched_actual:
+        inv = next(i for p, i in actual_occurrences if p == path)
+        comparisons.append(FileComparison(path, None, inv.work_library or "work",
+            Provenance.UNKNOWN, Provenance.TOOL if available else Provenance.UNKNOWN,
+            EvidenceStatus.UNKNOWN, "source occurrence not in proposal"))
 
-    # Aggregate include dirs and standard from invocations.
-    actual_include_dirs: list[str] = []
-    actual_standard: Optional[str] = None
-    actual_work_library: Optional[str] = None
-    for inv in invocations:
-        for d in inv.include_dirs:
-            if d not in actual_include_dirs:
-                actual_include_dirs.append(d)
-        if inv.standard is not None:
-            actual_standard = inv.standard
-        if inv.work_library is not None:
-            actual_work_library = inv.work_library
-
-    return VhdlInputComparison(
-        proposal_files=proposal_files,
-        actual_files=actual_files,
-        file_comparisons=tuple(file_comparisons),
-        proposal_include_dirs=tuple(proposal_include_dirs),
-        actual_include_dirs=tuple(actual_include_dirs),
-        proposal_standard=proposal_standard,
-        actual_standard=actual_standard,
-        proposal_work_library=proposal_work_library,
-        actual_work_library=actual_work_library,
-        invocations=invocations,
-        unmatched_proposal=tuple(unmatched_proposal),
-        unmatched_actual=tuple(unmatched_actual),
-        conflicts=tuple(conflicts),
-    )
-
-
-def compare_vhdl_inputs_from_records(
-    proposal_bindings: Iterable[ProposalBinding],
-    invocations,
-    *,
-    proposal_include_dirs: Iterable[str] = (),
-    proposal_work_library: Optional[str] = None,
-    proposal_standard: Optional[str] = None,
-) -> VhdlInputComparison:
-    """Variant that accepts ``CandidateInvocationRecord`` objects directly.
-
-    Parameters
-    ----------
-    proposal_bindings :
-        Per-file library bindings from CAPI 2 or manifest selection.
-    invocations :
-        Iterable of ``CandidateInvocationRecord`` dataclass instances.
-    proposal_include_dirs :
-        Include directories from the proposal.
-    proposal_work_library :
-        Default library from the proposal.
-    proposal_standard :
-        VHDL standard from the proposal.
-
-    Returns
-    -------
-    VhdlInputComparison
-        Complete comparison with per-file results.
-    """
-    inv_records = _capture_invocations_from_records(invocations)
-    # Convert to dicts for the main function.
-    inv_dicts = [
-        {
-            "command": inv.argv[0] if inv.argv else "ghdl",
-            "argv": list(inv.argv),
-            "replay_argv": list(inv.replay_argv),
-            "invocation_index": inv.invocation_index,
-            "source_files": list(inv.source_files),
-            "include_dirs": list(inv.include_dirs),
-        }
-        for inv in inv_records
-    ]
-    return compare_vhdl_inputs(
-        proposal_bindings,
-        inv_dicts,
-        proposal_include_dirs=proposal_include_dirs,
-        proposal_work_library=proposal_work_library,
-        proposal_standard=proposal_standard,
-    )
+    standards = tuple(inv.standard for inv in invocations)
+    libraries = tuple(inv.work_library or "work" for inv in invocations)
+    if len(set(standards)) > 1:
+        issues.append("standard differs across analyze invocations")
+    if proposal_work_library is not None and all(b.library == proposal_work_library for b in bindings):
+        if any(lib != proposal_work_library for lib in libraries):
+            issues.append("work library mismatch")
+    overall = EvidenceStatus.SUPPORTED
+    if not invocations or not available or any(c.status == EvidenceStatus.UNKNOWN for c in comparisons) or any("unknown" in i for i in issues):
+        overall = EvidenceStatus.UNKNOWN
+    elif issues or any(c.status != EvidenceStatus.SUPPORTED for c in comparisons):
+        overall = EvidenceStatus.UNSUPPORTED
+    return VhdlInputComparison(proposal_files, actual_files, tuple(comparisons),
+        proposal_includes, actual_includes, proposal_standard,
+        standards[0] if standards and len(set(standards)) == 1 else None,
+        proposal_work_library, libraries[0] if libraries and len(set(libraries)) == 1 else None,
+        invocations, unmatched_proposal, unmatched_actual, tuple(conflicts), tuple(issues), overall)
 
 
-def build_vhdl_compare_profile(
-    repo_root: str,
-    source_contract: Mapping,
-    invocations,
-) -> VhdlInputComparison:
-    """Build a comparison profile from a source contract and invocation records.
-
-    Extracts per-file library bindings from the CAPI 2 source contract and
-    compares them against actual GHDL analyze argv from the invocations.
-
-    Parameters
-    ----------
-    repo_root :
-        Repository root path.
-    source_contract :
-        CAPI 2 source contract dict (``source_sets.vhdl``).
-    invocations :
-        Iterable of ``CandidateInvocationRecord`` objects.
-
-    Returns
-    -------
-    VhdlInputComparison
-        Comparison result.
-    """
-    vhdl_section = source_contract.get("source_sets", {}).get("vhdl", {})
-    default_library = vhdl_section.get("default_library", "work")
-    overrides = vhdl_section.get("library_overrides", {})
-
-    # Build proposal bindings from the contract.
-    bindings: list[ProposalBinding] = []
-    for path in vhdl_section.get("files", []):
-        library = overrides.get(path, default_library)
-        bindings.append(ProposalBinding(path=path, library=library))
-
-    return compare_vhdl_inputs_from_records(
-        bindings,
-        invocations,
-        proposal_include_dirs=(),
-        proposal_work_library=default_library,
-    )
+def compare_vhdl_inputs_from_records(proposal_bindings: Iterable[ProposalBinding], invocations: Iterable, **kwargs) -> VhdlInputComparison:
+    """Accept dict or CandidateInvocationRecord objects without dropping outcome."""
+    return compare_vhdl_inputs(proposal_bindings, invocations, **kwargs)
 
 
-def extract_ghdl_analyze_argv(invocations) -> list[dict]:
-    """Extract structured analyze argv fields from invocation records.
-
-    Parameters
-    ----------
-    invocations :
-        Iterable of ``CandidateInvocationRecord`` objects (dict or dataclass).
-
-    Returns
-    -------
-    list[dict]
-        List of dicts with keys: index, argv, replay_argv, source_files,
-        include_dirs, work_library, standard, workdir.
-    """
-    inv_records = _capture_invocations_from_records(invocations)
-    return [
-        {
-            "index": inv.invocation_index,
-            "argv": list(inv.argv),
-            "replay_argv": list(inv.replay_argv),
-            "source_files": list(inv.source_files),
-            "include_dirs": list(inv.include_dirs),
-            "work_library": inv.work_library or "work",
-            "standard": inv.standard,
-            "workdir": inv.workdir,
-        }
-        for inv in inv_records
-    ]
+def build_vhdl_compare_profile(repo_root: str, source_contract: Mapping, invocations: Iterable) -> VhdlInputComparison:
+    """Compare the ordered CAPI VHDL source set; repo_root is reserved for API compatibility."""
+    vhdl = source_contract.get("source_sets", {}).get("vhdl", {})
+    default = vhdl.get("default_library", "work")
+    overrides = vhdl.get("library_overrides", {})
+    bindings = (ProposalBinding(path, overrides.get(path, default)) for path in vhdl.get("files", ()))
+    return compare_vhdl_inputs(bindings, invocations, proposal_work_library=default)
 
 
-def compute_invocation_order(invocations) -> tuple[str, ...]:
-    """Return the effective ordered file list from all analyze invocations.
-
-    Files appear in the order they are first seen across invocations.
-
-    Parameters
-    ----------
-    invocations :
-        Iterable of ``CandidateInvocationRecord`` objects (dict or dataclass).
-
-    Returns
-    -------
-    tuple[str, ...]
-        Ordered file list.
-    """
-    inv_records = _capture_invocations_from_records(invocations)
-    seen: set[str] = set()
-    ordered: list[str] = []
-    for inv in inv_records:
-        for fpath in inv.source_files:
-            if fpath not in seen:
-                seen.add(fpath)
-                ordered.append(fpath)
-    return tuple(ordered)
+def extract_ghdl_analyze_argv(invocations: Iterable) -> list[dict]:
+    """Return verbatim argv and parsed fields, including unknown token evidence."""
+    return [dict(index=i.invocation_index, argv=list(i.argv), replay_argv=list(i.replay_argv),
+        source_files=list(i.source_files), include_dirs=list(i.include_dirs),
+        work_library=i.work_library or "work", standard=i.standard, workdir=i.workdir,
+        unknown_flags=list(i.unknown_flags), succeeded=i.succeeded)
+        for i in _capture_invocations(invocations)]
 
 
-def detect_library_conflicts(
-    proposal_bindings: Iterable[ProposalBinding],
-    invocations,
-) -> list[str]:
-    """Detect files where proposal library differs from actual argv library.
-
-    Parameters
-    ----------
-    proposal_bindings :
-        Per-file library bindings from CAPI 2 or manifest selection.
-    invocations :
-        Iterable of ``CandidateInvocationRecord`` objects (dict or dataclass).
-
-    Returns
-    -------
-    list[str]
-        File paths with library conflicts.
-    """
-    comparison = compare_vhdl_inputs_from_records(
-        proposal_bindings, invocations)
-    return list(conflict for conflict in comparison.conflicts)
+def compute_invocation_order(invocations: Iterable) -> tuple[str, ...]:
+    """Return all captured source occurrences in invocation and argv order."""
+    return tuple(path for i in _capture_invocations(invocations) for path in i.source_files)
 
 
-def detect_missing_source_evidence(
-    proposal_bindings: Iterable[ProposalBinding],
-    invocations,
-) -> list[str]:
-    """Detect proposal files with no matching analyze evidence.
-
-    Parameters
-    ----------
-    proposal_bindings :
-        Per-file library bindings from CAPI 2 or manifest selection.
-    invocations :
-        Iterable of ``CandidateInvocationRecord`` objects (dict or dataclass).
-
-    Returns
-    -------
-    list[str]
-        File paths absent from all analyze argv.
-    """
-    comparison = compare_vhdl_inputs_from_records(
-        proposal_bindings, invocations)
-    return list(missing for missing in comparison.unmatched_proposal)
+def detect_library_conflicts(proposal_bindings: Iterable[ProposalBinding], invocations: Iterable) -> list[str]:
+    return list(compare_vhdl_inputs(proposal_bindings, invocations).conflicts)
 
 
-def detect_unexpected_sources(
-    proposal_bindings: Iterable[ProposalBinding],
-    invocations,
-) -> list[str]:
-    """Detect files in analyze argv that are not in the proposal.
-
-    Parameters
-    ----------
-    proposal_bindings :
-        Per-file library bindings from CAPI 2 or manifest selection.
-    invocations :
-        Iterable of ``CandidateInvocationRecord`` objects (dict or dataclass).
-
-    Returns
-    -------
-    list[str]
-        File paths present in actual argv but absent from proposal.
-    """
-    comparison = compare_vhdl_inputs_from_records(
-        proposal_bindings, invocations)
-    return list(unexpected for unexpected in comparison.unmatched_actual)
+def detect_missing_source_evidence(proposal_bindings: Iterable[ProposalBinding], invocations: Iterable) -> list[str]:
+    return list(compare_vhdl_inputs(proposal_bindings, invocations).unmatched_proposal)
 
 
-__all__ = [
-    "Provenance",
-    "EvidenceStatus",
-    "VhdlStandard",
-    "VhdlFileEntry",
-    "VhdlInvocation",
-    "ProposalBinding",
-    "FileComparison",
-    "VhdlInputComparison",
-    "compare_vhdl_inputs",
-    "compare_vhdl_inputs_from_records",
-    "build_vhdl_compare_profile",
-    "extract_ghdl_analyze_argv",
-    "compute_invocation_order",
-    "detect_library_conflicts",
-    "detect_missing_source_evidence",
-    "detect_unexpected_sources",
-]
+def detect_unexpected_sources(proposal_bindings: Iterable[ProposalBinding], invocations: Iterable) -> list[str]:
+    return list(compare_vhdl_inputs(proposal_bindings, invocations).unmatched_actual)
+
+
+__all__ = ["Provenance", "EvidenceStatus", "VhdlStandard", "VhdlFileEntry",
+    "VhdlInvocation", "ProposalBinding", "FileComparison", "VhdlInputComparison",
+    "compare_vhdl_inputs", "compare_vhdl_inputs_from_records", "build_vhdl_compare_profile",
+    "extract_ghdl_analyze_argv", "compute_invocation_order", "detect_library_conflicts",
+    "detect_missing_source_evidence", "detect_unexpected_sources"]
