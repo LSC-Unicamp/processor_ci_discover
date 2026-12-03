@@ -27,6 +27,7 @@ EXIT_NO_SUCCESS = 10      # no validated candidate after completed search
 EXIT_BLOCKED = 11         # blocked / inconclusive (timeout, unavailable dep, resource limit)
 EXIT_TOOL_FAILURE = 12    # internal / tool launch failure
 EXIT_UNSUPPORTED_VERSION = 13  # explicit unsupported result major
+EXIT_VARIANT_PARTIAL = 14  # some requested variants validated
 EXIT_LEGACY_FAIL = 1      # legacy: not simulable
 
 # ---------------------------------------------------------------------------
@@ -170,6 +171,95 @@ def _exit_code_for_status(status: str) -> int:
     elif status == STATUS_UNSUPPORTED_VERSION:
         return EXIT_UNSUPPORTED_VERSION
     return EXIT_LEGACY_FAIL
+
+
+def _run_variant_batch(args: argparse.Namespace) -> int:
+    """Run each requested identity with its own candidate and report state."""
+    from processor_discover.core.api import RunContext
+    from processor_discover.core.config_generator import generate_processor_config
+    from processor_discover.core.phase7_variants import (
+        parse_variant_request, publish_variant, select_variant_candidate, variant_id,
+    )
+
+    try:
+        raw = json.loads(Path(args.variant_request).read_text(encoding="utf-8"))
+        request = parse_variant_request(raw, max_variants=args.max_variants or 1)
+    except (OSError, ValueError, TypeError) as exc:
+        print(f"[ERROR] invalid variant request: {exc}", file=sys.stderr)
+        print(json.dumps({"status": "input_error", "variants": [], "untried": []}))
+        return EXIT_CANDIDATES_INPUT_ERROR
+
+    output_root = Path(args.config_path).resolve()
+    entries = []
+    for choice in request.variants:
+        ident = variant_id(choice)
+        # The generator's legacy files, logs and report stay within this
+        # variant's durable private staging directory.
+        staging = output_root / "discovery" / "variants" / ident
+        context = RunContext(repo_root=Path("."), max_candidates=args.max_candidates,
+                             run_timeout=args.run_timeout)
+        entry = {"variant_id": ident, "status": STATUS_TOOL_FAILURE,
+                 "config_path": None, "report_path": None, "candidate_id": None}
+        try:
+            with redirect_stdout(sys.stderr):
+                config = generate_processor_config(
+                    args.processor_url, str(staging), args.plot_graph, False,
+                    args.local_repo, choice.get("top_module"), context=context,
+                    core_name=args.core_name, top_file_override=choice.get("top_file"),
+                    dependency_target=choice.get("dependency_target"),
+                    max_candidates=args.max_candidates, run_timeout=args.run_timeout,
+                    define_mode=args.define_mode, explicit_defines=args.define,
+                    **({"selected_values": choice["selected_values"],
+                        "selection_family": choice["family"],
+                        "selection_catalog": choice["catalog"]}
+                       if choice.get("selected_values") else {}),
+                )
+            entry["report_path"] = context.report_path
+            if not context.report_path or context.report_data is None:
+                raise RuntimeError("discovery report was not saved")
+            report_status = context.report_data.get("final_status")
+            entry["status"] = (STATUS_BLOCKED if report_status == "blocked"
+                               else STATUS_NO_SUCCESS)
+            try:
+                selected = select_variant_candidate(choice, context.candidates)
+            except ValueError:
+                selected = None
+            if selected is not None and config and config.get("is_simulable"):
+                flat = dict(config)
+                flat["top_module"] = selected.top_module
+                flat["sim_files"] = list(selected.files)
+                flat["include_dirs"] = list(selected.include_dirs)
+                revision = context.report_data.get("source_revision")
+                publication = publish_variant(
+                    output_root, args.processor_url, choice, flat, validated=True,
+                    source_revision=revision if revision and revision != "unavailable" else None,
+                )
+                entry.update(status=STATUS_VALIDATED, config_path=str(publication.path),
+                             candidate_id=selected.candidate_id)
+        except Exception as exc:
+            print(f"[ERROR] variant {ident}: {' '.join(str(exc).split())[:500]}",
+                  file=sys.stderr)
+            entry["status"] = STATUS_TOOL_FAILURE
+        entries.append(entry)
+
+    untried = [{"variant_id": variant_id(choice), "status": "untried",
+                "config_path": None, "report_path": None, "candidate_id": None}
+               for choice in request.untried]
+    print(json.dumps({"status": (STATUS_VALIDATED if all(e["status"] == STATUS_VALIDATED for e in entries)
+                                 else "partial" if any(e["status"] == STATUS_VALIDATED for e in entries)
+                                 else STATUS_TOOL_FAILURE if any(e["status"] == STATUS_TOOL_FAILURE for e in entries)
+                                 else STATUS_BLOCKED if any(e["status"] == STATUS_BLOCKED for e in entries)
+                                 else STATUS_NO_SUCCESS),
+                      "variants": entries, "untried": untried}, indent=2, ensure_ascii=False))
+    if all(e["status"] == STATUS_VALIDATED for e in entries):
+        return EXIT_SUCCESS
+    if any(e["status"] == STATUS_VALIDATED for e in entries):
+        return EXIT_VARIANT_PARTIAL
+    if any(e["status"] == STATUS_TOOL_FAILURE for e in entries):
+        return EXIT_TOOL_FAILURE
+    if any(e["status"] == STATUS_BLOCKED for e in entries):
+        return EXIT_BLOCKED
+    return EXIT_NO_SUCCESS
 
 
 # ---------------------------------------------------------------------------
@@ -334,6 +424,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="JSON file with family, catalog, and selected_values; requires --top-module",
     )
     parser.add_argument(
+        "--variant-request", type=str, default=None, metavar="FILE",
+        help="Versioned ordered variant request (requires --output-mode json)",
+    )
+    parser.add_argument(
+        "--max-variants", type=_positive_integer, default=None, metavar="N",
+        help="Maximum variant attempts; defaults to one",
+    )
+    parser.add_argument(
         "--max-candidates",
         type=_positive_integer,
         default=3,
@@ -438,6 +536,15 @@ def main(argv: list[str] | None = None) -> int | None:
             return EXIT_UNSUPPORTED_VERSION
     if args.define and args.define_mode != "strict":
         parser.error("--define requires --define-mode strict")
+    if args.variant_request:
+        if args.output_mode != "json":
+            parser.error("--variant-request requires --output-mode json")
+        if (args.selected_bindings or args.top_module or args.top_file or
+                args.dependency_target or args.add_to_config):
+            parser.error("--variant-request cannot be combined with single-core selectors or --add-to-config")
+        return _run_variant_batch(args)
+    if args.max_variants is not None:
+        parser.error("--max-variants requires --variant-request")
 
     try:
         selection = None
