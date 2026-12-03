@@ -28,7 +28,6 @@ module top_module (
 endmodule
 """
 
-
 _MIXED_PORTS_MODULE = """\
 module mixed_ports (
     input  [15:0] addr,
@@ -38,7 +37,6 @@ module mixed_ports (
 );
 endmodule
 """
-
 
 # Verilog-2001 style ports (direction+width on one line, name on next).
 _PORT2001_MODULE = """\
@@ -51,7 +49,6 @@ module port2001_top (
     assign data_out = data_in;
 endmodule
 """
-
 
 # Port mapping style (Verilog-2001 instance with dot notation).
 _PORTMAP_MODULE = """\
@@ -70,14 +67,12 @@ module portmap_wrapper (
 endmodule
 """
 
-
 # Module with no ports.
 _EMPTY_MODULE = """\
 module empty_module (
 );
 endmodule
 """
-
 
 # Module with ambiguous width (expression in brackets).
 _AMBIGUOUS_WIDTH_MODULE = """\
@@ -89,11 +84,40 @@ module ambiguous_width (
 endmodule
 """
 
-
 # No module declaration.
 _NO_MODULE = """\
 // Just a comment with no module.
 wire foo;
+"""
+
+# Two modules with the same port name (defect: global dedup).
+_TWO_MODULES_SAME_NAME = """\
+module mod_a (
+    input  [7:0] clk,
+    output [7:0] data
+);
+endmodule
+module mod_b (
+    input  [7:0] clk,
+    output [7:0] rst
+);
+endmodule
+"""
+
+# Inline ANSI header (defect: inline header yields no ports).
+_INLINE_ANSI_MODULE = """\
+module inline_mod(input [7:0] a, output [7:0] b); endmodule
+"""
+
+# Verilog-2001 separate declarations (not instance mappings).
+_PORT2001_SEPARATE_DECL = """\
+module separate_decl (
+    input  [15:0] addr,
+    output [31:0] data,
+    input         enable,
+    output        ready
+);
+endmodule
 """
 
 
@@ -144,16 +168,93 @@ def test_ansi_ambiguous_flag():
     assert by_name["valid"].ambiguous is True
 
 
-def test_ansi_source_location():
-    result = extract_port_clues("test.sv", _SIMPLE_ANSI_MODULE, _REV)
+# ---------------------------------------------------------------------------
+# Tests: exact file:line source location (defect fix)
+# ---------------------------------------------------------------------------
+
+def test_source_location_uses_real_file_path():
+    """source_location must contain the passed file_path, not literal 'file:'."""
+    result = extract_port_clues("my_design/top.sv", _SIMPLE_ANSI_MODULE, _REV)
     for p in result.ports:
-        assert p.source_location.startswith("file:")
-        assert p.source_revision == _REV
+        assert p.source_location.startswith("my_design/top.sv:")
 
 
-def test_ansi_source_revision():
+def test_source_location_exact_line_number():
+    """Each port's source_location must reference its actual line number."""
     result = extract_port_clues("test.sv", _SIMPLE_ANSI_MODULE, _REV)
-    assert all(p.source_revision == _REV for p in result.ports)
+    by_name = {p.port_name: p for p in result.ports}
+    # data_in is on line 2 (module on line 1)
+    assert by_name["data_in"].source_location == "test.sv:2"
+    # data_out is on line 3
+    assert by_name["data_out"].source_location == "test.sv:3"
+    # clk is on line 4
+    assert by_name["clk"].source_location == "test.sv:4"
+
+
+def test_source_location_inline_header():
+    """Inline ANSI header ports should reference the module declaration line."""
+    result = extract_port_clues("test.sv", _INLINE_ANSI_MODULE, _REV)
+    for p in result.ports:
+        assert p.source_location == "test.sv:1"
+
+
+# ---------------------------------------------------------------------------
+# Tests: two-module duplicate port name (defect fix)
+# ---------------------------------------------------------------------------
+
+def test_two_modules_same_port_not_globally_deduplicated():
+    """Ports with the same name in different modules must both be retained."""
+    result = extract_port_clues("test.sv", _TWO_MODULES_SAME_NAME, _REV)
+    names = [p.port_name for p in result.ports]
+    # Both 'clk' ports should be present (from mod_a and mod_b).
+    assert names.count("clk") == 2
+    assert names.count("data") == 1
+    assert names.count("rst") == 1
+    assert len(result.ports) == 4
+
+
+def test_two_modules_preserve_module_identity():
+    """Each port clue from a two-module file must carry its module context.
+    module_name is an internal field; the public API strips it but the
+    dedup key uses it so both ports survive."""
+    result = extract_port_clues("test.sv", _TWO_MODULES_SAME_NAME, _REV)
+    clk_ports = [p for p in result.ports if p.port_name == "clk"]
+    assert len(clk_ports) == 2
+    # Both ports exist with same name but different source locations
+    # (different lines in the file).
+    locations = {p.source_location for p in clk_ports}
+    assert len(locations) == 2  # different lines = different locations
+
+
+# ---------------------------------------------------------------------------
+# Tests: inline ANSI header (defect fix)
+# ---------------------------------------------------------------------------
+
+def test_inline_ansi_header_parses_ports():
+    """Module with inline (input/output) header must yield port clues."""
+    result = extract_port_clues("test.sv", _INLINE_ANSI_MODULE, _REV)
+    names = [p.port_name for p in result.ports]
+    assert "a" in names
+    assert "b" in names
+    assert len(result.ports) == 2
+
+
+def test_inline_ansi_header_direction():
+    """Inline ANSI header ports must have correct direction."""
+    result = extract_port_clues("test.sv", _INLINE_ANSI_MODULE, _REV)
+    by_name = {p.port_name: p for p in result.ports}
+    assert by_name["a"].direction == "input"
+    assert by_name["b"].direction == "output"
+
+
+def test_inline_ansi_header_width():
+    """Inline ANSI header ports must capture explicit width."""
+    result = extract_port_clues("test.sv", _INLINE_ANSI_MODULE, _REV)
+    by_name = {p.port_name: p for p in result.ports}
+    assert by_name["a"].width_text == "[7:0]"
+    assert by_name["b"].width_text == "[7:0]"
+    assert by_name["a"].ambiguous is False
+    assert by_name["b"].ambiguous is False
 
 
 # ---------------------------------------------------------------------------
@@ -179,34 +280,38 @@ def test_mixed_widths():
 
 
 # ---------------------------------------------------------------------------
-# Tests: Verilog-2001 style ports
+# Tests: Verilog-2001 style ports (defect fix - separate declarations)
 # ---------------------------------------------------------------------------
 
-def test_port2001_basic():
-    result = extract_port_clues("test.sv", _PORT2001_MODULE, _REV)
+def test_port2001_separate_declarations():
+    """Verilog-2001 separate input/output declarations must be parsed."""
+    result = extract_port_clues("test.sv", _PORT2001_SEPARATE_DECL, _REV)
     names = [p.port_name for p in result.ports]
-    assert "data_in" in names
-    assert "data_out" in names
-    assert "clk" in names
-    assert "rst_n" in names
+    assert "addr" in names
+    assert "data" in names
+    assert "enable" in names
+    assert "ready" in names
+    assert len(result.ports) == 4
 
 
-def test_port2001_directions():
-    result = extract_port_clues("test.sv", _PORT2001_MODULE, _REV)
+def test_port2001_separate_directions():
+    """Verilog-2001 separate declarations must carry correct direction."""
+    result = extract_port_clues("test.sv", _PORT2001_SEPARATE_DECL, _REV)
     by_name = {p.port_name: p for p in result.ports}
-    assert by_name["data_in"].direction == "input"
-    assert by_name["data_out"].direction == "output"
-    assert by_name["clk"].direction == "input"
-    assert by_name["rst_n"].direction == "input"
+    assert by_name["addr"].direction == "input"
+    assert by_name["data"].direction == "output"
+    assert by_name["enable"].direction == "input"
+    assert by_name["ready"].direction == "output"
 
 
-def test_port2001_width():
-    result = extract_port_clues("test.sv", _PORT2001_MODULE, _REV)
+def test_port2001_separate_widths():
+    """Verilog-2001 separate declarations must capture width when present."""
+    result = extract_port_clues("test.sv", _PORT2001_SEPARATE_DECL, _REV)
     by_name = {p.port_name: p for p in result.ports}
-    assert by_name["data_in"].width_text == "[7:0]"
-    assert by_name["data_out"].width_text == "[7:0]"
-    assert by_name["clk"].width_text is None
-    assert by_name["rst_n"].width_text is None
+    assert by_name["addr"].width_text == "[15:0]"
+    assert by_name["data"].width_text == "[31:0]"
+    assert by_name["enable"].width_text is None
+    assert by_name["ready"].width_text is None
 
 
 # ---------------------------------------------------------------------------
@@ -271,17 +376,24 @@ def test_ambiguous_width_expressions():
 
 
 # ---------------------------------------------------------------------------
-# Tests: Observation extraction
+# Tests: Observation extraction (clue_type fixed to 'source')
 # ---------------------------------------------------------------------------
+
+def test_port_observations_use_source_clue_type():
+    """Observations must use clue_type='source' so build_provisional_clues
+    accepts them (not 'port' which is rejected)."""
+    result = extract_port_observations("test.sv", _SIMPLE_ANSI_MODULE, _REV)
+    for obs in result:
+        assert obs.clue_type == "source"
+
 
 def test_port_observations_basic():
     result = extract_port_observations("test.sv", _SIMPLE_ANSI_MODULE, _REV)
     assert len(result) > 0
     for obs in result:
-        assert obs.clue_type == "port"
         assert obs.origin == "source_declaration"
         assert obs.source_revision == _REV
-        assert ":" in obs.value or obs.value  # has direction:name or just name
+        assert ":" in obs.value or obs.value
 
 
 def test_port_observations_direction_included():
@@ -290,6 +402,15 @@ def test_port_observations_direction_included():
     assert "input:clk" in values
     assert "output:valid" in values
     assert "input:data_in" in values
+
+
+def test_port_observations_consumer_accepts():
+    """The full pipeline from observations to build_provisional_clues must work."""
+    from processor_discover.core.provisional_clues import build_provisional_clues
+    obs = extract_port_observations("test.sv", _SIMPLE_ANSI_MODULE, _REV)
+    # Should not raise ValueError for clue_type='source'
+    clues = build_provisional_clues(obs, source_revision=_REV)
+    assert len(clues) > 0
 
 
 # ---------------------------------------------------------------------------

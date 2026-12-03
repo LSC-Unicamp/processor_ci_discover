@@ -27,9 +27,10 @@ class PortClue:
     port_name: str
     direction: str  # "input", "output", "inout", or "" when absent
     width_text: str | None  # explicit width text when statically visible
-    source_location: str  # "file:line"
+    source_location: str  # "file_path:line"
     source_revision: str
     ambiguous: bool  # True when width is missing or ambiguous
+    module_name: str = ""  # internal: module this port belongs to (for dedup)
 
 
 @dataclass(frozen=True)
@@ -59,25 +60,16 @@ _RE_PORT_DIR = re.compile(
 
 # Width specification in square brackets.  Supports:
 #   [MSB:LSB]  [MSB-LSB]  [WIDTH]  [WIDTH-1:0]  etc.
-# MSB/LSB may be integers, identifiers, or expressions with +/-.
 _RE_WIDTH = re.compile(
     r"\[\s*(\S+)\s*[:\-]\s*(\S+)\s*\]"
 )
 
-# Single-bracket width  [WIDTH]  (no colon/dash separator).
+# Width specification in single brackets [WIDTH].
 _RE_WIDTH_SINGLE = re.compile(
     r"\[\s*(\S+)\s*\]"
 )
 
-# Verilog-2001 style port line:  direction  [width]  port_name  [, ...]
-_RE_PORT2001_DIR = re.compile(
-    r"^\s*(input|output|inout)\b"
-)
-_RE_PORT2001_WIDTH = re.compile(
-    r"\[\s*(\S+)\s*[:\-]\s*(\S+)\s*\]"
-)
-
-# Port mapping  .port_name ( signal )  (Verilog-2001 style).
+# Port mapping  .port_name ( signal )  (Verilog-2001 instance style).
 _RE_PORTMAP = re.compile(
     r"\.(\w+)\s*\("
 )
@@ -96,7 +88,8 @@ def extract_port_clues(
 
     Parses both ANSI C-style and Verilog-2001 style port declarations.
     Only explicitly written port information is extracted; missing or
-    ambiguous widths are flagged.
+    ambiguous widths are flagged.  Module identity is preserved so that
+    ports with the same name in different modules are kept separate.
     """
     if not isinstance(file_path, str) or not file_path:
         raise ValueError("file_path must be a non-empty string")
@@ -109,24 +102,27 @@ def extract_port_clues(
     diagnostics: list[str] = []
 
     try:
-        _extract_ansi_ports(content, ports, diagnostics)
+        _extract_ansi_ports(file_path, content, ports, diagnostics)
     except Exception as exc:
         diagnostics.append(f"ansi port parsing error: {exc}")
 
     try:
-        _extract_port2001_ports(content, ports, diagnostics)
+        _extract_port2001_ports(file_path, content, ports, diagnostics)
     except Exception as exc:
         diagnostics.append(f"port2001 port parsing error: {exc}")
 
-    # Deduplicate by port name (keep first occurrence).
-    seen: set[str] = set()
+    # Deduplicate by (module_name, port_name) to keep separate modules
+    # with the same port name.
+    seen: set[tuple[str, str]] = set()
     unique: list[PortClue] = []
     for p in ports:
-        if p.port_name not in seen:
-            seen.add(p.port_name)
+        key = (p.module_name, p.port_name)
+        if key not in seen:
+            seen.add(key)
             unique.append(p)
 
-    # Fill in the source revision for all extracted clues.
+    # Fill in the source revision for all extracted clues,
+    # stripping internal module_name from the public API.
     unique = [
         PortClue(
             port_name=p.port_name,
@@ -154,7 +150,8 @@ def extract_port_observations(
 ) -> tuple[Observation, ...]:
     """Return provisional *Observation* records derived from port clues.
 
-    One observation per port; the clue_type is ``"port"``.  The value is
+    One observation per port; the clue_type is ``"source"`` so that the
+    consumer in ``build_provisional_clues`` accepts it.  The value is
     ``"<direction>:<port_name>"`` when the direction is known, otherwise
     ``"<port_name>"``.  Ambiguous ports carry status ``"ambiguous"``.
     """
@@ -166,10 +163,10 @@ def extract_port_observations(
         else:
             value = clue.port_name
         origin = "source_declaration"
-        evidence_ref = f"{clue.source_location}"
+        evidence_ref = clue.source_location
         observations.append(
             Observation(
-                clue_type="port",
+                clue_type="source",
                 value=value,
                 origin=origin,
                 evidence_reference=evidence_ref,
@@ -184,6 +181,7 @@ def extract_port_observations(
 # ---------------------------------------------------------------------------
 
 def _extract_ansi_ports(
+    file_path: str,
     content: str,
     ports: list[PortClue],
     diagnostics: list[str],
@@ -191,72 +189,178 @@ def _extract_ansi_ports(
     """Parse ANSI C-style port declarations."""
     lines = content.splitlines()
 
-    # Find the module declaration line.
-    mod_line_idx = _find_module_line(lines)
-    if mod_line_idx is None:
-        return
+    for mod_line_idx, mod_name in _find_all_modules(lines):
+        # Try inline header first: module foo(input a, output b);
+        inline_ports = _parse_inline_header(lines[mod_line_idx], file_path, mod_line_idx + 1)
+        ports.extend(inline_ports)
 
-    # Collect the port list that follows the module declaration.
-    port_lines = _collect_port_lines(lines, mod_line_idx)
+        if inline_ports:
+            # Inline header consumed the port list; skip body parsing.
+            continue
 
-    for idx, raw_line in enumerate(port_lines):
-        line_num = mod_line_idx + 1 + idx + 1  # 1-based
-        _parse_ansi_line(raw_line, line_num, ports)
+        # Collect the port list that follows the module declaration.
+        port_lines = _collect_port_lines(lines, mod_line_idx)
+
+        for idx, raw_line in enumerate(port_lines):
+            line_num = mod_line_idx + 1 + idx + 1  # 1-based
+            parsed = _parse_ansi_line(raw_line, line_num, file_path, mod_name)
+            if parsed:
+                ports.append(parsed)
 
 
 def _extract_port2001_ports(
+    file_path: str,
     content: str,
     ports: list[PortClue],
     diagnostics: list[str],
 ) -> None:
-    """Parse Verilog-2001 style port declarations."""
+    """Parse Verilog-2001 style port declarations (direction+width on
+    separate lines from the name)."""
     lines = content.splitlines()
 
-    mod_line_idx = _find_module_line(lines)
-    if mod_line_idx is None:
-        return
+    for mod_line_idx, mod_name in _find_all_modules(lines):
+        port_lines = _collect_port_lines(lines, mod_line_idx)
 
-    port_lines = _collect_port_lines(lines, mod_line_idx)
+        # First pass: collect direction+width lines.
+        dir_width: dict[int, tuple[str, str | None]] = {}
+        for idx, raw_line in enumerate(port_lines):
+            line_num = mod_line_idx + 1 + idx + 1
+            match = _RE_PORT_DIR.match(raw_line.strip())
+            if match:
+                direction = match.group(1)
+                width_match = _RE_WIDTH.search(raw_line)
+                width_text = width_match.group(0) if width_match else None
+                dir_width[idx] = (direction, width_text)
 
-    # First pass: collect direction+width lines.
-    dir_width: dict[int, tuple[str, str | None]] = {}
-    for idx, raw_line in enumerate(port_lines):
-        line_num = mod_line_idx + 1 + idx + 1
-        match = _RE_PORT2001_DIR.match(raw_line)
-        if match:
-            direction = match.group(1)
-            width_match = _RE_PORT2001_WIDTH.search(raw_line)
-            width_text = (
-                width_match.group(0) if width_match else None
-            )
-            dir_width[idx] = (direction, width_text)
-
-    # Second pass: collect port mapping lines (`.port_name ( ... )`).
-    for idx, raw_line in enumerate(port_lines):
-        map_match = _RE_PORTMAP.search(raw_line)
-        if map_match:
-            port_name = map_match.group(1)
-            direction = dir_width.get(idx, ("", None))[0]
-            width_text = dir_width.get(idx, ("", None))[1]
-            ambiguous = width_text is None
-            ports.append(
-                PortClue(
-                    port_name=port_name,
-                    direction=direction,
-                    width_text=width_text,
-                    source_location=f"file:{mod_line_idx + 1 + idx + 1}",
-                    source_revision="",  # filled by caller
-                    ambiguous=ambiguous,
+        # Second pass: collect port name lines (not instance mappings).
+        for idx, raw_line in enumerate(port_lines):
+            stripped = raw_line.strip()
+            # Skip lines that are port mappings (start with dot).
+            if stripped.startswith("."):
+                continue
+            # Skip lines that are already direction+width.
+            if idx in dir_width:
+                continue
+            # A port name line: just an identifier (possibly with comma).
+            name_match = re.search(r"\b(\w+)\s*(?:,|;|$)", stripped)
+            if name_match:
+                port_name = name_match.group(1)
+                direction = dir_width.get(idx, ("", None))[0]
+                width_text = dir_width.get(idx, ("", None))[1]
+                ambiguous = width_text is None
+                ports.append(
+                    PortClue(
+                        port_name=port_name,
+                        direction=direction,
+                        width_text=width_text,
+                        source_location=f"{file_path}:{mod_line_idx + 1 + idx + 1}",
+                        source_revision="",  # filled by caller
+                        ambiguous=ambiguous,
+                        module_name=mod_name,
+                    )
                 )
-            )
 
 
-def _find_module_line(lines: list[str]) -> int | None:
-    """Return the index of the first ``module <name>`` line, or None."""
+def _find_all_modules(
+    lines: list[str],
+) -> list[tuple[int, str]]:
+    """Return list of (index, module_name) for every module declaration."""
+    results: list[tuple[int, str]] = []
     for i, line in enumerate(lines):
-        if _RE_MODULE.search(line):
-            return i
-    return None
+        match = _RE_MODULE.search(line)
+        if match:
+            results.append((i, match.group(1)))
+    return results
+
+
+def _parse_inline_header(
+    line: str, file_path: str, line_num: int
+) -> list[PortClue]:
+    """Parse ports from an inline ANSI header like:
+    module foo(input [7:0] a, output [7:0] b);
+    Returns list of PortClue or empty list if no inline ports found.
+    """
+    # Check if there's a parenthesized port list on the module line.
+    paren_start = line.find("(")
+    if paren_start == -1:
+        return []
+
+    paren_end = line.find(")", paren_start)
+    if paren_end == -1:
+        return []
+
+    port_list = line[paren_start + 1 : paren_end]
+
+    # Extract module name from the line.
+    mod_match = _RE_MODULE.search(line)
+    mod_name = mod_match.group(1) if mod_match else ""
+
+    ports: list[PortClue] = []
+
+    # Split by comma to get individual port declarations.
+    for part in port_list.split(","):
+        stripped = part.strip()
+        if not stripped:
+            continue
+
+        dir_match = _RE_PORT_DIR.search(stripped)
+        direction = dir_match.group(1) if dir_match else ""
+
+        width_match = _RE_WIDTH.search(stripped)
+        width_text = width_match.group(0) if width_match else None
+
+        # Extract port name: the last identifier on the part.
+        name_match = re.search(r"\b(\w+)\s*$", stripped)
+        port_name = name_match.group(1) if name_match else ""
+
+        if not port_name:
+            continue
+
+        ports.append(
+            PortClue(
+                port_name=port_name,
+                direction=direction,
+                width_text=width_text,
+                source_location=f"{file_path}:{line_num}",
+                source_revision="",  # filled by caller
+                ambiguous=width_text is None,
+                module_name=mod_name,
+            )
+        )
+
+    return ports
+
+
+def _parse_ansi_line(
+    raw_line: str, line_num: int, file_path: str, mod_name: str
+) -> PortClue | None:
+    """Parse a single ANSI-style port line and return PortClue or None."""
+    stripped = raw_line.strip()
+    if not stripped:
+        return None
+
+    dir_match = _RE_PORT_DIR.search(stripped)
+    direction = dir_match.group(1) if dir_match else ""
+
+    width_match = _RE_WIDTH.search(stripped)
+    width_text = width_match.group(0) if width_match else None
+
+    # Extract port name: the last identifier on the line (before comma/semicolon).
+    name_match = re.search(r"\b(\w+)\s*(?:,|;|$)", stripped)
+    port_name = name_match.group(1) if name_match else ""
+
+    if not port_name:
+        return None
+
+    return PortClue(
+        port_name=port_name,
+        direction=direction,
+        width_text=width_text,
+        source_location=f"{file_path}:{line_num}",
+        source_revision="",  # filled by caller
+        ambiguous=width_text is None,
+        module_name=mod_name,
+    )
 
 
 def _collect_port_lines(
@@ -280,36 +384,3 @@ def _collect_port_lines(
                 continue
             port_lines.append(lines[i])
     return port_lines
-
-
-def _parse_ansi_line(
-    raw_line: str, line_num: int, ports: list[PortClue]
-) -> None:
-    """Parse a single ANSI-style port line and append to *ports*."""
-    stripped = raw_line.strip()
-    if not stripped:
-        return
-
-    dir_match = _RE_PORT_DIR.search(stripped)
-    direction = dir_match.group(1) if dir_match else ""
-
-    width_match = _RE_WIDTH.search(stripped)
-    width_text = width_match.group(0) if width_match else None
-
-    # Extract port name: the last identifier on the line (before comma/semicolon).
-    name_match = re.search(r"\b(\w+)\s*(?:,|;|$)", stripped)
-    port_name = name_match.group(1) if name_match else ""
-
-    if not port_name:
-        return
-
-    ports.append(
-        PortClue(
-            port_name=port_name,
-            direction=direction,
-            width_text=width_text,
-            source_location=f"file:{line_num}",
-            source_revision="",  # filled by caller
-            ambiguous=width_text is None,
-        )
-    )
