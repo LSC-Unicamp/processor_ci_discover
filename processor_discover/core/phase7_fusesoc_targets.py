@@ -250,6 +250,9 @@ def _parse_fileset(
     if not isinstance(file_list, list):
         raise _Unsupported(f"fileset {name!r} has no ordered files")
 
+    # Known CAPI 2 file attributes that this adapter handles
+    _KNOWN_FILE_ATTRS = frozenset({"file_type", "vhdl_library", "is_include_file"})
+
     for item in file_list:
         if isinstance(item, str):
             path_str, attributes = item, {}
@@ -259,6 +262,12 @@ def _parse_fileset(
                 attributes = {}
             if not isinstance(attributes, dict):
                 raise _Unsupported("CAPI 2 file attributes must be a mapping")
+            # Fail-closed: reject unknown attributes (e.g. is_include_file must be handled)
+            unknown_attrs = set(attributes) - _KNOWN_FILE_ATTRS
+            if unknown_attrs:
+                raise _Unsupported(
+                    f"unknown file attribute(s) {sorted(unknown_attrs)!r}"
+                )
         else:
             raise _Unsupported("CAPI 2 file entry is unsupported")
 
@@ -269,10 +278,22 @@ def _parse_fileset(
 
         resolved = _safe_path(root, base, path_str)
 
+        # Handle is_include_file: treat as include directory, not a source
+        if attributes.get("is_include_file"):
+            parent = Path(resolved).parent.as_posix()
+            if parent not in includes:
+                includes.append(parent)
+            continue
+
         # Per-file VHDL library metadata (CAPI 2 spec section 4.3.2)
         vhdl_lib = attributes.get("vhdl_library")
         if vhdl_lib is not None and not isinstance(vhdl_lib, str):
             raise _Unsupported("vhdl_library attribute must be a string")
+
+        # Verify source file exists on disk
+        full_path = root / resolved
+        if not full_path.is_file():
+            raise _Unsupported(f"source file does not exist: {resolved!r}")
 
         files.append(FileEntry(
             path=resolved,
@@ -366,10 +387,13 @@ def _parse_target(
     else:
         language = "other"
 
-    # Stage classification
-    if target_id == "synth":
+    # Stage classification: static target selection may produce a stage hint,
+    # but an unexecuted stage cannot be represented as a validated
+    # simulation/synthesis job.  Only assign simulation/synthesis when the
+    # target has sources; otherwise fall back to "other".
+    if sources and target_id == "synth":
         stage = "synthesis"
-    elif target_id == "sim":
+    elif sources and target_id == "sim":
         stage = "simulation"
     else:
         stage = "other"
@@ -485,7 +509,18 @@ def propose_fusesoc_targets(
         proposals: list[TargetProposal] = []
         for tid, cfg in targets_map.items():
             if not isinstance(cfg, dict):
-                # Skip non-mapping entries; they are not valid targets
+                # Non-mapping entries are not valid targets — report as
+                # unsupported rather than silently skipping.
+                proposals.append(TargetProposal(
+                    target_id=tid,
+                    filesets=(),
+                    sources=(),
+                    include_dirs=(),
+                    defines=(),
+                    language="other",
+                    stage="other",
+                    unsupported_features=("non_mapping_target",),
+                ))
                 continue
             try:
                 tp = _parse_target(tid, cfg, filesets_map, root, base,
@@ -532,6 +567,9 @@ def list_fusesoc_targets(
     when the manifest cannot be read.
     """
     root = Path(repo_root).resolve(strict=True)
+    # Validate manifest path does not escape the repository
+    if manifest_path.startswith("..") or "/../" in manifest_path:
+        raise _Unsafe(f"manifest path escapes repository: {manifest_path!r}")
     full = root / manifest_path
     data_text = full.read_text(encoding="utf-8")
     if not data_text.startswith("CAPI=2:\n"):
@@ -549,13 +587,16 @@ def classify_target_status(
     """Return a concise status string for a single target proposal.
 
     Returns ``"supported"`` when the target has sources and no
-    unsupported features, ``"unsupported_<reason>`` when features prevent
-    use, or ``"empty"`` when no sources were extracted.
+    unsupported features, ``"unsupported_<reason>"`` when features prevent
+    use, or ``"empty"`` when no sources were extracted and no unsupported
+    features are present.  Unsupported features always take priority over
+    the empty check so that an unexecuted stage cannot be represented as a
+    successful simulation/synthesis job.
     """
-    if not proposal.sources:
-        return "empty"
     if proposal.unsupported_features:
         return f"unsupported_{'_'.join(proposal.unsupported_features)}"
+    if not proposal.sources:
+        return "empty"
     return "supported"
 
 

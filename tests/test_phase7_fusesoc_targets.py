@@ -199,6 +199,10 @@ def _write_core(tmp_path: Path, name: str, content: str) -> Path:
     (root / "rtl").joinpath("ext.sv").write_text("module ext; endmodule\n")
     (root / "rtl").joinpath("top.vhd").write_text("package top; endpackage\n")
     (root / "rtl").joinpath("alu.vhd").write_text("package alu; endpackage\n")
+    (root / "rtl").joinpath("alu.sv").write_text("module alu_sv; endmodule\n")
+    (root / "rtl").joinpath("a.sv").write_text("module a; endmodule\n")
+    (root / "rtl").joinpath("b.sv").write_text("module b; endmodule\n")
+    (root / "rtl").joinpath("rtl.sv").write_text("module rtl; endmodule\n")
     (root / name).write_text(content)
     return root
 
@@ -617,7 +621,8 @@ targets:
     result = propose_fusesoc_targets(str(root), "bt.core")
     ids = {tp.target_id for tp in result.targets}
     assert "default" in ids
-    assert "broken" not in ids
+    # Non-mapping targets are now reported as unsupported, not skipped
+    assert "broken" in ids
 
 
 # ---------------------------------------------------------------------------
@@ -639,3 +644,192 @@ targets:
     result = propose_fusesoc_targets(str(root), "mfs.core")
     tp = result.targets[0]
     assert "missing fileset" in tp.unsupported_features[0]
+
+
+# ---------------------------------------------------------------------------
+# Tests: 7B.1 — list_fusesoc_targets path escape refusal
+# ---------------------------------------------------------------------------
+
+def test_list_fusesoc_targets_path_escape_refused(tmp_path: Path) -> None:
+    """list_fusesoc_targets must refuse manifest paths that escape the repo."""
+    root = _write_core(tmp_path, "list.core", _MULTI_TARGET_CORE)
+    with pytest.raises(_Unsafe):
+        list_fusesoc_targets(str(root), "../etc/passwd")
+    with pytest.raises(_Unsafe):
+        list_fusesoc_targets(str(root), "foo/../../../etc/passwd")
+
+
+# ---------------------------------------------------------------------------
+# Tests: 7B.3 — missing source file → unusable status
+# ---------------------------------------------------------------------------
+
+def test_missing_source_file_raises_unsupported(tmp_path: Path) -> None:
+    """A manifest referencing a non-existent source file must fail."""
+    core = """CAPI=2:
+name: local:missingsrc:cpu:1.0
+filesets:
+  rtl:
+    file_type: systemVerilogSource
+    files: [rtl/nonexistent.sv]
+targets:
+  default:
+    filesets: [rtl]
+"""
+    root = _write_core(tmp_path, "miss.core", core)
+    # With an explicit target, the missing source raises _Unsupported
+    with pytest.raises(_Unsupported, match="source file does not exist"):
+        propose_fusesoc_targets(str(root), "miss.core", target="default")
+
+
+def test_classify_missing_source_is_unsupported_not_empty(tmp_path: Path) -> None:
+    """A target with unsupported (missing source) must not classify as empty."""
+    tp = TargetProposal(
+        target_id="sim", filesets=(), sources=(),
+        include_dirs=(), defines=(), language="other", stage="other",
+        unsupported_features=("source file does not exist: 'rtl/missing.sv'",),
+    )
+    assert classify_target_status(tp) == "unsupported_source file does not exist: 'rtl/missing.sv'"
+
+
+# ---------------------------------------------------------------------------
+# Tests: 7B.4 — is_include_file handling and unknown attribute rejection
+# ---------------------------------------------------------------------------
+
+def test_is_include_file_treated_as_include_dir(tmp_path: Path) -> None:
+    """Files with is_include_file=true must become include dirs, not sources."""
+    core = """CAPI=2:
+name: local:inclfile:cpu:1.0
+filesets:
+  rtl:
+    file_type: systemVerilogSource
+    files:
+      - rtl/main.sv
+      - rtl/header.h: {is_include_file: true}
+targets:
+  default:
+    filesets: [rtl]
+"""
+    root = _write_core(tmp_path, "incl.core", core)
+    result = propose_fusesoc_targets(str(root), "incl.core")
+    tp = result.targets[0]
+    # Only the .sv file should be a source
+    assert len(tp.sources) == 1
+    assert tp.sources[0].path == "rtl/main.sv"
+    # The include dir from the header should be captured
+    assert "rtl" in tp.include_dirs
+
+
+def test_unknown_file_attribute_rejected(tmp_path: Path) -> None:
+    """Unknown CAPI 2 file attributes must be rejected, not silently ignored."""
+    core = """CAPI=2:
+name: local:unkattr:cpu:1.0
+filesets:
+  rtl:
+    file_type: systemVerilogSource
+    files:
+      - rtl/main.sv: {some_unknown_attr: true}
+targets:
+  default:
+    filesets: [rtl]
+"""
+    root = _write_core(tmp_path, "unk.core", core)
+    # With an explicit target, unknown attributes raise _Unsupported
+    with pytest.raises(_Unsupported, match="unknown file attribute"):
+        propose_fusesoc_targets(str(root), "unk.core", target="default")
+
+
+# ---------------------------------------------------------------------------
+# Tests: 7B.4 — non-mapping target visibility
+# ---------------------------------------------------------------------------
+
+def test_non_mapping_target_reported_unsupported(tmp_path: Path) -> None:
+    """Non-mapping target entries must be reported as unsupported, not skipped."""
+    core = """CAPI=2:
+name: local:badtarget:cpu:1.0
+filesets:
+  rtl:
+    file_type: systemVerilogSource
+    files: [rtl/main.sv]
+targets:
+  default:
+    filesets: [rtl]
+  broken: "not a mapping"
+"""
+    root = _write_core(tmp_path, "bt.core", core)
+    result = propose_fusesoc_targets(str(root), "bt.core")
+    ids = {tp.target_id for tp in result.targets}
+    assert "default" in ids
+    assert "broken" in ids  # Now visible
+    broken = [tp for tp in result.targets if tp.target_id == "broken"][0]
+    assert broken.unsupported_features == ("non_mapping_target",)
+    assert classify_target_status(broken) == "unsupported_non_mapping_target"
+
+
+# ---------------------------------------------------------------------------
+# Tests: 7B.3 — classify_target_status: unsupported before empty
+# ---------------------------------------------------------------------------
+
+def test_classify_unsupported_takes_priority_over_empty() -> None:
+    """Unsupported features must take priority over empty check."""
+    tp = TargetProposal(
+        target_id="sim", filesets=(), sources=(),
+        include_dirs=(), defines=(), language="other", stage="other",
+        unsupported_features=("provider",),
+    )
+    assert classify_target_status(tp) == "unsupported_provider"
+
+
+# ---------------------------------------------------------------------------
+# Tests: 7B.4 — stage hint vs validated stage
+# ---------------------------------------------------------------------------
+
+def test_sim_target_without_sources_gets_other_stage(tmp_path: Path) -> None:
+    """A 'sim' target with no sources must get stage 'other', not 'simulation'."""
+    core = """CAPI=2:
+name: local:stg:cpu:1.0
+filesets:
+  empty:
+    file_type: systemVerilogSource
+    files: []
+targets:
+  sim:
+    filesets: [empty]
+"""
+    root = _write_core(tmp_path, "stg.core", core)
+    result = propose_fusesoc_targets(str(root), "stg.core")
+    tp = result.targets[0]
+    assert tp.target_id == "sim"
+    assert tp.stage == "other"  # No sources → not a validated simulation
+
+
+def test_synth_target_without_sources_gets_other_stage(tmp_path: Path) -> None:
+    """A 'synth' target with no sources must get stage 'other', not 'synthesis'."""
+    core = """CAPI=2:
+name: local:stg:cpu:1.0
+filesets:
+  empty:
+    file_type: verilogSource
+    files: []
+targets:
+  synth:
+    filesets: [empty]
+"""
+    root = _write_core(tmp_path, "stg2.core", core)
+    result = propose_fusesoc_targets(str(root), "stg2.core")
+    tp = result.targets[0]
+    assert tp.target_id == "synth"
+    assert tp.stage == "other"
+
+
+def test_sim_target_with_sources_gets_simulation_stage(tmp_path: Path) -> None:
+    """A 'sim' target with sources correctly gets stage 'simulation'."""
+    root = _write_core(tmp_path, "stg3.core", _MULTI_TARGET_CORE)
+    result = propose_fusesoc_targets(str(root), "stg3.core", target="sim")
+    assert result.targets[0].stage == "simulation"
+
+
+def test_synth_target_with_sources_gets_synthesis_stage(tmp_path: Path) -> None:
+    """A 'synth' target with sources correctly gets stage 'synthesis'."""
+    root = _write_core(tmp_path, "stg4.core", _MULTI_TARGET_CORE)
+    result = propose_fusesoc_targets(str(root), "stg4.core", target="synth")
+    assert result.targets[0].stage == "synthesis"
