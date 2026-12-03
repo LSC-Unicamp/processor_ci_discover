@@ -218,6 +218,7 @@ def _save_report_with_context(
     output_dir: str,
     repo_name: str,
     run_context: "RunContext",
+    canonical_config_path: str | None = None,
 ) -> str:
     """Save the discovery report and hand off the path/data on the context.
 
@@ -344,6 +345,7 @@ def _save_report_with_context(
         report.manifest_selection = run_context.cache.get("manifest_selection")
         report.source_plan = run_context.cache.get("source_plan")
         _attach_dis_proposals(report, run_context)
+        report.canonical_config_path = canonical_config_path
         path = save_discovery_report(report, output_dir, repo_name)
         with open(path, "r", encoding="utf-8") as fh:
             run_context.report_data = _json.load(fh)
@@ -2704,7 +2706,7 @@ def generate_processor_config(
             )
             report.generated_lineage = lineage.to_dict() if lineage else None
             report.stop_reason = run_context.stop_reason
-            _save_report_with_context(report, os.path.join(config_path, "discovery", repo_name), repo_name, run_context)
+            _save_report_with_context(report, os.path.join(config_path, "discovery", repo_name), repo_name, run_context, canonical_config_path=config_file)
         except Exception as exc:
             print(f"[ERROR] Failed to save discovery report: {exc}", file=sys.stderr)
 
@@ -3067,7 +3069,7 @@ def generate_processor_config(
             report.generated_lineage = lineage.to_dict() if lineage else None
             report.stop_reason = run_context.stop_reason
             _reviewed_sbt_report_provenance(report, reviewed_chisel_sbt, invocation_evidence)
-            _save_report_with_context(report, os.path.join(config_path, "discovery", repo_name), repo_name, run_context)
+            _save_report_with_context(report, os.path.join(config_path, "discovery", repo_name), repo_name, run_context, canonical_config_path=config_file)
         except Exception:
             pass
 
@@ -3721,7 +3723,7 @@ def generate_processor_config(
         )
         report.stop_reason = run_context.stop_reason
         report.untried_candidates = run_context.untried_candidates
-        saved_path = _save_report_with_context(report, os.path.join(config_path, "discovery", repo_name), repo_name, run_context)
+        saved_path = _save_report_with_context(report, os.path.join(config_path, "discovery", repo_name), repo_name, run_context, canonical_config_path=config_file)
         print_green(f"[LOG] Discovery report saved to {saved_path}")
     except Exception as e:
         print_yellow(f"[WARN] Could not save discovery report: {e}")

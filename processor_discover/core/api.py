@@ -661,6 +661,8 @@ class DiscoveryReport:
     provenance_records: Optional[List[Dict[str, Any]]] = None
     catalog_proposals: Optional[Dict[str, Any]] = None
     provisional_clues: Optional[List[Dict[str, Any]]] = None
+    field_evidence: Optional[List[Dict[str, Any]]] = None
+    canonical_config_path: Optional[str] = field(default=None, repr=False)
 
     def to_dict(self) -> Dict[str, Any]:
         import json
@@ -698,6 +700,11 @@ class DiscoveryReport:
             "final_status": final_status,
             "source_revision": self.provenance.get("repository_revision") or "unavailable",
             "source_dirty": self.provenance.get("repository_dirty"),
+            "source_pin_reusable": bool(
+                self.provenance.get("repository_dirty") is False
+                and re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", self.provenance.get("repository_revision") or "")
+                and all(digest != "unavailable" for digest in self.provenance.get("source_digests", {}).values())
+            ),
             "core_input_digest": self.core_input_digest,
             "tool_versions": self.provenance.get("tool_versions", {"verilator": "unavailable", "ghdl": "unavailable"}),
             "artifact_references": artifacts,
@@ -722,11 +729,14 @@ class DiscoveryReport:
             "provenance_records": self.provenance_records,
             "catalog_proposals": self.catalog_proposals,
             "provisional_clues": self.provisional_clues,
+            "canonical_config_artifact": None,
             "source_sets": ({
                 "files": [f["path"] for f in self.generated_lineage["generated_files"]],
                 "source_files": [f["path"] for f in self.generated_lineage["authored_sources"]],
             } if self.generated_lineage else None),
         }
+        if self.field_evidence is not None:
+            data["field_evidence"] = self.field_evidence
         temporary_root = re.escape(tempfile.gettempdir().rstrip("/"))
         staged_path = re.compile(
             temporary_root

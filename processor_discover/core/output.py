@@ -286,6 +286,14 @@ def save_discovery_report(
         jsonschema = None  # optional – only needed for validation
 
     data = report.to_dict()
+    if report.successful_candidate is not None and report.canonical_config_path is not None:
+        canonical_path = Path(report.canonical_config_path)
+        if canonical_path.is_symlink() or not canonical_path.is_file():
+            raise ValueError("Could not save discovery report: canonical config file is unavailable")
+        data["canonical_config_artifact"] = {
+            "path": str(canonical_path),
+            "sha256": _compute_sha256(canonical_path),
+        }
     # The report identity is computed before this additive reference is attached.
     handoff = build_handoff_reference(data).to_dict()
     if not verify_handoff_reference(handoff):
