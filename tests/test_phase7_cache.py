@@ -43,6 +43,15 @@ def test_order_define_selection_tool_and_input_content_miss(tmp_path):
     assert not cache_identity(**kwargs).reusable
 
 
+def test_explicit_empty_selection_is_known_default(tmp_path):
+    kwargs = _identity(tmp_path)
+    default = cache_identity(**(kwargs | {"selections": {}}))
+    selected = cache_identity(**kwargs)
+    assert default.reusable
+    assert default.key != selected.key
+    assert not cache_identity(**(kwargs | {"selections": {"mode": "unknown"}})).reusable
+
+
 @pytest.mark.parametrize("change", [
     {"repository_dirty": True}, {"repository_dirty": None},
     {"effective_inputs_status": "unknown"}, {"effective_inputs_status": "unsupported"},

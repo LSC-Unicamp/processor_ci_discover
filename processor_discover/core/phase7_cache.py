@@ -99,9 +99,14 @@ def cache_identity(*, source_root: Path, source_files: Sequence[tuple[str, str]]
         return CacheDecision(None, "actual argv unavailable")
     if not isinstance(selections, Mapping) or not isinstance(tool_versions, Mapping) or not isinstance(environment_policy, Mapping):
         return CacheDecision(None, "identity evidence unavailable")
-    if not all(_known(x) for x in (dict(selections), dict(tool_versions), frontend_version,
+    # An explicit empty selection is a known default choice. Tool and policy
+    # identities still need concrete evidence before any hit is reusable.
+    if not all(_known(x) for x in (dict(tool_versions), frontend_version,
                                    container_version, dict(environment_policy), repository_revision)):
         return CacheDecision(None, "identity evidence unknown")
+    if not all(isinstance(name, str) and _known(name) and _known(value)
+               for name, value in selections.items()):
+        return CacheDecision(None, "selection evidence unknown")
     try:
         sources = _files(source_root, source_files)
         inputs = _files(input_root, input_files) if input_files else []
