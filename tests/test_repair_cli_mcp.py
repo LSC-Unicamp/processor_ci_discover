@@ -26,6 +26,7 @@ def case(tmp_path):
     root.mkdir()
     (root / "rtl").mkdir()
     (root / "rtl" / "top.sv").write_text("module top; endmodule\n")
+    (root / "README.md").write_text("A" * 5000)
     _git("init", "-q", cwd=root)
     _git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "add", ".", cwd=root)
     _git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "pin", cwd=root)
@@ -70,6 +71,7 @@ def test_reads_and_submission(case, capsys):
     assert _call(case, "candidate", capsys, "--candidate-id", CANDIDATE_ID)[1]["invocation_ids"] == [INVOCATION_ID]
     assert _call(case, "invocation", capsys, "--candidate-id", CANDIDATE_ID, "--invocation-id", INVOCATION_ID)[1]["outcome"] == "failure"
     assert "module top" in _call(case, "source", capsys, "--path", "rtl/top.sv")[1]["text"]
+    assert len(_call(case, "source", capsys, "--path", "README.md")[1]["text"]) == 5000
     assert _call(case, "validate", capsys, "--proposal", str(proposal))[1]["status"] == "valid"
     assert _call(case, "propose", capsys, "--proposal", str(proposal))[1]["status"] == "accepted"
     assert _call(case, "result", capsys, "--proposal", str(proposal))[1]["status"] == "pending_runner_integration"

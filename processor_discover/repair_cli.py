@@ -217,7 +217,10 @@ def main(argv: list[str] | None = None) -> int:
             # Other repository files may be inspected, but only inside the pinned checkout.
             if expected is not None and digest != expected:
                 raise RepairInputError("source file changed since report")
-            _reply({"path": path, "sha256": digest, "text": _visible(data.decode("utf-8"))})
+            source_text = data.decode("utf-8")
+            if _FORBIDDEN.search(source_text):
+                source_text = "[redacted]"
+            _reply({"path": path, "sha256": digest, "text": source_text})
         elif args.operation in ("propose", "validate", "result"):
             if not args.proposal:
                 raise RepairInputError("proposal path required")
