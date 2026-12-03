@@ -178,12 +178,15 @@ def _run_variant_batch(args: argparse.Namespace) -> int:
     from processor_discover.core.api import RunContext
     from processor_discover.core.config_generator import generate_processor_config
     from processor_discover.core.phase7_variants import (
-        parse_variant_request, publish_variant, select_variant_candidate, variant_id,
+        parse_assembled_sweep_request, parse_variant_request, publish_variant,
+        select_variant_candidate, variant_id,
     )
 
     try:
         raw = json.loads(Path(args.variant_request).read_text(encoding="utf-8"))
-        request = parse_variant_request(raw, max_variants=args.max_variants or 1)
+        request = (parse_assembled_sweep_request(raw, max_variants=args.max_variants or 1)
+                   if isinstance(raw, dict) and "sweep" in raw else
+                   parse_variant_request(raw, max_variants=args.max_variants or 1))
     except (OSError, ValueError, TypeError) as exc:
         print(f"[ERROR] invalid variant request: {exc}", file=sys.stderr)
         print(json.dumps({"status": "input_error", "variants": [], "untried": []}))
@@ -250,7 +253,10 @@ def _run_variant_batch(args: argparse.Namespace) -> int:
                                  else STATUS_TOOL_FAILURE if any(e["status"] == STATUS_TOOL_FAILURE for e in entries)
                                  else STATUS_BLOCKED if any(e["status"] == STATUS_BLOCKED for e in entries)
                                  else STATUS_NO_SUCCESS),
-                      "variants": entries, "untried": untried}, indent=2, ensure_ascii=False))
+                      "variants": entries, "untried": untried,
+                      **({"duplicate_indices": list(request.duplicate_indices)}
+                         if isinstance(raw, dict) and "sweep" in raw else {})},
+                     indent=2, ensure_ascii=False))
     if all(e["status"] == STATUS_VALIDATED for e in entries):
         return EXIT_SUCCESS
     if any(e["status"] == STATUS_VALIDATED for e in entries):
@@ -425,7 +431,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--variant-request", type=str, default=None, metavar="FILE",
-        help="Versioned ordered variant request (requires --output-mode json)",
+        help="Versioned ordered variant or authored sweep request (requires --output-mode json)",
     )
     parser.add_argument(
         "--max-variants", type=_positive_integer, default=None, metavar="N",

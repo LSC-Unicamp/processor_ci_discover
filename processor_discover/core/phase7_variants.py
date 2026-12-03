@@ -87,6 +87,39 @@ def variant_id(choice: Mapping[str, Any]) -> str:
 class VariantRequest:
     variants: tuple[dict[str, Any], ...]
     untried: tuple[dict[str, Any], ...]
+    duplicate_indices: tuple[int, ...] = ()
+
+
+def parse_assembled_sweep_request(raw: Mapping[str, Any], *, max_variants: int = 1) -> VariantRequest:
+    """Plan authored selections before any discovery work, then use 7A variants."""
+    if not isinstance(raw, Mapping) or set(raw) != {"schema_version", "sweep"}:
+        raise ValueError("sweep request requires exactly schema_version and sweep")
+    if raw["schema_version"] != "1.0":
+        raise ValueError("unsupported sweep request schema_version")
+    sweep = raw["sweep"]
+    fields = {"family", "catalog", "top_module", "top_file", "dependency_target", "selections"}
+    if not isinstance(sweep, dict) or set(sweep) - fields or not fields.difference({"top_file", "dependency_target"}) <= set(sweep):
+        raise ValueError("sweep requires family, catalog, top_module and selections")
+    for key in ("family", "top_module", "top_file", "dependency_target"):
+        if key in sweep and (not isinstance(sweep[key], str) or not sweep[key].strip()):
+            raise ValueError(f"sweep {key} must be nonempty text")
+    if not isinstance(sweep["catalog"], dict):
+        raise ValueError("sweep catalog must be an object")
+    # The accepted planner validates every entry, including entries beyond
+    # the cap, and rejects unsupported/conflicting bindings before tools run.
+    from .phase7_parameter_sweeps import plan_parameter_sweep
+
+    plan = plan_parameter_sweep(
+        sweep["selections"], family=sweep["family"], catalog=sweep["catalog"],
+        original_top=sweep["top_module"], max_attempts=max_variants,
+    )
+    selectors = {key: sweep[key] for key in ("top_file", "dependency_target") if key in sweep}
+    choices = [{**item.variant, **selectors} for item in (*plan.scheduled, *plan.untried)]
+    # Validate 7A selectors and identities as well, without imposing a second
+    # cap or rejecting planner-deduplicated entries.
+    request = parse_variant_request({"schema_version": "1.0", "variants": choices},
+                                    max_variants=max_variants)
+    return VariantRequest(request.variants, request.untried, plan.duplicate_indices)
 
 
 def select_variant_candidate(choice: Mapping[str, Any], candidates: list[CandidateResult]) -> CandidateResult:
