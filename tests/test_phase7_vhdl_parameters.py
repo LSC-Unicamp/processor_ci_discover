@@ -1,0 +1,351 @@
+"""Focused tests for the VHDL generic declaration extractor.
+
+Covers:
+  * Ordinary integer / boolean generics with known defaults
+  * Missing defaults (no default → known, no default value)
+  * Entity identity — multiple entities in one file, same generic name
+  * Unsupported complex syntax (ranges, arrays, composite types)
+  * Unknown defaults (identifier references)
+  * Interface contract (to_dict, accessor helpers)
+"""
+
+import pytest
+
+from processor_discover.core.phase7_vhdl_parameters import (
+    DISPOSITION_KNOWN,
+    DISPOSITION_UNKNOWN,
+    DISPOSITION_UNSUPPORTED,
+    EntityGenerics,
+    GenericDeclaration,
+    VhdlGenericExtraction,
+    extract_vhdl_generics,
+    get_generics_for_entity,
+    get_known_defaults,
+)
+
+
+# ── fixtures ─────────────────────────────────────────────────────────
+
+_SIMPLE_ENTITY = """
+entity CpuCore is
+  generic (
+    WIDTH   : integer := 8;
+    ENABLE  : boolean := true;
+    NAME    : string  := "cpu";
+    DELAY   : time;
+    FLAG    : bit
+  );
+  port (
+    clk : in  std_logic;
+    rst : in  std_logic
+  );
+end entity CpuCore;
+"""
+
+_MULTI_ENTITY_SAME_NAME = """
+entity CpuCore is
+  generic (
+    WIDTH : integer := 8;
+    MODE  : boolean := false
+  );
+end entity CpuCore;
+
+architecture rtl of CpuCore is
+begin
+end architecture rtl;
+
+entity CpuCore is
+  generic (
+    WIDTH : integer := 16;
+    FLAGS : bit_vector := "00"
+  );
+end entity CpuCore;
+
+architecture rtl2 of CpuCore is
+begin
+end architecture rtl2;
+"""
+
+_COMPLEX_UNSUPPORTED = """
+entity Complex is
+  generic (
+    RANGE_VAL : natural range 0 to 255 := 128;
+    ARRAY_T   : array (0 to 7) of std_logic := (others => '0');
+    SIMPLE    : integer := 42
+  );
+end entity Complex;
+"""
+
+_IDENTIFIER_DEFAULT = """
+entity IdDefault is
+  generic (
+    VAL : integer := DEFAULT_VAL;
+    COUNT : positive := 1
+  );
+end entity IdDefault;
+"""
+
+_EMPTY_ENTITY = """
+entity Empty is
+end entity Empty;
+"""
+
+# ── tests ────────────────────────────────────────────────────────────
+
+class TestSimpleEntity:
+    """Ordinary integer / boolean generics with known defaults."""
+
+    def test_extract_single_entity(self, tmp_path):
+        f = tmp_path / "simple.vhd"
+        f.write_text(_SIMPLE_ENTITY)
+        result = extract_vhdl_generics([f])
+        assert len(result.entities) == 1
+        assert result.entities[0].entity_name == "CpuCore"
+
+    def test_integer_generic_with_default(self, tmp_path):
+        f = tmp_path / "simple.vhd"
+        f.write_text(_SIMPLE_ENTITY)
+        result = extract_vhdl_generics([f])
+        width = result.entities[0].generics[0]
+        assert width.generic_name == "WIDTH"
+        assert width.written_type == "integer"
+        assert width.default_text == "8"
+        assert width.disposition == DISPOSITION_KNOWN
+        assert width.default_status == DISPOSITION_KNOWN
+
+    def test_boolean_generic_with_default(self, tmp_path):
+        f = tmp_path / "simple.vhd"
+        f.write_text(_SIMPLE_ENTITY)
+        result = extract_vhdl_generics([f])
+        enable = result.entities[0].generics[1]
+        assert enable.generic_name == "ENABLE"
+        assert enable.written_type == "boolean"
+        assert enable.default_text == "true"
+        assert enable.disposition == DISPOSITION_KNOWN
+
+    def test_string_generic_with_default(self, tmp_path):
+        f = tmp_path / "simple.vhd"
+        f.write_text(_SIMPLE_ENTITY)
+        result = extract_vhdl_generics([f])
+        name = result.entities[0].generics[2]
+        assert name.generic_name == "NAME"
+        assert name.written_type == "string"
+        assert name.default_text == '"cpu"'
+        assert name.disposition == DISPOSITION_KNOWN
+
+    def test_generic_without_default(self, tmp_path):
+        f = tmp_path / "simple.vhd"
+        f.write_text(_SIMPLE_ENTITY)
+        result = extract_vhdl_generics([f])
+        delay = result.entities[0].generics[3]
+        assert delay.generic_name == "DELAY"
+        assert delay.default_text is None
+        assert delay.disposition == DISPOSITION_KNOWN
+
+    def test_bit_generic_without_default(self, tmp_path):
+        f = tmp_path / "simple.vhd"
+        f.write_text(_SIMPLE_ENTITY)
+        result = extract_vhdl_generics([f])
+        flag = result.entities[0].generics[4]
+        assert flag.generic_name == "FLAG"
+        assert flag.written_type == "bit"
+        assert flag.default_text is None
+        assert flag.disposition == DISPOSITION_KNOWN
+
+    def test_declared_order_preserved(self, tmp_path):
+        f = tmp_path / "simple.vhd"
+        f.write_text(_SIMPLE_ENTITY)
+        result = extract_vhdl_generics([f])
+        names = [g.generic_name for g in result.entities[0].generics]
+        assert names == ["WIDTH", "ENABLE", "NAME", "DELAY", "FLAG"]
+
+    def test_source_file_and_line_numbers(self, tmp_path):
+        f = tmp_path / "simple.vhd"
+        f.write_text(_SIMPLE_ENTITY)
+        result = extract_vhdl_generics([f])
+        width = result.entities[0].generics[0]
+        assert width.source_file == str(f.resolve())
+        assert width.line_number >= 1  # line numbers are 1-based
+
+
+class TestEntityIdentity:
+    """Multiple entities with the same generic name."""
+
+    def test_two_entities_same_name_different_defaults(self, tmp_path):
+        f = tmp_path / "multi.vhd"
+        f.write_text(_MULTI_ENTITY_SAME_NAME)
+        result = extract_vhdl_generics([f])
+        assert len(result.entities) == 2
+        assert result.entities[0].entity_name == "CpuCore"
+        assert result.entities[1].entity_name == "CpuCore"
+        # Same file, but different start lines distinguish them
+        assert result.entities[0].entity_start_line != result.entities[1].entity_start_line
+
+    def test_two_entities_have_correct_generics(self, tmp_path):
+        f = tmp_path / "multi.vhd"
+        f.write_text(_MULTI_ENTITY_SAME_NAME)
+        result = extract_vhdl_generics([f])
+        # First entity: WIDTH + MODE
+        assert len(result.entities[0].generics) == 2
+        assert result.entities[0].generics[0].generic_name == "WIDTH"
+        assert result.entities[0].generics[0].default_text == "8"
+        assert result.entities[0].generics[1].generic_name == "MODE"
+        # Second entity: WIDTH + FLAGS
+        assert len(result.entities[1].generics) == 2
+        assert result.entities[1].generics[0].generic_name == "WIDTH"
+        assert result.entities[1].generics[0].default_text == "16"
+        assert result.entities[1].generics[1].generic_name == "FLAGS"
+
+    def test_multiple_entities_same_generic_name_in_different_files(
+        self, tmp_path
+    ):
+        f1 = tmp_path / "a.vhd"
+        f1.write_text(_SIMPLE_ENTITY)
+        f2 = tmp_path / "b.vhd"
+        f2.write_text(_SIMPLE_ENTITY)
+        result = extract_vhdl_generics([f1, f2])
+        assert len(result.entities) == 2
+        names = [e.entity_name for e in result.entities]
+        assert names == ["CpuCore", "CpuCore"]
+
+
+class TestUnsupportedComplexSyntax:
+    """Ranges, arrays, and other unsupported constructs."""
+
+    def test_range_type_is_unsupported(self, tmp_path):
+        f = tmp_path / "complex.vhd"
+        f.write_text(_COMPLEX_UNSUPPORTED)
+        result = extract_vhdl_generics([f])
+        range_val = result.entities[0].generics[0]
+        assert range_val.generic_name == "RANGE_VAL"
+        assert range_val.disposition == DISPOSITION_UNSUPPORTED
+        assert range_val.default_status == DISPOSITION_UNSUPPORTED
+
+    def test_array_type_is_unsupported(self, tmp_path):
+        f = tmp_path / "complex.vhd"
+        f.write_text(_COMPLEX_UNSUPPORTED)
+        result = extract_vhdl_generics([f])
+        array_t = result.entities[0].generics[1]
+        assert array_t.generic_name == "ARRAY_T"
+        assert array_t.disposition == DISPOSITION_UNSUPPORTED
+
+    def test_simple_still_extracted_among_unsupported(self, tmp_path):
+        f = tmp_path / "complex.vhd"
+        f.write_text(_COMPLEX_UNSUPPORTED)
+        result = extract_vhdl_generics([f])
+        simple = result.entities[0].generics[2]
+        assert simple.generic_name == "SIMPLE"
+        assert simple.written_type == "integer"
+        assert simple.default_text == "42"
+        assert simple.disposition == DISPOSITION_KNOWN
+
+
+class TestUnknownDefaults:
+    """Identifier references that cannot be resolved statically."""
+
+    def test_identifier_default_is_unknown(self, tmp_path):
+        f = tmp_path / "iddef.vhd"
+        f.write_text(_IDENTIFIER_DEFAULT)
+        result = extract_vhdl_generics([f])
+        val = result.entities[0].generics[0]
+        assert val.generic_name == "VAL"
+        assert val.default_text == "DEFAULT_VAL"
+        assert val.disposition == DISPOSITION_UNKNOWN
+        assert val.default_status == DISPOSITION_UNKNOWN
+
+    def test_numeric_default_stays_known(self, tmp_path):
+        f = tmp_path / "iddef.vhd"
+        f.write_text(_IDENTIFIER_DEFAULT)
+        result = extract_vhdl_generics([f])
+        count = result.entities[0].generics[1]
+        assert count.generic_name == "COUNT"
+        assert count.default_text == "1"
+        assert count.disposition == DISPOSITION_KNOWN
+
+
+class TestEmptyEntity:
+    """Entities with no generic clause."""
+
+    def test_entity_without_generics(self, tmp_path):
+        f = tmp_path / "empty.vhd"
+        f.write_text(_EMPTY_ENTITY)
+        result = extract_vhdl_generics([f])
+        assert len(result.entities) == 0
+
+
+class TestInterfaceContract:
+    """to_dict, accessor helpers, and data-class immutability."""
+
+    def test_generic_declaration_to_dict(self, tmp_path):
+        f = tmp_path / "simple.vhd"
+        f.write_text(_SIMPLE_ENTITY)
+        result = extract_vhdl_generics([f])
+        d = result.entities[0].generics[0].to_dict()
+        assert isinstance(d, dict)
+        assert d["generic_name"] == "WIDTH"
+        assert d["disposition"] == DISPOSITION_KNOWN
+        assert d["default_text"] == "8"
+        assert "source_file" in d
+        assert "line_number" in d
+
+    def test_entity_generics_to_dict(self, tmp_path):
+        f = tmp_path / "simple.vhd"
+        f.write_text(_SIMPLE_ENTITY)
+        result = extract_vhdl_generics([f])
+        d = result.entities[0].to_dict()
+        assert isinstance(d, dict)
+        assert d["entity_name"] == "CpuCore"
+        assert len(d["generics"]) == 5
+        assert isinstance(d["generics"], list)
+
+    def test_extraction_to_dict(self, tmp_path):
+        f = tmp_path / "simple.vhd"
+        f.write_text(_SIMPLE_ENTITY)
+        result = extract_vhdl_generics([f])
+        d = result.to_dict()
+        assert isinstance(d, dict)
+        assert "entities" in d
+        assert len(d["entities"]) == 1
+
+    def test_get_generics_for_entity_not_found(self, tmp_path):
+        f = tmp_path / "simple.vhd"
+        f.write_text(_SIMPLE_ENTITY)
+        result = extract_vhdl_generics([f])
+        g = get_generics_for_entity(result, "NonExistent")
+        assert g == ()
+
+    def test_get_known_defaults(self, tmp_path):
+        f = tmp_path / "simple.vhd"
+        f.write_text(_SIMPLE_ENTITY)
+        result = extract_vhdl_generics([f])
+        defaults = get_known_defaults(result)
+        assert defaults["WIDTH"] == "8"
+        assert defaults["ENABLE"] == "true"
+        assert defaults["NAME"] == '"cpu"'
+        assert "DELAY" not in defaults  # no default value
+        assert "FLAG" not in defaults
+
+    def test_get_known_defaults_skips_unsupported(self, tmp_path):
+        f = tmp_path / "complex.vhd"
+        f.write_text(_COMPLEX_UNSUPPORTED)
+        result = extract_vhdl_generics([f])
+        defaults = get_known_defaults(result)
+        assert "RANGE_VAL" not in defaults
+        assert "ARRAY_T" not in defaults
+        assert defaults["SIMPLE"] == "42"
+
+    def test_dataclass_is_frozen(self):
+        g = GenericDeclaration(
+            entity_name="Test",
+            generic_name="X",
+            written_type="integer",
+            default_text="1",
+            default_status=DISPOSITION_KNOWN,
+            source_file="test.vhd",
+            line_number=1,
+            disposition=DISPOSITION_KNOWN,
+            confidence="high",
+            entity_start_line=1,
+        )
+        with pytest.raises(Exception):
+            g.generic_name = "changed"  # type: ignore[misc]
