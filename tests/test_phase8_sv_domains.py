@@ -54,10 +54,9 @@ class TestHelperFunctions:
         assert _is_range_type("bit") is False
 
     def test_adjacent_window(self):
-        assert _adjacent_window(5) == (4, 5, 6)
-        # value=0: window is [-1, 0, 1] -> negatives filtered -> (0, 1)
-        assert _adjacent_window(0) == (0, 1)
-        assert _adjacent_window(100) == (99, 100, 101)
+        assert _adjacent_window(5) == (5, 4, 6)
+        assert _adjacent_window(0) == (0, -1, 1)
+        assert _adjacent_window(100) == (100, 99, 101)
 
     def test_source_sha256_whole_file(self, tmp_path):
         """source_sha256 must hash the whole file bytes, not just one line."""
@@ -191,9 +190,9 @@ def test_integer_parameter_domain(tmp_path):
     assert len(result.evidence) == 1
     ev = result.evidence[0]
     assert ev.value_type == "int"
-    assert ev.domain_kind == "declared"
+    assert ev.domain_kind == "trial_window"
     assert ev.disposition == "searchable"
-    assert 32 in ev.candidates
+    assert ev.candidates == (32, 31, 33)
     assert ev.seed == 32
     assert ev.binding == {"kind": "verilog_top_param", "target": "WIDTH", "top_name": "mytop"}
     # No false packed-width bounds
@@ -227,6 +226,8 @@ def test_packed_width_no_bounds(tmp_path):
         assert ev.range_min is None, f"{name}: range_min must be None"
         assert ev.range_max is None, f"{name}: range_max must be None"
         assert ev.range_step is None, f"{name}: range_step must be None"
+    assert by_name["FLAGS"].disposition == "unknown"
+    assert by_name["FLAGS"].candidates == ()
 
 
 # ---------------------------------------------------------------------------
@@ -250,6 +251,9 @@ def test_same_name_two_modules(tmp_path):
     for ev in result.evidence:
         assert ev.value_type == "bool"
         assert ev.candidates == (False, True)
+        assert ev.disposition == "unknown"
+        assert ev.binding is None
+        assert ev.to_dict()["disposition"] == "unknown"
 
     # Filter by top_name: only mod_a
     result_a = infer_sv_domain_evidence(
@@ -299,6 +303,8 @@ def test_unsupported_expression(tmp_path):
         assert by_name[name].value_type == "unknown"
         assert by_name[name].disposition == "unknown"
         assert by_name[name].reason is not None
+        assert by_name[name].candidates == ()
+        by_name[name].to_dict()
 
 
 # ---------------------------------------------------------------------------
@@ -362,6 +368,24 @@ def test_source_order_unique_per_file(tmp_path):
     )
 
 
+def test_source_order_includes_empty_selected_files(tmp_path):
+    (tmp_path / "empty.sv").write_text("module empty(); endmodule\n", encoding="utf-8")
+    (tmp_path / "a.sv").write_text(
+        "module cpu #(parameter int WIDTH = 32)(); endmodule\n", encoding="utf-8"
+    )
+    result = infer_sv_domain_evidence(
+        ["empty.sv", "a.sv", "empty.sv"],
+        repo_root=str(tmp_path), top_name="cpu", family="cpu",
+    )
+    assert result.source_order == (str(tmp_path / "empty.sv"), str(tmp_path / "a.sv"))
+    assert len(result.evidence) == 1
+    ev = result.evidence[0]
+    assert (ev.family, ev.domain_kind, ev.candidates, ev.seed) == (
+        "cpu", "trial_window", (32, 31, 33), 32,
+    )
+    assert ev.to_dict()["binding"]["top_name"] == "cpu"
+
+
 # ---------------------------------------------------------------------------
 # Family argument
 # ---------------------------------------------------------------------------
@@ -414,3 +438,25 @@ def test_source_sha256_missing_source_none(tmp_path):
     assert len(result.evidence) == 1
     assert result.evidence[0].source_sha256 is None
     assert result.evidence[0].disposition == "unknown"
+    assert result.evidence[0].binding is None
+    assert result.evidence[0].candidates == ()
+    assert result.evidence[0].to_dict()["reason"]
+
+
+def test_missing_source_with_top_remains_unknown(tmp_path):
+    result = infer_sv_domain_evidence(
+        ["missing.sv"], repo_root=str(tmp_path), top_name="cpu", family="cpu"
+    )
+    assert result.source_order == (str(tmp_path / "missing.sv"),)
+    assert len(result.evidence) == 1
+    assert result.evidence[0].disposition == "unknown"
+    assert result.evidence[0].binding is None
+    result.evidence[0].to_dict()
+
+
+def test_path_escape_rejected(tmp_path):
+    outside = tmp_path.parent / "outside.sv"
+    with pytest.raises(ValueError, match="escapes repo_root"):
+        infer_sv_domain_evidence(
+            [str(outside)], repo_root=str(tmp_path), top_name="cpu", family="cpu"
+        )

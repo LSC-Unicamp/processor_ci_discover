@@ -89,6 +89,8 @@ def _source_sha256(repo_root: str | None, file_path: str) -> str | None:
     try:
         root = Path(repo_root).resolve() if repo_root else None
         path = (root / file_path).resolve() if root else Path(file_path).resolve()
+        if root is not None and not path.is_relative_to(root):
+            return None
         return hashlib.sha256(path.read_bytes()).hexdigest()
     except (OSError, UnicodeError):
         pass
@@ -96,11 +98,15 @@ def _source_sha256(repo_root: str | None, file_path: str) -> str | None:
 
 
 def _adjacent_window(value: int, window_size: int = 3) -> tuple[int, ...]:
-    """Return a small window centred on *value*."""
-    half = window_size // 2
-    return tuple(sorted(set(
-        v for v in range(value - half, value + half + 1) if v >= 0
-    )))
+    """Return the source seed first, then nearby trial values."""
+    values = [value]
+    distance = 1
+    while len(values) < window_size:
+        for neighbor in (value - distance, value + distance):
+            if len(values) < window_size:
+                values.append(neighbor)
+        distance += 1
+    return tuple(values)
 
 
 # ---------------------------------------------------------------------------
@@ -123,7 +129,7 @@ def _filter_for_top(
     preserving Phase 7 source order."""
     return [
         d for d in ledger.declarations
-        if d.module_name == top_name
+        if d.module_name == top_name or d.disposition == "unavailable"
     ]
 
 
@@ -153,9 +159,11 @@ def _infer_value_type(decl: ParameterDeclaration) -> tuple[str, str | None]:
     default = decl.default
     type_text = decl.type_text
 
+    if decl.disposition != "known":
+        return "unknown", f"source declaration {decl.disposition}: {default or 'no supported default'}"
+
     # --- bool inference ---
     if _is_bool_type(type_text) and default is not None and _is_single_bit_literal(default):
-        bool_val = default == "1" or default == "'b1" or default == "1"
         return "bool", None
 
     # --- integer inference ---
@@ -165,22 +173,16 @@ def _infer_value_type(decl: ParameterDeclaration) -> tuple[str, str | None]:
         # Skip hex/binary literals that are clearly not simple ints
         if re.fullmatch(r"-?\d+", cleaned):
             try:
-                int_val = int(cleaned)
+                int(cleaned)
                 return "int", None
             except ValueError:
                 pass
 
-    # --- range type ---
+    # A packed width limits representation, not legal parameter values.
     if _is_range_type(type_text):
-        return "range", None
+        return "unknown", "packed width does not establish a value domain"
 
     # --- unsupported / unknown ---
-    if default is not None and decl.disposition == "unsupported":
-        return "unknown", f"unsupported expression: {default}"
-    if default is not None and decl.disposition == "ambiguous":
-        return "unknown", f"ambiguous identifier: {default}"
-    if default is None and decl.disposition == "unknown":
-        return "unknown", "no default value provided"
     if default is not None:
         return "unknown", f"unrecognised default: {default}"
     return "unknown", "unrecognised type"
@@ -264,7 +266,8 @@ def infer_sv_domain_evidence(
     if not family:
         raise ValueError("family must be a non-empty string")
 
-    ledger = extract_sv_parameters(source_files, repo_root=repo_root)
+    selected_files = tuple(source_files)
+    ledger = extract_sv_parameters(selected_files, repo_root=repo_root)
 
     # Fail closed on duplicate top declarations across files.
     if top_name is not None:
@@ -273,10 +276,14 @@ def infer_sv_domain_evidence(
     # Honor selected-source order: preserve unique files in order.
     seen: set[str] = set()
     effective_order: list[str] = []
-    for d in ledger.declarations:
-        if d.file_path not in seen:
-            seen.add(d.file_path)
-            effective_order.append(d.file_path)
+    root = Path(repo_root).resolve() if repo_root is not None else None
+    for file_path in selected_files:
+        path = Path(file_path)
+        path = (root / path).resolve() if root is not None else path.resolve()
+        path_text = str(path)
+        if path_text not in seen:
+            seen.add(path_text)
+            effective_order.append(path_text)
     effective_order = tuple(effective_order)
 
     declarations: list[ParameterDeclaration]
@@ -289,31 +296,34 @@ def infer_sv_domain_evidence(
 
     for decl in declarations:
         value_type, reason = _infer_value_type(decl)
+        unavailable = decl.disposition == "unavailable"
 
         # Build evidence_ref from source location
         evidence_ref = f"{decl.file_path}:{decl.line_no}"
 
         # Build candidates
-        candidates = _build_candidates(value_type, decl.default, decl.type_text)
+        candidates = () if unavailable else _build_candidates(value_type, decl.default, decl.type_text)
 
         # Build range bounds
         range_min, range_max, range_step = _build_range_bounds(value_type, decl.type_text)
 
         # Build binding with exact selected top name
         binding: Mapping[str, object] | None = None
-        if top_name is not None:
+        if top_name is not None and decl.module_name == top_name and not unavailable:
             binding = {"kind": "verilog_top_param", "target": decl.name, "top_name": top_name}
 
         # Determine disposition
-        if value_type in ("bool", "int", "range"):
+        if value_type in ("bool", "int", "range") and binding is not None:
             disposition = "searchable"
         else:
             disposition = "unknown"
             if reason is None:
-                reason = "unrecognised type"
+                reason = "selected top and binding required for search"
 
         # Determine domain_kind
-        if decl.disposition == "known":
+        if decl.disposition == "known" and value_type == "int" and candidates:
+            domain_kind = "trial_window"
+        elif decl.disposition == "known" and value_type == "bool":
             domain_kind = "declared"
         elif decl.disposition == "unsupported":
             domain_kind = "unknown"
@@ -325,7 +335,7 @@ def infer_sv_domain_evidence(
         # Seed: source-derived default is a trial seed only
         seed: object | None = None
         seed_evidence_ref: str | None = None
-        if decl.default is not None and decl.disposition == "known":
+        if decl.default is not None and decl.disposition == "known" and value_type != "unknown":
             seed_evidence_ref = evidence_ref
             if value_type == "bool":
                 seed = decl.default == "1" or decl.default == "'b1"
@@ -337,10 +347,17 @@ def infer_sv_domain_evidence(
                     seed = decl.default
 
         source_sha = _source_sha256(repo_root, decl.file_path)
+        if source_sha is None:
+            disposition = "unknown"
+            binding = None
+            candidates = ()
+            seed = None
+            seed_evidence_ref = None
+            reason = "source unavailable for whole-file digest"
 
         evidence = DomainEvidence(
             family=family,
-            name=decl.name,
+            name=decl.name or f"<unavailable:{Path(decl.file_path).name}>",
             value_type=value_type,
             domain_kind=domain_kind,
             disposition=disposition,
