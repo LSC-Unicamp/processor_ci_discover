@@ -9,6 +9,7 @@ import hashlib
 import os
 import re
 import shutil
+import stat
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +29,10 @@ EVIDENCE = ("README.md", "tools/Makefile", "configs/veer.config", "tools/JSON.pm
             "tools/picmap", "tools/unrollforverilator")
 MAX_SOURCE_BYTES = 64 * 1024 * 1024
 MAX_ARTIFACT_BYTES = 4 * 1024 * 1024
+# Hard cap on parent_source_digests: at most 256 entries, total bytes bounded by MAX_SOURCE_BYTES.
+MAX_PARENT_DIGESTS = 256
+_SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+_SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 
 
 @dataclass(frozen=True)
@@ -91,17 +96,123 @@ def _selected_source(source_root: Path) -> tuple[dict[str, str], dict[str, bytes
     return ({name: hashlib.sha256(data).hexdigest() for name, data in payloads.items()}, payloads)
 
 
+def _verify_parent_source_digests(
+    parent_source_digests: Mapping[str, str], source_root: Path,
+) -> dict[str, str]:
+    """Validate each parent digest entry against the actual file on disk.
+
+    Requirements:
+    * ``parent_source_digests`` is a non-empty mapping of clean repo-relative paths
+      to lowercase hex SHA-256 digests.
+    * Each path must refer to a regular file (no symlinks, no directories).
+    * Each path must be under ``source_root`` (containment check).
+    * Total byte count of all parent files must not exceed ``MAX_SOURCE_BYTES``.
+    * Each file's SHA-256 must match the supplied digest exactly.
+
+    Returns a canonicalised dict (sorted keys) suitable for ``compute_input_digest``.
+    """
+    if not isinstance(parent_source_digests, dict):
+        raise ValueError("parent_source_digests must be a mapping")
+    if len(parent_source_digests) == 0:
+        raise ValueError("parent_source_digests must be nonempty")
+    if len(parent_source_digests) > MAX_PARENT_DIGESTS:
+        raise ValueError(
+            f"parent_source_digests entry count {len(parent_source_digests)} "
+            f"exceeds cap {MAX_PARENT_DIGESTS}"
+        )
+
+    verified: dict[str, str] = {}
+    total_bytes = 0
+
+    for path_str, expected_digest in parent_source_digests.items():
+        # Validate digest format
+        if not isinstance(expected_digest, str) or not _SHA256_HEX.fullmatch(expected_digest):
+            raise ValueError(f"parent_source_digests[{path_str!r}] has invalid digest")
+
+        # Validate path is clean and relative
+        if not isinstance(path_str, str) or not path_str:
+            raise ValueError("parent_source_digests key must be a non-empty string")
+        if path_str.startswith("/") or "\\" in path_str:
+            raise ValueError(f"parent_source_digests path {path_str!r} escapes root")
+        parts = path_str.split("/")
+        if any(p in ("", ".", "..") for p in parts):
+            raise ValueError(f"parent_source_digests path {path_str!r} escapes root")
+
+        # Check for symlinks at every component of the original path (before resolve).
+        # We must use lstat, not is_symlink on a resolved path, because resolve()
+        # follows symlinks and would hide them.
+        orig = source_root / path_str
+        for component in (orig, *orig.parents):
+            try:
+                if component.is_symlink():
+                    raise ValueError(
+                        f"parent_source_digests path {path_str!r} has a symlink component"
+                    )
+            except OSError:
+                # A parent that doesn't exist yet is handled below.
+                pass
+
+        candidate = orig.resolve()
+        real_root = source_root.resolve()
+
+        # Containment check: resolved path must be under source_root
+        try:
+            candidate.relative_to(real_root)
+        except ValueError:
+            raise ValueError(f"parent_source_digests path {path_str!r} is outside source root")
+
+        # Must be a regular file (not symlink, not dir, not special)
+        try:
+            st = candidate.lstat()
+        except OSError:
+            raise ValueError(f"parent_source_digests path {path_str!r} not accessible")
+        if stat.S_ISLNK(st.st_mode):
+            raise ValueError(f"parent_source_digests path {path_str!r} is a symlink")
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"parent_source_digests path {path_str!r} is not a regular file")
+
+        # Read and hash the actual bytes
+        data = candidate.read_bytes()
+        actual_digest = hashlib.sha256(data).hexdigest()
+        if actual_digest != expected_digest:
+            raise ValueError(
+                f"parent_source_digests path {path_str!r} hash mismatch: "
+                f"expected {expected_digest}, got {actual_digest}"
+            )
+
+        total_bytes += len(data)
+        if total_bytes > MAX_SOURCE_BYTES:
+            raise ValueError("parent_source_digests total byte cap exceeded")
+
+        verified[path_str] = actual_digest
+
+    return dict(sorted(verified.items()))
+
+
 def produce_veer_eh1_recipe(
     proposal: Mapping[str, object], source_root: Path, scratch_root: Path,
     *, runtime_files: Sequence[Path], runtime_dirs: Sequence[Path],
     bwrap_path: str | None = None, timeout_seconds: float = 30,
     output_limit_bytes: int = 1_048_576,
+    parent_source_digests: Mapping[str, str] | None = None,
 ) -> RecipeProductionReport:
     """Run exactly one evidenced recipe with trusted host toolchain mounts.
 
     ``proposal`` is a repair-proposal/v1 JSON object validated by the caller. The caller must
     supply only toolchain paths from trusted runner policy; proposal content is
     never used to select a mount. ``source_input`` pins the complete source tree.
+
+    ``parent_source_digests`` is an optional host-only parameter that accepts a
+    mapping of clean repo-relative paths to lowercase hex SHA-256 digests. When
+    present the caller must have already validated the parent report and Git
+    revision; this argument is *not* agent input. Each named file is read and
+    hashed on disk before the proposal digest is checked. The proposal's
+    ``input_digests.source_input`` must equal ``compute_input_digest`` of the
+    verified parent map.
+
+    When absent, the existing six-file pin behaviour is preserved:
+    ``source_input`` must match the digest of the six recipe evidence files
+    read from ``source_root``.
     """
     stage: Path | None = None
     keep_stage = False
@@ -123,8 +234,18 @@ def produce_veer_eh1_recipe(
         from processor_ci_configuration_contracts import compute_input_digest
 
         digest = source_tree_digest(manifest)
-        if pins.get("source_input") != compute_input_digest(manifest):
-            raise ValueError("source_input digest does not match pinned source tree")
+
+        # Validate parent_source_digests if provided, then check source_input against it.
+        if parent_source_digests is not None:
+            verified = _verify_parent_source_digests(parent_source_digests, source_root)
+            expected_digest = compute_input_digest(verified)
+            if pins.get("source_input") != expected_digest:
+                raise ValueError("source_input digest does not match verified parent source digests")
+        else:
+            # Existing six-file pin behaviour.
+            if pins.get("source_input") != compute_input_digest(manifest):
+                raise ValueError("source_input digest does not match pinned source tree")
+
         expected = _evidenced_veer_argv(payloads)
         expected_env = {"RV_ROOT": "/source", "BUILD_PATH": "/scratch/generated"}
         if action.get("argv") != list(expected) or action.get("workdir") != "." or action.get("env") != expected_env:
