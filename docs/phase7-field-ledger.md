@@ -5,11 +5,11 @@ The machine-readable [ledger](phase7-field-ledger.json) freezes one disposition 
 | Status | Rows | Meaning in this static ledger |
 | --- | ---: | --- |
 | `emitted` | 13 | An existing neutral output route, sometimes conditional on validated or authored input. It is not a claim that every run contains a value. |
-| `observed_report` | 17 | Run outcome or effective invocation evidence belongs in the discovery report. |
+| `observed_report` | 18 | Run outcome or effective invocation evidence belongs in the discovery report. |
 | `proposed` | 52 | Source-linked proposal or a later Phase 7B/7C/7D/7E/7F route without an approved emitted value for this row. |
 | `explicit_required` | 103 | A selected value, consumer policy, or reviewed preparation input must be supplied explicitly. |
 | `unsupported` | 51 | The catalog declaration has no approved binding, or the generic legacy mapping is unsupported. |
-| `unknown` | 10 | The value or consumer mapping is unresolved, including four unknown VexRiscv catalog defaults. |
+| `unknown` | 9 | The value or consumer mapping is unresolved, including four unknown VexRiscv catalog defaults. |
 | `not_applicable` | 1 | The independent legacy field has no neutral counterpart because it is derived from a selected job. |
 | **Total** | **247** | **Fixed original input-row denominator.** |
 

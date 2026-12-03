@@ -24,9 +24,9 @@
     "emitted": 13,
     "explicit_required": 103,
     "not_applicable": 1,
-    "observed_report": 17,
+    "observed_report": 18,
     "proposed": 52,
-    "unknown": 10,
+    "unknown": 9,
     "unsupported": 51
   },
   "entries": [
@@ -6773,7 +6773,7 @@
       "csv_line": 27,
       "field": "folder",
       "status": "emitted",
-      "neutral_path": "folder/name/repository (matching legacy_path)",
+      "neutral_path": "folder",
       "disposition_evidence": [
         "discover-owned-nonparameter-fields-2026-12-01.csv:27",
         "processor_discover/core/neutral_output.py:project_neutral_core"
@@ -6928,13 +6928,13 @@
       "data_row": 32,
       "csv_line": 33,
       "field": "is_simulable",
-      "status": "unknown",
+      "status": "observed_report",
       "neutral_path": null,
       "disposition_evidence": [
         "discover-owned-nonparameter-fields-2026-12-01.csv:33",
-        "docs/phase7-implementation-plan.md:7F.3; docs/neutral-v1-default-output.md:Report coverage limits"
+        "processor_discover/core/api.py:DiscoveryReport.to_dict; docs/neutral-v1-default-output.md:Report coverage limits"
       ],
-      "non_emission_reason": "Lint or elaboration outcome cannot establish simulation capability; no supported behavioral claim exists.",
+      "non_emission_reason": "The legacy flag reflects a validation outcome in the report; lint does not establish simulation behavior or a reusable neutral core fact.",
       "input": {
         "row_kind": "normalized",
         "legacy_path": "is_simulable",
@@ -7111,7 +7111,7 @@
       "csv_line": 40,
       "field": "name",
       "status": "emitted",
-      "neutral_path": "folder/name/repository (matching legacy_path)",
+      "neutral_path": "name",
       "disposition_evidence": [
         "discover-owned-nonparameter-fields-2026-12-01.csv:40",
         "processor_discover/core/neutral_output.py:project_neutral_core"
@@ -7345,7 +7345,7 @@
       "csv_line": 49,
       "field": "repository",
       "status": "emitted",
-      "neutral_path": "folder/name/repository (matching legacy_path)",
+      "neutral_path": "repository",
       "disposition_evidence": [
         "discover-owned-nonparameter-fields-2026-12-01.csv:49",
         "processor_discover/core/neutral_output.py:project_neutral_core"
