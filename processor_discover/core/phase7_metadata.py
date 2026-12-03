@@ -262,8 +262,10 @@ def scan_source_metadata(repo_root: str | Path, source_files: Iterable[str], *,
     declarations are file-scoped and cannot populate the repository license.
     """
     root = Path(repo_root).resolve()
+    if not root.is_dir():
+        raise ValueError("repository metadata root is unavailable")
     paths: list[Path] = [root / name for name in _METADATA_FILES]
-    for raw in sorted(set(source_files))[:32]:
+    for raw in list(dict.fromkeys(source_files))[:32]:
         path = Path(raw)
         if path.suffix.lower() in _HDL_SUFFIXES:
             paths.append(root / path)

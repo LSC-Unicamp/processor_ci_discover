@@ -33,6 +33,16 @@ def test_conflicting_isa_and_repository_license_claims_remain_unresolved(tmp_pat
     assert [hint.status for hint in proposal.isa_hints] == ["conflicting", "conflicting"]
 
 
+def test_source_claims_follow_selected_file_order_and_missing_root_is_unavailable(tmp_path):
+    (tmp_path / "b.sv").write_text("// SPDX-License-Identifier: MIT\n")
+    (tmp_path / "a.sv").write_text("// SPDX-License-Identifier: Apache-2.0\n")
+    proposal = scan_source_metadata(tmp_path, ["b.sv", "a.sv", "b.sv"], source_revision="abc")
+    assert [(claim.value, claim.source_ref) for claim in proposal.text_claims] == [
+        ("MIT", "b.sv:1"), ("Apache-2.0", "a.sv:1")]
+    with pytest.raises(ValueError, match="root is unavailable"):
+        scan_source_metadata(tmp_path / "missing", [], source_revision="abc")
+
+
 @pytest.mark.parametrize("dirty,state", [(False, "clean"), (True, "dirty"), (None, "unavailable")])
 def test_saved_report_proposals_validate_without_changing_identity_or_core(tmp_path, dirty, state):
     (tmp_path / "README.md").write_text("Description: Exact text\n")
