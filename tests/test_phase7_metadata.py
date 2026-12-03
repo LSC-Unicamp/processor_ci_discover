@@ -152,7 +152,7 @@ def test_absent_description_and_license_are_none():
     assert result.notes == ()
 
 
-def test_first_description_wins_on_duplicate_kinds():
+def test_distinct_descriptions_remain_unresolved_with_both_claims():
     result = extract_metadata_proposals(
         [
             claim("description", "First description", "README.md:1"),
@@ -161,8 +161,9 @@ def test_first_description_wins_on_duplicate_kinds():
         [],
         source_revision="rev001",
     )
-    assert result.description == "First description"
-    assert result.description_source == "README.md:1"
+    assert result.description is None
+    assert result.description_source is None
+    assert [item.value for item in result.text_claims] == ["First description", "Second description"]
 
 
 # ---------------------------------------------------------------------------
@@ -181,6 +182,7 @@ def test_to_dict_contains_all_fields():
     assert d["license"] == "MIT"
     assert d["license_source"] == "L:1"
     assert d["notes"] == []
+    assert [item["source_ref"] for item in d["text_claims"]] == ["f:1", "L:1"]
     assert d["isa_hints"] == [{"value": "rv32i", "source_ref": "f:5",
                                "origin": "source_declaration",
                                "source_revision": "rev001",
@@ -280,3 +282,24 @@ def test_isa_never_validated_by_lint():
     )
     assert result.isa_hints[0].status == "declared"
     assert result.isa_hints[0].status != "validated"
+
+
+def test_generator_inputs_are_retained_after_validation():
+    result = extract_metadata_proposals(
+        (claim("notes", value, f"f:{index}") for index, value in enumerate(("one", "two"), 1)),
+        (isa(value, f"f:{index}") for index, value in enumerate(("rv32i", "rv64i"), 1)),
+        source_revision="rev001",
+    )
+    assert result.notes == ("one", "two")
+    assert [hint.status for hint in result.isa_hints] == ["conflicting", "conflicting"]
+
+
+def test_repeated_isa_value_all_marked_when_third_conflicts():
+    result = extract_metadata_proposals([], [isa("rv32i", "f:1"), isa("rv32i", "f:2"),
+                                             isa("rv64i", "f:3")], source_revision="rev001")
+    assert [hint.status for hint in result.isa_hints] == ["conflicting"] * 3
+
+
+def test_claim_revision_must_match_scanned_revision():
+    with pytest.raises(ValueError, match="source revision differs"):
+        extract_metadata_proposals([claim("notes", "old", "f:1")], [], source_revision="new")

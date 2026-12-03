@@ -13,7 +13,7 @@ Guarantees
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Iterable, Mapping
 
 
@@ -103,6 +103,7 @@ class MetadataProposal:
     notes_sources: tuple[str, ...] = ()
     isa_hints: tuple[IsaHint, ...] = ()
     source_revision: str = ""
+    text_claims: tuple[TextClaim, ...] = ()
 
     def to_dict(self) -> dict:
         """Serialize to a plain-dict suitable for JSON reporting."""
@@ -113,6 +114,12 @@ class MetadataProposal:
             "license_source": self.license_source,
             "notes": list(self.notes),
             "notes_sources": list(self.notes_sources),
+            "text_claims": [
+                {"kind": claim.kind, "value": claim.value,
+                 "source_ref": claim.source_ref, "origin": claim.origin,
+                 "source_revision": claim.source_revision}
+                for claim in self.text_claims
+            ],
             "isa_hints": [
                 {
                     "value": h.value,
@@ -172,9 +179,16 @@ def extract_metadata_proposals(
     if not source_revision:
         raise ValueError("source revision or explicit unavailable marker required")
 
-    # --- Validate all inputs first (fail-closed) ---
-    _validate_claims(text_claims)
-    _validate_isa_hints(isa_hints)
+    # Materialize once: callers may supply generators, and validation must not
+    # consume the evidence before the report is built.
+    claims = tuple(text_claims)
+    hints = tuple(isa_hints)
+    _validate_claims(claims)
+    _validate_isa_hints(hints)
+    if any(claim.source_revision != source_revision for claim in claims) or any(
+        hint.source_revision != source_revision for hint in hints
+    ):
+        raise ValueError("claim source revision differs from scanned revision")
 
     # --- Collect description, license and notes ---
     description: str | None = None
@@ -184,13 +198,11 @@ def extract_metadata_proposals(
     notes: list[str] = []
     notes_sources: list[str] = []
 
-    for claim in text_claims:
+    for claim in claims:
         if claim.kind == "description":
             if description is None:
                 description = claim.value
                 description_source = claim.source_ref
-            # Multiple descriptions: keep the first; extra claims are
-            # still accepted but only the first is stored (per-source).
         elif claim.kind == "license":
             if license_text is None:
                 license_text = claim.value
@@ -200,21 +212,21 @@ def extract_metadata_proposals(
             notes_sources.append(claim.source_ref)
 
     # --- Collect ISA hints ---
-    isa_list: list[IsaHint] = list(isa_hints)
+    isa_list: list[IsaHint] = list(hints)
 
     # Detect conflicting ISA values
     if isa_list:
         unique_values = {h.value for h in isa_list if h.value is not None}
         if len(unique_values) > 1:
-            for h in isa_list:
-                if h.value is not None:
-                    isa_list[isa_list.index(h)] = IsaHint(
-                        value=h.value,
-                        source_ref=h.source_ref,
-                        origin=h.origin,
-                        source_revision=h.source_revision,
-                        status="conflicting",
-                    )
+            isa_list = [IsaHint(h.value, h.source_ref, h.origin,
+                                h.source_revision, "conflicting")
+                        if h.value is not None else h for h in isa_list]
+
+    # Distinct claims stay in text_claims; do not choose one for publication.
+    if len({claim.value for claim in claims if claim.kind == "description"}) > 1:
+        description = description_source = None
+    if len({claim.value for claim in claims if claim.kind == "license"}) > 1:
+        license_text = license_source = None
 
     return MetadataProposal(
         description=description,
@@ -225,6 +237,7 @@ def extract_metadata_proposals(
         notes_sources=tuple(notes_sources),
         isa_hints=tuple(isa_list),
         source_revision=source_revision,
+        text_claims=claims,
     )
 
 
@@ -258,3 +271,7 @@ def _validate_isa_hints(hints: Iterable[IsaHint]) -> None:
             raise ValueError("ISA hint value must be non-empty when present")
         if not hint.source_revision:
             raise ValueError("ISA hint source_revision must be non-empty")
+        if hint.status == "unknown" and hint.value is not None:
+            raise ValueError("unknown ISA hint must have no value")
+        if hint.status != "unknown" and (hint.value is None or not hint.source_ref):
+            raise ValueError("declared ISA hint needs value and source_ref")
