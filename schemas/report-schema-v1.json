@@ -222,7 +222,27 @@
                 "default_library": {"type": ["string", "null"]}, "library_overrides": {"type": "object", "additionalProperties": {"type": "string"}}
               }},
               "errors": {"type": "array", "items": {"type": "string"}},
-              "publication_gate": {"const": "CFG-02 effective-job comparison"}
+              "publication_gate": {"const": "CFG-02 effective-job comparison"},
+              "selected_target_evidence": {
+                "type": "object",
+                "required": ["manifest_path", "manager", "target", "source_proposals", "planned_files", "job_files", "job_include_dirs", "job_invocation_ids", "job_frontends", "job_define_flags", "job_language_flags", "authored_include_dirs", "authored_defines", "job_matches_plan", "stage_attribution"],
+                "properties": {
+                  "manifest_path": {"type": "string"}, "manager": {"enum": ["bender", "fusesoc"]},
+                  "target": {"type": ["string", "null"]},
+                  "source_proposals": {"type": "array", "items": {"$ref": "#/definitions/manifest_source_proposal"}},
+                  "planned_files": {"type": "array", "items": {"type": "string"}},
+                  "job_files": {"type": "array", "items": {"type": "string"}},
+                  "job_include_dirs": {"type": "array", "items": {"type": "string"}},
+                  "job_invocation_ids": {"type": "array", "items": {"type": "string"}},
+                  "job_frontends": {"type": "array", "items": {"enum": ["verilator", "ghdl"]}},
+                  "job_define_flags": {"type": "array", "items": {"type": "string"}},
+                  "job_language_flags": {"type": "array", "items": {"type": "string"}},
+                  "authored_include_dirs": {"type": "array", "items": {"type": "string"}},
+                  "authored_defines": {"type": "array", "items": {"type": "string"}},
+                  "job_matches_plan": {"type": "boolean"},
+                  "stage_attribution": {"const": "unproven"}
+                }
+              }
             }
           },
           "include_dirs": {
@@ -330,9 +350,11 @@
       "properties": {
         "status": {"enum": ["supported", "unsupported_manifest", "unsafe_input", "invalid_explicit_target", "invalid_source_plan", "ambiguous_manifest", "no_manifest"]},
         "manifest_path": {"type": ["string", "null"]},
+        "manager": {"type": "string"},
         "target": {"type": ["string", "null"]},
         "reason": {"type": "string"},
         "source_files": {"type": "array", "items": {"type": "string"}},
+        "source_proposals": {"type": "array", "items": {"$ref": "#/definitions/manifest_source_proposal"}},
         "effective_files": {"type": "array", "items": {"type": "string"}},
         "include_dirs": {"type": "array", "items": {"type": "string"}},
         "defines": {"type": "array", "items": {"type": "string"}},
@@ -381,6 +403,17 @@
     }
   },
   "definitions": {
+    "manifest_source_proposal": {
+      "type": "object", "additionalProperties": false,
+      "required": ["order", "path", "manifest_path", "target", "origin"],
+      "properties": {
+        "order": {"type": "integer", "minimum": 0},
+        "path": {"type": "string", "minLength": 1},
+        "manifest_path": {"type": "string", "minLength": 1},
+        "target": {"type": ["string", "null"]},
+        "origin": {"const": "authored_manifest_selection"}
+      }
+    },
     "candidate_invocation_record": {
       "type": "object",
       "required": ["command", "invocation_id", "exit_code", "outcome", "reason"],

@@ -133,8 +133,14 @@ def _static_manifest_selection(
     proposal = propose_manifest(repo_root, manifests[0], target=target)
     record: Dict[str, Any] = {
         "status": proposal.status, "manifest_path": proposal.manifest_path,
+        "manager": proposal.manager,
         "target": proposal.target_id, "reason": proposal.reason,
         "source_files": list(proposal.source_files),
+        "source_proposals": [
+            {"order": index, "path": path, "manifest_path": proposal.manifest_path,
+             "target": proposal.target_id, "origin": "authored_manifest_selection"}
+            for index, path in enumerate(proposal.source_files)
+        ],
         "include_dirs": list(proposal.include_dirs),
         "defines": list(proposal.defines),
         "effective_files": [], "diagnostics": [],
@@ -176,6 +182,29 @@ def _source_plan_record(plan: SourcePlan) -> Dict[str, Any]:
         "diagnostics": [{"code": item.code, "path": item.path, "details": item.details}
                         for item in plan.diagnostics],
     }
+
+
+def _selected_hdl_job(candidate: CandidateResult) -> tuple[list[str], list[str]]:
+    """Return ordered sources and include directories from successful HDL jobs.
+
+    A manifest proposal alone cannot attest to the executed closure. GHDL may
+    analyze files in several jobs, while Verilator records its full closure in
+    one lint invocation. Neither frontend establishes a named source stage.
+    """
+    analyzed: list[str] = []
+    includes: list[str] = []
+    for invocation in candidate.invocations:
+        if invocation.outcome != "success":
+            continue
+        if invocation.command == "verilator":
+            analyzed = list(invocation.source_files)
+            includes = list(invocation.include_dirs)
+        elif invocation.command == "ghdl" and "-a" in invocation.argv:
+            for path in invocation.source_files:
+                if path not in analyzed:
+                    analyzed.append(path)
+            includes = list(invocation.include_dirs)
+    return analyzed, includes
 
 
 def _validated_vhdl_libraries(
@@ -244,7 +273,8 @@ def _save_report_with_context(
                 continue
             # A verified generator's authored inputs are provenance only; its
             # emitted RTL is the candidate's base closure.
-            base = generated if generated else (planned or candidate.files)
+            job_files, job_includes = _selected_hdl_job(candidate)
+            base = generated if generated else (job_files or planned or candidate.files)
             # A lint closure is not a simulation-stage selection. Without an
             # authored stage delta, the optional simulation delta is empty.
             source_files = authored or manifest.get("source_files") or base
@@ -282,6 +312,39 @@ def _save_report_with_context(
                                    if path in base and library != default_library},
                 generated_files=generated,
             )
+            if planned:
+                matched = bool(job_files) and job_files == planned and candidate.files == job_files
+                hdl_jobs = [inv for inv in candidate.invocations
+                            if inv.outcome == "success" and
+                            (inv.command == "verilator" or
+                             (inv.command == "ghdl" and "-a" in inv.argv))]
+                candidate.source_sets["selected_target_evidence"] = {
+                    "manifest_path": manifest["manifest_path"],
+                    "manager": manifest["manager"],
+                    "target": manifest["target"],
+                    "source_proposals": list(manifest["source_proposals"]),
+                    "planned_files": list(planned),
+                    "job_files": job_files,
+                    "job_include_dirs": job_includes,
+                    "job_invocation_ids": [inv.invocation_id for inv in hdl_jobs],
+                    "job_frontends": list(dict.fromkeys(inv.command for inv in hdl_jobs)),
+                    "job_define_flags": [arg for inv in hdl_jobs for arg in inv.argv
+                                         if arg.startswith(("+define+", "-D"))],
+                    "job_language_flags": [
+                        arg for inv in hdl_jobs for index, arg in enumerate(inv.argv)
+                        if arg.startswith(("--language=", "--std="))
+                        or arg == "--language"
+                        or (index > 0 and inv.argv[index - 1] == "--language")
+                    ],
+                    "authored_include_dirs": list(manifest["include_dirs"]),
+                    "authored_defines": list(manifest["defines"]),
+                    "job_matches_plan": matched,
+                    "stage_attribution": "unproven",
+                }
+                if candidate.status == "compilation_success" and not matched:
+                    candidate.source_sets["status"] = "invalid"
+                    candidate.source_sets["errors"].append(
+                        "selected_target: successful HDL job does not match planned target closure")
             if lineage.get("errors") and candidate.source_sets["status"] == "proposed":
                 candidate.source_sets["status"] = "invalid"
                 candidate.source_sets["errors"].extend(
@@ -3693,12 +3756,22 @@ def generate_processor_config(
                 if missing_inputs:
                     _c.status = "failure"
                     _c.errors.extend(missing_inputs)
+        if manifest_plan is not None:
+            for candidate in run_context.candidates:
+                if candidate.status == "compilation_success":
+                    job_files, _ = _selected_hdl_job(candidate)
+                    if (job_files != list(manifest_plan.effective_files)
+                            or candidate.files != job_files):
+                        candidate.status = "failure"
+                        candidate.errors.append(
+                            "selected target closure differs from successful HDL job")
         _best = select_validated_candidate(run_context.candidates)
         if _best is not None:
             _validation_passed = True
             output_json["top_module"] = _best.top_module
             output_json["sim_files"] = list(_best.files)
             if manifest_plan is not None:
+                output_json["source_files"] = list(manifest_record["source_files"])
                 actual_includes = next((inv.include_dirs for inv in reversed(_best.invocations)
                                         if inv.include_dirs), None)
                 if actual_includes is not None:
