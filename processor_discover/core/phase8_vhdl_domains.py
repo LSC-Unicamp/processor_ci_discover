@@ -10,11 +10,10 @@ file's SHA-256 digest so that downstream consumers can verify provenance.
 Supported behaviours::
 
     * Boolean generics propose ``false`` / ``true`` candidates.
-    * Integer / natural generics with a compatible literal default use
-      that default as a source-backed seed and a small trial window
-      centred on the default value.
-    * Explicit numeric range bounds are retained only when present in
-      the generic's subtype declaration.
+    * Unbounded integer / natural / positive generics use a literal default
+      as the first candidate in a small adjacent trial window.
+    * Explicit finite numeric ranges retain their bounds and are sampled
+      within the caller's positive candidate cap.
     * Unsupported expressions, unresolved types and conflicting
       declarations stay ``unknown`` with a reason.
     * Clearly bound entity generics use binding kind ``vhdl_generic``
@@ -32,7 +31,7 @@ import hashlib
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Mapping
+from typing import Iterable
 
 from processor_discover.core.phase7_vhdl_parameters import (
     DISPOSITION_KNOWN,
@@ -42,41 +41,48 @@ from processor_discover.core.phase7_vhdl_parameters import (
     GenericDeclaration,
     VhdlGenericExtraction,
     extract_vhdl_generics,
-    get_generics_for_entity,
 )
 from processor_discover.core.phase8_domain import DomainEvidence
 
 # ── trial-window helpers ─────────────────────────────────────────────
 
-def _trial_window(value: int, window: int = 1) -> tuple[int, ...]:
-    """Return a small ordered trial window centred on *value*.
-
-    The window size is ``2 * window + 1`` elements.  Values are clipped
-    to the valid range for ``integer`` / ``natural`` (i.e. 0 minimum)
-    so that every element is a valid candidate for unsigned types.
-    """
-    lo = max(0, value - window)
-    hi = value + window
-    return tuple(range(lo, hi + 1))
-
-
 def _trial_window_clamped(value: int, window: int = 1,
                           lo_bound: int | None = None,
                           hi_bound: int | None = None) -> tuple[int, ...]:
-    """Return a trial window centred on *value*, clamped to subtype bounds.
+    """Return seed-first adjacent trials clipped to type bounds.
 
     When *lo_bound* is ``None`` the lower bound is unbounded (integer).
     When *hi_bound* is ``None`` the upper bound is unbounded.
     Callers must pass the appropriate *lo_bound* for natural (0) and
     positive (1) types.
     """
-    lo = value - window
-    if lo_bound is not None:
-        lo = max(lo_bound, lo)
-    hi = value + window
-    if hi_bound is not None:
-        hi = min(hi_bound, hi)
-    return tuple(range(lo, hi + 1))
+    candidates = [value]
+    for offset in range(1, window + 1):
+        for candidate in (value - offset, value + offset):
+            if ((lo_bound is None or candidate >= lo_bound)
+                    and (hi_bound is None or candidate <= hi_bound)):
+                candidates.append(candidate)
+    return tuple(candidates)
+
+
+def _sample_finite_range(lo: int, hi: int, cap: int,
+                         seed: int | None) -> tuple[int, ...]:
+    """Sample a documented finite range, retaining endpoints and seed."""
+    values: list[int] = []
+    if seed is not None:
+        values.append(seed)
+    slots = min(cap, hi - lo + 1)
+    if slots > len(values):
+        # Evenly spaced positions cover the declared range under a small cap.
+        points = (lo,) if slots - len(values) == 1 else tuple(
+            lo + (hi - lo) * i // (slots - len(values) - 1)
+            for i in range(slots - len(values))
+        )
+        values.extend(point for point in points if point not in values)
+    if len(values) < slots:
+        values.extend(value for value in range(lo, hi + 1)
+                      if value not in values and len(values) < slots)
+    return tuple(values)
 
 
 # ── source SHA-256 ───────────────────────────────────────────────────
@@ -166,7 +172,7 @@ def _extract_default_from_full_text(default_text: str) -> int | None:
 
 
 def _make_integer_evidence(
-    decl: GenericDeclaration, source_sha: str, family: str,
+    decl: GenericDeclaration, source_sha: str, family: str, candidate_cap: int,
 ) -> DomainEvidence:
     """Build a DomainEvidence for an integer/natural/positive generic.
 
@@ -211,7 +217,7 @@ def _make_integer_evidence(
         except (ValueError, TypeError):
             # Parser may have placed the full declaration in default_text.
             default_val = _extract_default_from_full_text(decl.default_text)
-            if default_val is None:
+            if default_val is None and ":=" in decl.default_text:
                 return _make_unknown_evidence(decl, source_sha, family)
         seed = default_val
 
@@ -230,17 +236,23 @@ def _make_integer_evidence(
     if subtype_range is None and decl.default_text is not None:
         subtype_range = _extract_subtype_range(decl.default_text)
 
-    if seed is not None and subtype_range is not None:
+    if decl.disposition == DISPOSITION_UNSUPPORTED and subtype_range is None:
+        return _make_unknown_evidence(decl, source_sha, family)
+
+    if subtype_range is not None:
         # Explicit subtype range → domain_kind="declared" (finite range
         # is documented in the source).
         range_min, range_max = subtype_range
-        # Type lower bound is a floor; the subtype range may already
-        # satisfy it, but enforce it as an additional constraint.
-        if type_lo is not None and range_min < type_lo:
-            range_min = type_lo
-        candidates = _trial_window_clamped(
-            seed, window=1, lo_bound=range_min, hi_bound=range_max,
-        )
+        if range_min > range_max or (type_lo is not None and range_min < type_lo):
+            return _make_unknown_evidence(
+                decl, source_sha, family, "invalid explicit subtype bounds",
+            )
+        if seed is not None and not range_min <= seed <= range_max:
+            return _make_unknown_evidence(
+                decl, source_sha, family, "default outside explicit subtype bounds",
+            )
+        candidates = _sample_finite_range(range_min, range_max,
+                                          candidate_cap, seed)
         return DomainEvidence(
             family=family,
             name=decl.generic_name,
@@ -252,7 +264,7 @@ def _make_integer_evidence(
             source_sha256=source_sha,
             binding={"kind": "vhdl_generic", "target": decl.generic_name},
             seed=seed,
-            seed_evidence_ref=evidence_ref,
+            seed_evidence_ref=evidence_ref if seed is not None else None,
             range_min=range_min,
             range_max=range_max,
         )
@@ -293,10 +305,13 @@ def _make_integer_evidence(
 
 def _make_unknown_evidence(
     decl: GenericDeclaration, source_sha: str, family: str,
+    reason: str | None = None,
 ) -> DomainEvidence:
     """Build a DomainEvidence for an unsupported / unknown generic."""
     evidence_ref = f"{decl.source_file}:{decl.line_number}"
     reason_parts: list[str] = []
+    if reason is not None:
+        reason_parts.append(reason)
 
     if decl.disposition == DISPOSITION_UNSUPPORTED:
         reason_parts.append("unsupported syntax")
@@ -345,7 +360,7 @@ def _resolve_effective_type(decl: GenericDeclaration) -> str:
 
 
 def _build_evidence_for_generic(
-    decl: GenericDeclaration, source_sha: str, family: str,
+    decl: GenericDeclaration, source_sha: str, family: str, candidate_cap: int,
 ) -> DomainEvidence:
     """Route a single GenericDeclaration into the correct DomainEvidence."""
     type_lower = _resolve_effective_type(decl)
@@ -354,7 +369,7 @@ def _build_evidence_for_generic(
         return _make_boolean_evidence(decl, source_sha, family)
 
     if type_lower in ("integer", "natural", "positive"):
-        return _make_integer_evidence(decl, source_sha, family)
+        return _make_integer_evidence(decl, source_sha, family, candidate_cap)
 
     # All other types → unknown with reason.
     return _make_unknown_evidence(decl, source_sha, family)
@@ -437,6 +452,7 @@ def build_vhdl_domain_proposals(
     family: str,
     repository_root: str | Path | None = None,
     selected_file: str | None = None,
+    candidate_cap: int = 32,
 ) -> VhdlDomainProposals:
     """Build Phase 8 domain proposals for a single VHDL entity.
 
@@ -452,6 +468,7 @@ def build_vhdl_domain_proposals(
         selected_file:  When the entity name is ambiguous (multiple
                         declarations with the same name), this file
                         discriminator selects the intended entity.
+        candidate_cap: Maximum number of finite-range candidates; positive.
 
     Returns
         A :class:`VhdlDomainProposals` containing one proposal per generic.
@@ -465,6 +482,9 @@ def build_vhdl_domain_proposals(
     """
     if not family:
         raise ValueError("family must be a non-empty string")
+    if type(candidate_cap) is not int or candidate_cap < 1:
+        raise ValueError("candidate_cap must be a positive integer")
+    file_paths = tuple(file_paths)
 
     if repository_root is not None:
         _validate_repository_root(file_paths, repository_root)
@@ -493,6 +513,11 @@ def build_vhdl_domain_proposals(
                 f"selected_file '{selected_file}' does not contain "
                 f"entity '{entity_name}'"
             )
+        if len(matching_entities) > 1:
+            raise ValueError(
+                f"Ambiguous entity name '{entity_name}': selected_file "
+                "still contains multiple declarations"
+            )
 
     if not matching_entities:
         return VhdlDomainProposals(
@@ -509,7 +534,7 @@ def build_vhdl_domain_proposals(
 
     proposals: list[VhdlDomainProposal] = []
     for decl in generics:
-        evidence = _build_evidence_for_generic(decl, source_sha, family)
+        evidence = _build_evidence_for_generic(decl, source_sha, family, candidate_cap)
         proposals.append(VhdlDomainProposal(
             evidence=evidence,
             source_file=decl.source_file,
@@ -528,6 +553,7 @@ def build_vhdl_domain_proposals_for_files(
     file_paths: Iterable[str | Path],
     family: str,
     repository_root: str | Path | None = None,
+    candidate_cap: int = 32,
 ) -> list[VhdlDomainProposals]:
     """Build domain proposals for every entity found in the given files.
 
@@ -539,9 +565,13 @@ def build_vhdl_domain_proposals_for_files(
         family:      Non-empty core/catalog family name.
         repository_root:  Optional repository root; file paths are rejected
                           if they escape it (symlinks resolved).
+        candidate_cap: Maximum number of finite-range candidates; positive.
     """
     if not family:
         raise ValueError("family must be a non-empty string")
+    if type(candidate_cap) is not int or candidate_cap < 1:
+        raise ValueError("candidate_cap must be a positive integer")
+    file_paths = tuple(file_paths)
 
     if repository_root is not None:
         _validate_repository_root(file_paths, repository_root)
@@ -553,7 +583,7 @@ def build_vhdl_domain_proposals_for_files(
         source_sha = _compute_sha256(entity.source_file)
         proposals: list[VhdlDomainProposal] = []
         for decl in entity.generics:
-            evidence = _build_evidence_for_generic(decl, source_sha, family)
+            evidence = _build_evidence_for_generic(decl, source_sha, family, candidate_cap)
             proposals.append(VhdlDomainProposal(
                 evidence=evidence,
                 source_file=decl.source_file,

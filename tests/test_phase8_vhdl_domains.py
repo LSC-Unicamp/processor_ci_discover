@@ -217,8 +217,7 @@ class TestConstrainedIntegerGenerics:
         assert width.evidence.name == "WIDTH"
         assert width.evidence.value_type == "int"
         assert width.evidence.seed == 8
-        # Trial window: [7, 8, 9]
-        assert width.evidence.candidates == (7, 8, 9)
+        assert width.evidence.candidates == (8, 7, 9)
         # No explicit subtype range → trial_window
         assert width.evidence.domain_kind == "trial_window"
         assert width.evidence.disposition == "searchable"
@@ -236,8 +235,9 @@ class TestConstrainedIntegerGenerics:
         assert count.evidence.seed == 128
         assert count.evidence.range_min == 0
         assert count.evidence.range_max == 255
-        # Trial window [127, 128, 129] all within [0, 255]
-        assert count.evidence.candidates == (127, 128, 129)
+        assert count.evidence.candidates[0] == 128
+        assert len(count.evidence.candidates) == 32
+        assert all(0 <= value <= 255 for value in count.evidence.candidates)
         # Explicit subtype range → declared
         assert count.evidence.domain_kind == "declared"
 
@@ -252,7 +252,8 @@ class TestConstrainedIntegerGenerics:
         assert offset.evidence.seed == 0
         assert offset.evidence.range_min == -128
         assert offset.evidence.range_max == 127
-        assert offset.evidence.candidates == (-1, 0, 1)
+        assert offset.evidence.candidates[0] == 0
+        assert len(offset.evidence.candidates) == 32
 
     def test_natural_without_range(self, tmp_path):
         f = tmp_path / "constrained.vhd"
@@ -263,8 +264,7 @@ class TestConstrainedIntegerGenerics:
         assert raw.evidence.name == "RAW_NAT"
         assert raw.evidence.value_type == "int"
         assert raw.evidence.seed == 42
-        # Natural lower bound 0 applied → [41, 42, 43]
-        assert raw.evidence.candidates == (41, 42, 43)
+        assert raw.evidence.candidates == (42, 41, 43)
         assert raw.evidence.range_min is None
         assert raw.evidence.range_max is None
         # No explicit range → trial_window
@@ -300,8 +300,7 @@ class TestConstrainedIntegerGenerics:
         assert n.evidence.name == "N"
         assert n.evidence.value_type == "int"
         assert n.evidence.seed == -2
-        # Trial window: [-3, -2, -1] — includes adjacent negatives
-        assert n.evidence.candidates == (-3, -2, -1)
+        assert n.evidence.candidates == (-2, -3, -1)
         assert n.evidence.domain_kind == "trial_window"
 
     def test_positive_type_no_zero_candidate(self, tmp_path):
@@ -348,13 +347,9 @@ class TestSameNameDifferentEntities:
         # Both entities have same name; ambiguity without selected_file.
         with pytest.raises(ValueError, match="Ambiguous entity name"):
             _build(f, "CpuCore", tmp_path)
-        # Provide selected_file to disambiguate.
-        result1 = _build(f, "CpuCore", tmp_path, selected_file=str(f.resolve()))
-        assert result1.entity_name == "CpuCore"
-        assert len(result1.proposals) == 2
-        names = [p.evidence.name for p in result1.proposals]
-        assert "WIDTH" in names
-        assert "MODE" in names
+        # A file discriminator cannot distinguish declarations in one file.
+        with pytest.raises(ValueError, match="still contains multiple"):
+            _build(f, "CpuCore", tmp_path, selected_file=str(f.resolve()))
 
     def test_build_all_entities(self, tmp_path):
         f = tmp_path / "multi.vhd"
@@ -664,11 +659,21 @@ class TestDuplicateEntityAmbiguity:
 
     def test_selected_file_disambiguates(self, tmp_path):
         f = tmp_path / "dup.vhd"
-        f.write_text(_MULTI_ENTITY_SAME_NAME)
-        resolved = str(f.resolve())
-        result = _build(f, "CpuCore", tmp_path, selected_file=resolved)
+        g = tmp_path / "other.vhd"
+        f.write_text('entity CpuCore is generic (N : integer := 1); end CpuCore;')
+        g.write_text('entity CpuCore is generic (N : integer := 2); end CpuCore;')
+        result = build_vhdl_domain_proposals(
+            [f, g], "CpuCore", family=_make_family(),
+            repository_root=tmp_path, selected_file=str(f.resolve()),
+        )
         assert result.entity_name == "CpuCore"
-        assert len(result.proposals) == 2
+        assert result.proposals[0].evidence.seed == 1
+
+    def test_selected_file_still_ambiguous_raises(self, tmp_path):
+        f = tmp_path / "dup.vhd"
+        f.write_text(_MULTI_ENTITY_SAME_NAME)
+        with pytest.raises(ValueError, match="still contains multiple"):
+            _build(f, "CpuCore", tmp_path, selected_file=str(f.resolve()))
 
     def test_selected_file_not_found_raises(self, tmp_path):
         f = tmp_path / "dup.vhd"
@@ -713,3 +718,72 @@ class TestTrialWindowDomainKind:
         result = _build(f, "Test", tmp_path)
         n = result.proposals[0]
         assert n.evidence.domain_kind == "declared"
+
+
+def test_out_of_range_literal_default_fails_closed(tmp_path):
+    f = tmp_path / "bad.vhd"
+    f.write_text('entity Cpu is generic (WIDTH : integer range 0 to 10 := 20); end Cpu;')
+    evidence = _build(f, "Cpu", tmp_path).proposals[0].evidence
+    assert evidence.disposition == "unknown"
+    assert evidence.candidates == ()
+    assert evidence.seed is None
+    assert "outside explicit subtype bounds" in evidence.reason
+
+
+def test_unbounded_seed_precedes_adjacent_trials(tmp_path):
+    f = tmp_path / "window.vhd"
+    f.write_text('entity Cpu is generic (WIDTH : integer := 8); end Cpu;')
+    evidence = _build(f, "Cpu", tmp_path).proposals[0].evidence
+    assert evidence.domain_kind == "trial_window"
+    assert evidence.candidates == (8, 7, 9)
+
+
+def test_finite_range_keeps_bounds_and_obeys_cap(tmp_path):
+    f = tmp_path / "finite.vhd"
+    f.write_text('entity Cpu is generic (WIDTH : integer range 0 to 10 := 5); end Cpu;')
+    evidence = build_vhdl_domain_proposals(
+        [f], "Cpu", "vhdl_generic", tmp_path, candidate_cap=4,
+    ).proposals[0].evidence
+    assert (evidence.range_min, evidence.range_max) == (0, 10)
+    assert evidence.domain_kind == "declared"
+    assert evidence.candidates[0] == 5
+    assert len(evidence.candidates) == 4
+    assert len(set(evidence.candidates)) == 4
+    assert all(0 <= value <= 10 for value in evidence.candidates)
+
+
+def test_finite_range_without_default_is_sampled(tmp_path):
+    f = tmp_path / "finite.vhd"
+    f.write_text('entity Cpu is generic (WIDTH : integer range 0 to 10); end Cpu;')
+    evidence = build_vhdl_domain_proposals(
+        [f], "Cpu", "vhdl_generic", tmp_path, candidate_cap=4,
+    ).proposals[0].evidence
+    assert evidence.seed is None
+    assert evidence.candidates == (0, 3, 6, 10)
+    assert (evidence.range_min, evidence.range_max) == (0, 10)
+
+
+@pytest.mark.parametrize("cap", [0, -1, True])
+def test_candidate_cap_must_be_positive_integer(tmp_path, cap):
+    f = tmp_path / "finite.vhd"
+    f.write_text('entity Cpu is generic (WIDTH : integer range 0 to 10); end Cpu;')
+    with pytest.raises(ValueError, match="candidate_cap"):
+        build_vhdl_domain_proposals(
+            [f], "Cpu", "vhdl_generic", tmp_path, candidate_cap=cap,
+        )
+
+
+@pytest.mark.parametrize("all_entities", [False, True])
+def test_one_shot_source_iterable(tmp_path, all_entities):
+    f = tmp_path / "oneshot.vhd"
+    f.write_text('entity Cpu is generic (WIDTH : integer := 8); end Cpu;')
+    paths = (path for path in [f])
+    if all_entities:
+        result = build_vhdl_domain_proposals_for_files(
+            paths, "vhdl_generic", repository_root=tmp_path,
+        )[0]
+    else:
+        result = build_vhdl_domain_proposals(
+            paths, "Cpu", "vhdl_generic", repository_root=tmp_path,
+        )
+    assert result.proposals[0].evidence.seed == 8
