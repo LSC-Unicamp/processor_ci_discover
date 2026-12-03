@@ -63,12 +63,15 @@ _RE_GENERIC_OPEN = re.compile(
 _RE_GENERIC_CLOSE = re.compile(r"^\s*\)\s*;?\s*$", re.IGNORECASE)
 
 # Regex: single generic declaration  name : type [:= default];
-# Captures: group(1)=name, group(2)=type, group(3)=default (with :=), group(4)=default (without :=)
+# Captures: group(1)=name, group(2)=type, group(3)=default (with :=)
+# The default value is captured as everything between := and the next ; or EOL.
+# VHDL comments must be stripped before matching so that -- and ; inside
+# comments do not corrupt the parse.
 _RE_GENERIC_DECL = re.compile(
     r"([A-Za-z_][A-Za-z0-9_]*)\s*:\s*"       # generic name
     r"([A-Za-z_][A-Za-z0-9_.\"]*)\s*"        # type (may include dots for qualified names)
     r"(?::=\s*(.+?))?"                        # optional := default (non-greedy)
-    r"\s*;?\s*$",                             # optional trailing semicolon
+    r"\s*(?:;.*)?$",                          # optional trailing semicolon + rest of line
     re.IGNORECASE,
 )
 
@@ -82,6 +85,9 @@ _RE_UNSUPPORTED = re.compile(
 _RE_IDENTIFIER_DEFAULT = re.compile(
     r"^[A-Za-z_][A-Za-z0-9_.]*$", re.IGNORECASE
 )
+
+# Regex: VHDL single-line comment (--)  — used for stripping
+_RE_VHDL_COMMENT = re.compile(r"--.*$")
 
 
 # ── data classes ─────────────────────────────────────────────────────
@@ -175,6 +181,31 @@ class VhdlGenericExtraction:
 
 # ── internal helpers ─────────────────────────────────────────────────
 
+def _strip_vhdl_comment(line: str) -> str:
+    """Remove VHDL single-line comments from *line*.
+
+    Quoted strings containing ``--`` are preserved (simple heuristic:
+    only strip when ``--`` appears outside of balanced double-quotes).
+    """
+    result: list[str] = []
+    in_string = False
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if ch == '"' and not in_string:
+            in_string = True
+            result.append(ch)
+        elif ch == '"' and in_string:
+            in_string = False
+            result.append(ch)
+        elif ch == '-' and not in_string and i + 1 < len(line) and line[i + 1] == '-':
+            # Rest of line is a comment — drop it
+            break
+        else:
+            result.append(ch)
+        i += 1
+    return "".join(result)
+
 def _classify_default(
     raw_type: str, default_text: str | None,
 ) -> tuple[str, str]:
@@ -199,9 +230,12 @@ def _classify_default(
     # Type is simple; check the default value
     default_stripped = default_text.strip()
 
-    # String literal → known
+    # String literal → known only for string-compatible types
     if default_stripped.startswith('"') and default_stripped.endswith('"'):
-        return DISPOSITION_KNOWN, DISPOSITION_KNOWN
+        if type_lower in ("string", "character", "bit_vector", "std_logic_vector"):
+            return DISPOSITION_KNOWN, DISPOSITION_KNOWN
+        # String literal on non-string type → unsupported (type mismatch)
+        return DISPOSITION_UNSUPPORTED, DISPOSITION_UNSUPPORTED
 
     # Numeric literal (integer or real) → known
     if re.match(r"^[+-]?\d+(\.\d+)?([eE][+-]?\d+)?$", default_stripped):
@@ -213,10 +247,6 @@ def _classify_default(
 
     # Bit literal (single character) → known
     if re.match(r"^[01xzLH-]$", default_stripped):
-        return DISPOSITION_KNOWN, DISPOSITION_KNOWN
-
-    # Bit vector literal (quoted or unquoted) → known
-    if (default_stripped.startswith('"') and default_stripped.endswith('"')):
         return DISPOSITION_KNOWN, DISPOSITION_KNOWN
 
     # Identifier reference → unknown (we can't resolve it statically)
@@ -251,36 +281,66 @@ def _parse_generic_declarations(
     in_generic: bool = False
     generic_lines: list[str] = []
     generic_start_line: int = 0
+    _paren_depth: int = 0  # tracks nesting inside generic clause
 
     for idx, line in enumerate(lines):
         line_number = idx + 1  # 1-based
 
+        # Strip VHDL comments so that -- and content inside comments
+        # do not produce fake declarations or corrupt parsing.
+        line_clean = _strip_vhdl_comment(line)
+
         # ── detect entity start ──────────────────────────────────
         if not in_generic:
-            m = _RE_ENTITY_START.search(line)
+            m = _RE_ENTITY_START.search(line_clean)
             if m:
                 entity_start = line_number
                 entity_name = m.group(1)
                 generic_lines = []
-                continue
+                _paren_depth = 0
+                # Do NOT continue here: the generic clause may be on
+                # the same line (e.g. "entity cpu is; generic (...);")
 
         # ── inside an entity, look for generic clause ────────────
         if entity_name is not None and not in_generic:
-            if _RE_GENERIC_OPEN.search(line):
+            if _RE_GENERIC_OPEN.search(line_clean):
                 in_generic = True
                 generic_start_line = line_number
                 generic_lines = []
+                # Reset depth and let the walk below count all parens
+                _paren_depth = 0
                 # The part after '(' on the same line is still part of
                 # the generic clause body; we add the full line and let
                 # the collector handle it.
-                generic_lines.append(line)
+                generic_lines.append(line_clean)
+                # Walk the line to set up nesting depth
+                for ch in line_clean:
+                    if ch == "(":
+                        _paren_depth += 1
+                    elif ch == ")":
+                        _paren_depth -= 1
+                # Check if the generic clause closes on this line
+                if _paren_depth <= 0:
+                    in_generic = False
+                    _collect_generics(
+                        entity_name, generic_lines, source_file,
+                        generic_start_line, entity_start, results,
+                    )
+                    entity_name = None
+                    entity_start = None
                 continue
 
         # ── collect generic clause lines ─────────────────────────
         if in_generic:
-            generic_lines.append(line)
-            # Check if this line closes the generic clause
-            if _RE_GENERIC_CLOSE.search(line):
+            generic_lines.append(line_clean)
+            # Walk the line to update nesting depth
+            for ch in line_clean:
+                if ch == "(":
+                    _paren_depth += 1
+                elif ch == ")":
+                    _paren_depth -= 1
+            # Check if this line closes the generic clause (depth reaches 0)
+            if _paren_depth <= 0:
                 in_generic = False
                 # Process collected lines
                 _collect_generics(
@@ -289,6 +349,7 @@ def _parse_generic_declarations(
                 )
                 entity_name = None
                 entity_start = None
+                _paren_depth = 0
 
     return results
 
@@ -302,13 +363,28 @@ def _collect_generics(
     results: list[GenericDeclaration],
 ) -> None:
     """Parse individual generic declarations from collected clause lines."""
-    # Reconstruct the full generic clause text (drop the opening '(' and closing ')')
+    # Reconstruct the full generic clause text
     full_text = "\n".join(generic_lines)
 
-    # Remove the outer generic(...) wrapper
-    # Find content between first '(' and last ')'
+    # Remove the outer generic(...) wrapper using proper paren nesting.
+    # Find the first '(' and then walk forward tracking nesting depth;
+    # the matching ')' that brings depth back to 0 is the clause closer.
     open_paren = full_text.index("(")
-    close_paren = full_text.rindex(")")
+    depth = 0
+    close_paren = len(full_text) - 1  # fallback: last char
+    in_str = False
+    for i in range(open_paren, len(full_text)):
+        ch = full_text[i]
+        if ch == '"' and (i == 0 or full_text[i - 1] != "\\"):
+            in_str = not in_str
+        elif not in_str:
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    close_paren = i
+                    break
     body = full_text[open_paren + 1 : close_paren]
 
     # Split on semicolons to get individual declarations
@@ -478,20 +554,33 @@ def get_known_defaults(
 ) -> dict[str, str]:
     """Return a mapping of *generic_name → default_text* for all known defaults.
 
-    Only declarations with ``disposition == 'known'`` are included.
-    When multiple entities define the same generic name, the last
-    declaration wins (caller should use :func:`get_generics_for_entity`
-    for entity-scoped lookups).
+    Only declarations with ``disposition == 'known'`` and a concrete
+    ``default_text`` are included.  When the same generic name appears in
+    more than one entity the function fails closed (raises ``ValueError``)
+    rather than silently picking one; use :func:`get_generics_for_entity`
+    for entity-scoped lookups.
 
     Parameters
         extraction:  Result from :func:`extract_vhdl_generics`.
 
     Returns
         A dictionary mapping generic names to their default text.
+
+    Raises
+        ValueError: if the same generic name has known defaults in
+            multiple entities.
     """
     result: dict[str, str] = {}
+    seen_in: dict[str, str] = {}  # name → entity_name
     for entity in extraction.entities:
         for g in entity.generics:
             if g.disposition == DISPOSITION_KNOWN and g.default_text is not None:
-                result[g.generic_name] = g.default_text
+                name = g.generic_name
+                if name in seen_in and seen_in[name] != entity.entity_name:
+                    raise ValueError(
+                        f"Duplicate known default for generic '{name}' "
+                        f"in entities '{seen_in[name]}' and '{entity.entity_name}'"
+                    )
+                seen_in[name] = entity.entity_name
+                result[name] = g.default_text
     return result

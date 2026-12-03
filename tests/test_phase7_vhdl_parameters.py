@@ -349,3 +349,204 @@ class TestInterfaceContract:
         )
         with pytest.raises(Exception):
             g.generic_name = "changed"  # type: ignore[misc]
+
+
+# ── high-probe tests for the reported bugs ──────────────────────────
+
+class TestSingleLineEntity:
+    """entity cpu is; generic (...); end entity; on one line."""
+
+    def test_single_line_entity_yields_declaration(self, tmp_path):
+        f = tmp_path / "one.vhd"
+        f.write_text(
+            'entity cpu is; generic (WIDTH : integer := 8); end entity cpu;'
+        )
+        result = extract_vhdl_generics([f])
+        assert len(result.entities) == 1
+        assert result.entities[0].entity_name == "cpu"
+        assert len(result.entities[0].generics) == 1
+        assert result.entities[0].generics[0].generic_name == "WIDTH"
+        assert result.entities[0].generics[0].default_text == "8"
+
+    def test_single_line_no_default(self, tmp_path):
+        f = tmp_path / "one.vhd"
+        f.write_text(
+            'entity cpu is; generic (WIDTH : integer); end entity cpu;'
+        )
+        result = extract_vhdl_generics([f])
+        assert len(result.entities) == 1
+        g = result.entities[0].generics[0]
+        assert g.generic_name == "WIDTH"
+        assert g.default_text is None
+        assert g.disposition == DISPOSITION_KNOWN
+
+
+class TestStringDefaultOnNonStringType:
+    """WIDTH : integer := \"oops\" must not be known."""
+
+    def test_string_literal_on_integer_is_unsupported(self, tmp_path):
+        f = tmp_path / "bad.vhd"
+        f.write_text(
+            'entity test is generic (WIDTH : integer := "oops"); end entity test;'
+        )
+        result = extract_vhdl_generics([f])
+        g = result.entities[0].generics[0]
+        assert g.generic_name == "WIDTH"
+        assert g.written_type == "integer"
+        assert g.default_text == '"oops"'
+        assert g.disposition == DISPOSITION_UNSUPPORTED
+        assert g.default_status == DISPOSITION_UNSUPPORTED
+
+    def test_string_literal_on_boolean_is_unsupported(self, tmp_path):
+        f = tmp_path / "bad.vhd"
+        f.write_text(
+            'entity test is generic (FLAG : boolean := "yes"); end entity test;'
+        )
+        result = extract_vhdl_generics([f])
+        g = result.entities[0].generics[0]
+        assert g.disposition == DISPOSITION_UNSUPPORTED
+
+    def test_string_literal_on_string_is_known(self, tmp_path):
+        f = tmp_path / "good.vhd"
+        f.write_text(
+            'entity test is generic (NAME : string := "hello"); end entity test;'
+        )
+        result = extract_vhdl_generics([f])
+        g = result.entities[0].generics[0]
+        assert g.disposition == DISPOSITION_KNOWN
+
+
+class TestVHDLCommentsInGenerics:
+    """Comments must not produce fake declarations."""
+
+    def test_comment_after_default_stripped(self, tmp_path):
+        f = tmp_path / "cmt.vhd"
+        f.write_text(
+            'entity test is\n'
+            '  generic (WIDTH : integer := 8; -- width in bits\n'
+            '           HEIGHT : integer := 16);\n'
+            'end entity test;\n'
+        )
+        result = extract_vhdl_generics([f])
+        assert len(result.entities) == 1
+        names = [g.generic_name for g in result.entities[0].generics]
+        assert names == ["WIDTH", "HEIGHT"]
+        # WIDTH default must NOT contain comment text
+        assert result.entities[0].generics[0].default_text == "8"
+
+    def test_comment_line_not_parsed_as_declaration(self, tmp_path):
+        f = tmp_path / "cmt.vhd"
+        f.write_text(
+            'entity test is\n'
+            '  generic (\n'
+            '    -- WIDTH : integer := 999\n'
+            '    WIDTH : integer := 8\n'
+            '  );\n'
+            'end entity test;\n'
+        )
+        result = extract_vhdl_generics([f])
+        assert len(result.entities[0].generics) == 1
+        assert result.entities[0].generics[0].generic_name == "WIDTH"
+
+
+class TestUnknownTypeWithDefault:
+    """Unknown types should be unsupported regardless of default."""
+
+    def test_unknown_type_string_default_unsupported(self, tmp_path):
+        f = tmp_path / "unk.vhd"
+        f.write_text(
+            'entity test is\n'
+            '  generic (P : my_type := "val");\n'
+            'end entity test;\n'
+        )
+        result = extract_vhdl_generics([f])
+        g = result.entities[0].generics[0]
+        assert g.written_type == "my_type"
+        assert g.disposition == DISPOSITION_UNSUPPORTED
+
+    def test_unknown_type_numeric_default_unsupported(self, tmp_path):
+        f = tmp_path / "unk.vhd"
+        f.write_text(
+            'entity test is\n'
+            '  generic (P : my_type := 42);\n'
+            'end entity test;\n'
+        )
+        result = extract_vhdl_generics([f])
+        g = result.entities[0].generics[0]
+        assert g.disposition == DISPOSITION_UNSUPPORTED
+
+
+class TestMissingDefaultNotInKnownDefaults:
+    """A missing default must not become a concrete selected value."""
+
+    def test_no_default_excluded_from_known_defaults(self, tmp_path):
+        f = tmp_path / "nod.vhd"
+        f.write_text(
+            'entity test is\n'
+            '  generic (WIDTH : integer);\n'
+            'end entity test;\n'
+        )
+        result = extract_vhdl_generics([f])
+        defaults = get_known_defaults(result)
+        assert "WIDTH" not in defaults
+
+
+class TestDuplicateGenericNamesAcrossEntities:
+    """Same generic name in different entities must not silently last-wins."""
+
+    def test_duplicate_name_raises_value_error(self, tmp_path):
+        f = tmp_path / "dup.vhd"
+        f.write_text(
+            'entity A is generic (WIDTH : integer := 8); end entity A;\n'
+            'entity B is generic (WIDTH : integer := 16); end entity B;\n'
+        )
+        result = extract_vhdl_generics([f])
+        assert len(result.entities) == 2
+        with pytest.raises(ValueError, match="Duplicate known default"):
+            get_known_defaults(result)
+
+    def test_same_name_same_entity_ok(self, tmp_path):
+        """Same generic name within one entity is fine (different defaults)."""
+        f = tmp_path / "dup.vhd"
+        f.write_text(
+            'entity A is\n'
+            '  generic (WIDTH : integer := 8; WIDTH2 : integer := 16);\n'
+            'end entity A;\n'
+        )
+        result = extract_vhdl_generics([f])
+        defaults = get_known_defaults(result)
+        assert defaults["WIDTH"] == "8"
+        assert defaults["WIDTH2"] == "16"
+
+
+class TestMalformedGenerics:
+    """Malformed generic lines should not crash the parser."""
+
+    def test_malformed_generic_line(self, tmp_path):
+        f = tmp_path / "mal.vhd"
+        f.write_text(
+            'entity test is\n'
+            '  generic (BAD_LINE\n'
+            '           WIDTH : integer := 8);\n'
+            'end entity test;\n'
+        )
+        result = extract_vhdl_generics([f])
+        assert len(result.entities) == 1
+        # BAD_LINE + WIDTH merged (no semicolon separator) → one unsupported
+        names = [g.generic_name for g in result.entities[0].generics]
+        assert "BAD_LINE" in names
+        assert len(result.entities[0].generics) == 1
+        assert result.entities[0].generics[0].disposition == DISPOSITION_UNSUPPORTED
+
+    def test_port_clause_not_confused_for_generic(self, tmp_path):
+        f = tmp_path / "prt.vhd"
+        f.write_text(
+            'entity test is\n'
+            '  generic (WIDTH : integer := 8);\n'
+            '  port (clk : in std_logic);\n'
+            'end entity test;\n'
+        )
+        result = extract_vhdl_generics([f])
+        assert len(result.entities) == 1
+        assert len(result.entities[0].generics) == 1
+        assert result.entities[0].generics[0].generic_name == "WIDTH"
