@@ -39,6 +39,10 @@ choices are reported separately. The existing per-variant publication path
 and result statuses are reused; successful choices get separate identities,
 reports and neutral configs. Stage defines contribute to variant identity and
 `tool_options.simulation.defines`, not to an invented HDL parameter binding.
+Their Discover-internal domain binding is a non-null mapping with
+`kind=stage_define`, `stage=simulation` and an exact macro target; this does
+not add a kind to neutral `project_selected_values` or place a macro in
+`design.selected_values`.
 No arbitrary source patching is authorized.
 
 ## Functional subphases and fixed checks
