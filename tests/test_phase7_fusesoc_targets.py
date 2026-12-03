@@ -189,6 +189,7 @@ def _write_core(tmp_path: Path, name: str, content: str) -> Path:
     root.mkdir()
     # Create source files so path validation passes
     (root / "rtl").mkdir(exist_ok=True)
+    (root / "rtl" / "inc").mkdir(exist_ok=True)
     (root / "include").mkdir(exist_ok=True)
     (root / "rtl").joinpath("common.sv").write_text("module common; endmodule\n")
     (root / "rtl").joinpath("sim.sv").write_text("module sim; endmodule\n")
@@ -203,6 +204,7 @@ def _write_core(tmp_path: Path, name: str, content: str) -> Path:
     (root / "rtl").joinpath("a.sv").write_text("module a; endmodule\n")
     (root / "rtl").joinpath("b.sv").write_text("module b; endmodule\n")
     (root / "rtl").joinpath("rtl.sv").write_text("module rtl; endmodule\n")
+    (root / "rtl").joinpath("header.h").write_text("// header\n")
     (root / name).write_text(content)
     return root
 
@@ -243,7 +245,7 @@ def test_explicit_target_single_proposal(tmp_path: Path) -> None:
 
     assert len(result.targets) == 1
     assert result.targets[0].target_id == "synth"
-    assert result.targets[0].stage == "synthesis"
+    assert result.targets[0].stage == "other"
     assert len(result.targets[0].sources) == 3
 
 
@@ -278,13 +280,13 @@ def test_language_mixed(tmp_path: Path) -> None:
 def test_stage_synthesis(tmp_path: Path) -> None:
     root = _write_core(tmp_path, "stg.core", _MULTI_TARGET_CORE)
     result = propose_fusesoc_targets(str(root), "stg.core", target="synth")
-    assert result.targets[0].stage == "synthesis"
+    assert result.targets[0].stage == "other"
 
 
 def test_stage_simulation(tmp_path: Path) -> None:
     root = _write_core(tmp_path, "stg.core", _MULTI_TARGET_CORE)
     result = propose_fusesoc_targets(str(root), "stg.core", target="sim")
-    assert result.targets[0].stage == "simulation"
+    assert result.targets[0].stage == "other"
 
 
 def test_stage_other(tmp_path: Path) -> None:
@@ -659,6 +661,41 @@ def test_list_fusesoc_targets_path_escape_refused(tmp_path: Path) -> None:
         list_fusesoc_targets(str(root), "foo/../../../etc/passwd")
 
 
+def test_both_entry_points_reject_absolute_and_symlink_manifest(tmp_path: Path) -> None:
+    root = _write_core(tmp_path, "safe.core", _MULTI_TARGET_CORE)
+    outside = tmp_path / "outside.core"
+    outside.write_text(_MULTI_TARGET_CORE)
+    (root / "linked.core").symlink_to(outside)
+    for name in ("../outside.core", str(outside), "linked.core"):
+        with pytest.raises(_Unsafe):
+            propose_fusesoc_targets(str(root), name)
+        with pytest.raises(_Unsafe):
+            list_fusesoc_targets(str(root), name)
+
+
+def test_missing_include_directory_and_header_are_unsupported(tmp_path: Path) -> None:
+    core = """CAPI=2:
+name: local:missinginclude:cpu:1.0
+filesets:
+  rtl:
+    file_type: systemVerilogSource
+    include_dirs: [not_here]
+    files: [rtl/main.sv]
+targets:
+  default:
+    filesets: [rtl]
+"""
+    root = _write_core(tmp_path, "missinginclude.core", core)
+    with pytest.raises(_Unsupported, match="include directory does not exist"):
+        propose_fusesoc_targets(str(root), "missinginclude.core", target="default")
+    (root / "missinginclude.core").write_text(core.replace(
+        "include_dirs: [not_here]\n    files: [rtl/main.sv]",
+        "files: [rtl/main.sv, {rtl/missing.h: {is_include_file: true}}]",
+    ))
+    with pytest.raises(_Unsupported, match="include file does not exist"):
+        propose_fusesoc_targets(str(root), "missinginclude.core", target="default")
+
+
 # ---------------------------------------------------------------------------
 # Tests: 7B.3 — missing source file → unusable status
 # ---------------------------------------------------------------------------
@@ -821,15 +858,15 @@ targets:
     assert tp.stage == "other"
 
 
-def test_sim_target_with_sources_gets_simulation_stage(tmp_path: Path) -> None:
-    """A 'sim' target with sources correctly gets stage 'simulation'."""
+def test_sim_target_with_sources_keeps_stage_unknown(tmp_path: Path) -> None:
+    """A target name alone does not establish the actual job stage."""
     root = _write_core(tmp_path, "stg3.core", _MULTI_TARGET_CORE)
     result = propose_fusesoc_targets(str(root), "stg3.core", target="sim")
-    assert result.targets[0].stage == "simulation"
+    assert result.targets[0].stage == "other"
 
 
-def test_synth_target_with_sources_gets_synthesis_stage(tmp_path: Path) -> None:
-    """A 'synth' target with sources correctly gets stage 'synthesis'."""
+def test_synth_target_with_sources_keeps_stage_unknown(tmp_path: Path) -> None:
+    """A target name alone does not establish the actual job stage."""
     root = _write_core(tmp_path, "stg4.core", _MULTI_TARGET_CORE)
     result = propose_fusesoc_targets(str(root), "stg4.core", target="synth")
-    assert result.targets[0].stage == "synthesis"
+    assert result.targets[0].stage == "other"

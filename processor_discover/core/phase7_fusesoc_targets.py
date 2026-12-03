@@ -244,7 +244,10 @@ def _parse_fileset(
 
     defines.extend(_defines(fs.get("define"), "fileset define"))
     for item in _strings(fs.get("include_dirs"), "fileset include_dirs"):
-        includes.append(_safe_path(root, base, item))
+        include = _safe_path(root, base, item)
+        if not (root / include).is_dir():
+            raise _Unsupported(f"include directory does not exist: {include!r}")
+        includes.append(include)
 
     file_list = fs.get("files")
     if not isinstance(file_list, list):
@@ -278,8 +281,11 @@ def _parse_fileset(
 
         resolved = _safe_path(root, base, path_str)
 
-        # Handle is_include_file: treat as include directory, not a source
+        # Handle is_include_file: treat an existing header as an include
+        # directory, never silently accept a missing or escaping header.
         if attributes.get("is_include_file"):
+            if not (root / resolved).is_file():
+                raise _Unsupported(f"include file does not exist: {resolved!r}")
             parent = Path(resolved).parent.as_posix()
             if parent not in includes:
                 includes.append(parent)
@@ -387,16 +393,8 @@ def _parse_target(
     else:
         language = "other"
 
-    # Stage classification: static target selection may produce a stage hint,
-    # but an unexecuted stage cannot be represented as a validated
-    # simulation/synthesis job.  Only assign simulation/synthesis when the
-    # target has sources; otherwise fall back to "other".
-    if sources and target_id == "synth":
-        stage = "synthesis"
-    elif sources and target_id == "sim":
-        stage = "simulation"
-    else:
-        stage = "other"
+    # CAPI target spelling alone is no evidence of an effective job stage.
+    stage = "other"
 
     # Core-level features propagate to every target's unsupported list
     for feat in core_features:
@@ -458,10 +456,7 @@ def propose_fusesoc_targets(
         if not root.is_dir():
             raise _Unsupported("repository root is not a directory")
 
-        manifest = Path(manifest_path)
-        if manifest.is_absolute():
-            raise _Unsafe("manifest path must be repository-relative")
-
+        manifest = Path(_safe_path(root, root, manifest_path))
         full = root / manifest
         if not full.is_file():
             raise _Unsupported("manifest is not a regular file")
@@ -567,10 +562,7 @@ def list_fusesoc_targets(
     when the manifest cannot be read.
     """
     root = Path(repo_root).resolve(strict=True)
-    # Validate manifest path does not escape the repository
-    if manifest_path.startswith("..") or "/../" in manifest_path:
-        raise _Unsafe(f"manifest path escapes repository: {manifest_path!r}")
-    full = root / manifest_path
+    full = root / _safe_path(root, root, manifest_path)
     data_text = full.read_text(encoding="utf-8")
     if not data_text.startswith("CAPI=2:\n"):
         raise _Unsupported("CAPI 2 header is absent")
