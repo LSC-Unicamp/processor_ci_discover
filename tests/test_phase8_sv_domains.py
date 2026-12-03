@@ -55,27 +55,35 @@ class TestHelperFunctions:
 
     def test_adjacent_window(self):
         assert _adjacent_window(5) == (4, 5, 6)
-        # value=0: window is [-1, 0, 1] → negatives filtered → (0, 1)
+        # value=0: window is [-1, 0, 1] -> negatives filtered -> (0, 1)
         assert _adjacent_window(0) == (0, 1)
         assert _adjacent_window(100) == (99, 100, 101)
 
-    def test_source_sha256(self, tmp_path):
+    def test_source_sha256_whole_file(self, tmp_path):
+        """source_sha256 must hash the whole file bytes, not just one line."""
         path = tmp_path / "test.sv"
-        path.write_text("module m; parameter X = 1; endmodule\n", encoding="utf-8")
-        sha = _source_sha256(str(tmp_path), "test.sv", 1)
+        content = "module m;\n  parameter X = 1;\nendmodule\n"
+        path.write_text(content, encoding="utf-8")
+        sha = _source_sha256(str(tmp_path), "test.sv")
         assert sha is not None
         assert len(sha) == 64
-        # splitlines strips the trailing newline, so hash is on the line without it
-        expected = hashlib.sha256(b"module m; parameter X = 1; endmodule").hexdigest()
+        # Must equal hashlib.sha256(path.read_bytes()).hexdigest()
+        expected = hashlib.sha256(path.read_bytes()).hexdigest()
         assert sha == expected
 
     def test_source_sha256_missing_file(self):
-        assert _source_sha256("/nonexistent", "missing.sv", 1) is None
+        assert _source_sha256("/nonexistent", "missing.sv") is None
 
-    def test_source_sha256_out_of_range(self, tmp_path):
-        path = tmp_path / "t.sv"
-        path.write_text("line1\nline2\n", encoding="utf-8")
-        assert _source_sha256(str(tmp_path), "t.sv", 99) is None
+    def test_source_sha256_different_files_different_hashes(self, tmp_path):
+        """Two files with same content but different names have same hash;
+        different content produces different hash."""
+        p1 = tmp_path / "a.sv"
+        p2 = tmp_path / "b.sv"
+        p1.write_text("module m; endmodule\n", encoding="utf-8")
+        p2.write_text("module n; endmodule\n", encoding="utf-8")
+        sha1 = _source_sha256(str(tmp_path), "a.sv")
+        sha2 = _source_sha256(str(tmp_path), "b.sv")
+        assert sha1 != sha2
 
 
 # ---------------------------------------------------------------------------
@@ -120,7 +128,7 @@ class TestValueInference:
 
 
 # ---------------------------------------------------------------------------
-# End-to-end: bool parameter
+# End-to-end: bool parameter -> (False, True) candidates
 # ---------------------------------------------------------------------------
 
 
@@ -131,7 +139,7 @@ def test_bool_parameter_domain(tmp_path):
         encoding="utf-8",
     )
     result = infer_sv_domain_evidence(
-        ["rtl.sv"], repo_root=str(tmp_path), top_name="mytop"
+        ["rtl.sv"], repo_root=str(tmp_path), top_name="mytop", family="sv"
     )
     assert len(result.evidence) == 1
     ev = result.evidence[0]
@@ -140,9 +148,11 @@ def test_bool_parameter_domain(tmp_path):
     assert ev.value_type == "bool"
     assert ev.domain_kind == "declared"
     assert ev.disposition == "searchable"
-    assert ev.candidates == (True,)
+    # Both Boolean candidates in stable order
+    assert ev.candidates == (False, True)
+    # Seed retains the source literal value
     assert ev.seed is True
-    assert ev.binding == {"kind": "verilog_top_param", "target": "ENABLE"}
+    assert ev.binding == {"kind": "verilog_top_param", "target": "ENABLE", "top_name": "mytop"}
     assert ev.source_sha256 is not None
     assert len(ev.source_sha256) == 64
 
@@ -154,11 +164,13 @@ def test_bool_false_parameter(tmp_path):
         encoding="utf-8",
     )
     result = infer_sv_domain_evidence(
-        ["rtl.sv"], repo_root=str(tmp_path), top_name="mytop"
+        ["rtl.sv"], repo_root=str(tmp_path), top_name="mytop", family="sv"
     )
     ev = result.evidence[0]
     assert ev.value_type == "bool"
-    assert ev.candidates == (False,)
+    # Both candidates regardless of source value
+    assert ev.candidates == (False, True)
+    # Seed is the source value
     assert ev.seed is False
 
 
@@ -174,7 +186,7 @@ def test_integer_parameter_domain(tmp_path):
         encoding="utf-8",
     )
     result = infer_sv_domain_evidence(
-        ["rtl.sv"], repo_root=str(tmp_path), top_name="mytop"
+        ["rtl.sv"], repo_root=str(tmp_path), top_name="mytop", family="sv"
     )
     assert len(result.evidence) == 1
     ev = result.evidence[0]
@@ -183,7 +195,38 @@ def test_integer_parameter_domain(tmp_path):
     assert ev.disposition == "searchable"
     assert 32 in ev.candidates
     assert ev.seed == 32
-    assert ev.binding == {"kind": "verilog_top_param", "target": "WIDTH"}
+    assert ev.binding == {"kind": "verilog_top_param", "target": "WIDTH", "top_name": "mytop"}
+    # No false packed-width bounds
+    assert ev.range_min is None
+    assert ev.range_max is None
+    assert ev.range_step is None
+
+
+# ---------------------------------------------------------------------------
+# End-to-end: no false packed-width bounds
+# ---------------------------------------------------------------------------
+
+
+def test_packed_width_no_bounds(tmp_path):
+    """HDL packed width [7:0] describes representation width, not a
+    legal parameter-value interval 0..7."""
+    path = tmp_path / "rtl.sv"
+    path.write_text(
+        "module mytop #(\n"
+        "  parameter bit [7:0] FLAGS = 8'hFF,\n"
+        "  parameter logic [3:0] MODE = 4\n"
+        ")(); endmodule\n",
+        encoding="utf-8",
+    )
+    result = infer_sv_domain_evidence(
+        ["rtl.sv"], repo_root=str(tmp_path), top_name="mytop", family="sv"
+    )
+    by_name = {ev.name: ev for ev in result.evidence}
+    for name in ("FLAGS", "MODE"):
+        ev = by_name[name]
+        assert ev.range_min is None, f"{name}: range_min must be None"
+        assert ev.range_max is None, f"{name}: range_max must be None"
+        assert ev.range_step is None, f"{name}: range_step must be None"
 
 
 # ---------------------------------------------------------------------------
@@ -199,21 +242,38 @@ def test_same_name_two_modules(tmp_path):
         encoding="utf-8",
     )
     # No top_name filter: both modules included
-    result = infer_sv_domain_evidence(["rtl.sv"], repo_root=str(tmp_path))
+    result = infer_sv_domain_evidence(["rtl.sv"], repo_root=str(tmp_path), family="sv")
     assert len(result.evidence) == 2
     names = {ev.name for ev in result.evidence}
     assert names == {"FLAG"}
-    # Both should be present
-    bools = {ev.candidates[0] for ev in result.evidence if ev.value_type == "bool"}
-    assert bools == {True, False}
+    # Both candidates should be (False, True)
+    for ev in result.evidence:
+        assert ev.value_type == "bool"
+        assert ev.candidates == (False, True)
 
     # Filter by top_name: only mod_a
     result_a = infer_sv_domain_evidence(
-        ["rtl.sv"], repo_root=str(tmp_path), top_name="mod_a"
+        ["rtl.sv"], repo_root=str(tmp_path), top_name="mod_a", family="sv"
     )
     assert len(result_a.evidence) == 1
     assert result_a.evidence[0].name == "FLAG"
-    assert result_a.evidence[0].candidates == (True,)
+    assert result_a.evidence[0].candidates == (False, True)
+
+
+# ---------------------------------------------------------------------------
+# End-to-end: duplicate top across files fails closed
+# ---------------------------------------------------------------------------
+
+
+def test_duplicate_top_across_files(tmp_path):
+    p1 = tmp_path / "a.sv"
+    p1.write_text("module mytop #(parameter bit X=1)(); endmodule\n", encoding="utf-8")
+    p2 = tmp_path / "b.sv"
+    p2.write_text("module mytop #(parameter bit Y=0)(); endmodule\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="duplicate top"):
+        infer_sv_domain_evidence(
+            ["a.sv", "b.sv"], repo_root=str(tmp_path), top_name="mytop", family="sv"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -232,7 +292,7 @@ def test_unsupported_expression(tmp_path):
         encoding="utf-8",
     )
     result = infer_sv_domain_evidence(
-        ["rtl.sv"], repo_root=str(tmp_path), top_name="mytop"
+        ["rtl.sv"], repo_root=str(tmp_path), top_name="mytop", family="sv"
     )
     by_name = {ev.name: ev for ev in result.evidence}
     for name in ("A", "B", "C"):
@@ -251,7 +311,7 @@ def test_path_containment(tmp_path):
     path = tmp_path / "sub" / "inner.sv"
     path.write_text("module inner #(parameter bit X=0)(); endmodule\n", encoding="utf-8")
     result = infer_sv_domain_evidence(
-        ["sub/inner.sv"], repo_root=str(tmp_path), top_name="inner"
+        ["sub/inner.sv"], repo_root=str(tmp_path), top_name="inner", family="sv"
     )
     assert len(result.evidence) == 1
     assert result.evidence[0].name == "X"
@@ -268,7 +328,89 @@ def test_source_order_preserved(tmp_path):
         encoding="utf-8",
     )
     result = infer_sv_domain_evidence(
-        ["rtl.sv"], repo_root=str(tmp_path), top_name="mytop"
+        ["rtl.sv"], repo_root=str(tmp_path), top_name="mytop", family="sv"
     )
     names = [ev.name for ev in result.evidence]
     assert names == ["Z", "A", "M"]
+
+
+def test_source_order_unique_per_file(tmp_path):
+    """source_order must describe the selected input file order once per
+    file, not repeat a file for every parameter declaration."""
+    p1 = tmp_path / "a.sv"
+    p1.write_text(
+        "module mod_a #(\n"
+        "  parameter bit X = 0,\n"
+        "  parameter bit Y = 1\n"
+        ")(); endmodule\n",
+        encoding="utf-8",
+    )
+    p2 = tmp_path / "b.sv"
+    p2.write_text(
+        "module mod_b #(\n"
+        "  parameter int Z = 42\n"
+        ")(); endmodule\n",
+        encoding="utf-8",
+    )
+    result = infer_sv_domain_evidence(
+        ["a.sv", "b.sv"], repo_root=str(tmp_path), family="sv"
+    )
+    # Each file appears exactly once in source_order
+    assert result.source_order == (
+        str(tmp_path / "a.sv"),
+        str(tmp_path / "b.sv"),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Family argument
+# ---------------------------------------------------------------------------
+
+
+def test_family_argument(tmp_path):
+    path = tmp_path / "rtl.sv"
+    path.write_text("module mytop #(parameter bit X=0)(); endmodule\n", encoding="utf-8")
+    result = infer_sv_domain_evidence(
+        ["rtl.sv"], repo_root=str(tmp_path), top_name="mytop", family="custom_family"
+    )
+    assert result.evidence[0].family == "custom_family"
+
+
+def test_family_empty_raises(tmp_path):
+    path = tmp_path / "rtl.sv"
+    path.write_text("module mytop #(parameter bit X=0)(); endmodule\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="family must be a non-empty string"):
+        infer_sv_domain_evidence(
+            ["rtl.sv"], repo_root=str(tmp_path), family=""
+        )
+
+
+# ---------------------------------------------------------------------------
+# Whole-file SHA-256 verification
+# ---------------------------------------------------------------------------
+
+
+def test_source_sha256_matches_whole_file(tmp_path):
+    """The source_sha256 in evidence must equal hashlib.sha256(path.read_bytes()).hexdigest()."""
+    path = tmp_path / "rtl.sv"
+    content = "module mytop #(parameter bit ENABLE = 1)(); endmodule\n"
+    path.write_text(content, encoding="utf-8")
+    expected = hashlib.sha256(path.read_bytes()).hexdigest()
+
+    result = infer_sv_domain_evidence(
+        ["rtl.sv"], repo_root=str(tmp_path), top_name="mytop", family="sv"
+    )
+    ev = result.evidence[0]
+    assert ev.source_sha256 is not None
+    assert ev.source_sha256 == expected
+
+
+def test_source_sha256_missing_source_none(tmp_path):
+    """Unreadable/missing source cannot become a searchable record."""
+    # Use a file path that doesn't exist in repo_root
+    result = infer_sv_domain_evidence(
+        ["missing.sv"], repo_root=str(tmp_path), family="sv"
+    )
+    assert len(result.evidence) == 1
+    assert result.evidence[0].source_sha256 is None
+    assert result.evidence[0].disposition == "unknown"

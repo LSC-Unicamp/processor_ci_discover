@@ -79,15 +79,17 @@ def _is_range_type(type_text: str) -> bool:
     return bool(re.search(r"\[\s*\d+\s*:\s*\d+\s*\]", type_text))
 
 
-def _source_sha256(repo_root: str | None, file_path: str, line_no: int) -> str | None:
-    """Return hex SHA-256 of the exact source bytes on *line_no*."""
+def _source_sha256(repo_root: str | None, file_path: str) -> str | None:
+    """Return hex SHA-256 of the exact whole-file source bytes.
+
+    The digest must equal ``hashlib.sha256(path.read_bytes()).hexdigest()``
+    for the selected file.  An unreadable or missing source cannot become a
+    searchable record (returns ``None``).
+    """
     try:
         root = Path(repo_root).resolve() if repo_root else None
         path = (root / file_path).resolve() if root else Path(file_path).resolve()
-        text = path.read_text(encoding="utf-8")
-        lines = text.splitlines()
-        if 1 <= line_no <= len(lines):
-            return hashlib.sha256(lines[line_no - 1].encode("utf-8")).hexdigest()
+        return hashlib.sha256(path.read_bytes()).hexdigest()
     except (OSError, UnicodeError):
         pass
     return None
@@ -123,6 +125,23 @@ def _filter_for_top(
         d for d in ledger.declarations
         if d.module_name == top_name
     ]
+
+
+def _check_duplicate_top(
+    ledger: ParameterLedger,
+    top_name: str,
+) -> None:
+    """Fail closed when *top_name* matches declarations in multiple files
+    unless a safe selected-file disambiguator is provided."""
+    files: set[str] = set()
+    for d in ledger.declarations:
+        if d.module_name == top_name:
+            files.add(d.file_path)
+    if len(files) > 1:
+        raise ValueError(
+            f"duplicate top '{top_name}' declared across files: "
+            f"{sorted(files)}"
+        )
 
 
 def _infer_value_type(decl: ParameterDeclaration) -> tuple[str, str | None]:
@@ -174,8 +193,9 @@ def _build_candidates(
 ) -> tuple:
     """Build candidates tuple based on inferred type and default."""
     if value_type == "bool" and default is not None:
-        bool_val = default == "1" or default == "'b1"
-        return (bool_val,)
+        # A proven 1-bit Boolean parameter offers both (False, True)
+        # in stable order; the source literal is retained as seed.
+        return (False, True)
     if value_type == "int" and default is not None:
         cleaned = default.replace("_", "")
         try:
@@ -199,14 +219,19 @@ def _build_range_bounds(
     value_type: str,
     type_text: str,
 ) -> tuple[int | None, int | None, int | None]:
-    """Extract range bounds from a type specifier like [7:0]."""
-    if value_type not in ("int", "range"):
+    """Extract range bounds from a type specifier like [7:0].
+
+    HDL packed width describes representation width, not a legal
+    parameter-value interval.  Return unknown bounds unless we can
+    safely infer the selected parameter's scalar type from evidence
+    other than the packed width itself.
+    """
+    if value_type == "range":
         return None, None, None
-    match = re.search(r"\[\s*(\d+)\s*:\s*(\d+)\s*\]", type_text)
-    if match:
-        high = int(match.group(1))
-        low = int(match.group(2))
-        return low, high, 1
+    if value_type != "int":
+        return None, None, None
+    # For plain int type without a packed-width specifier, leave
+    # bounds unknown so we do not invent an interval.
     return None, None, None
 
 
@@ -215,6 +240,7 @@ def infer_sv_domain_evidence(
     *,
     repo_root: str | None = None,
     top_name: str | None = None,
+    family: str = "sv",
 ) -> SvDomainResult:
     """Produce ordered ``DomainEvidence`` for SV/Verilog parameters.
 
@@ -227,16 +253,31 @@ def infer_sv_domain_evidence(
     top_name:
         When provided, filter to declarations belonging to the selected
         top module only.
+    family:
+        The actual catalog/core family name.  Must be a non-empty string.
 
     Returns
     -------
     SvDomainResult
         Ordered evidence list and the effective source order.
     """
+    if not family:
+        raise ValueError("family must be a non-empty string")
+
     ledger = extract_sv_parameters(source_files, repo_root=repo_root)
 
-    # Honor selected-source order: Phase 7 already preserves order.
-    effective_order = tuple(d.file_path for d in ledger.declarations)
+    # Fail closed on duplicate top declarations across files.
+    if top_name is not None:
+        _check_duplicate_top(ledger, top_name)
+
+    # Honor selected-source order: preserve unique files in order.
+    seen: set[str] = set()
+    effective_order: list[str] = []
+    for d in ledger.declarations:
+        if d.file_path not in seen:
+            seen.add(d.file_path)
+            effective_order.append(d.file_path)
+    effective_order = tuple(effective_order)
 
     declarations: list[ParameterDeclaration]
     if top_name is not None:
@@ -258,10 +299,10 @@ def infer_sv_domain_evidence(
         # Build range bounds
         range_min, range_max, range_step = _build_range_bounds(value_type, decl.type_text)
 
-        # Build binding
+        # Build binding with exact selected top name
         binding: Mapping[str, object] | None = None
         if top_name is not None:
-            binding = {"kind": "verilog_top_param", "target": decl.name}
+            binding = {"kind": "verilog_top_param", "target": decl.name, "top_name": top_name}
 
         # Determine disposition
         if value_type in ("bool", "int", "range"):
@@ -295,10 +336,10 @@ def infer_sv_domain_evidence(
                 except ValueError:
                     seed = decl.default
 
-        source_sha = _source_sha256(repo_root, decl.file_path, decl.line_no)
+        source_sha = _source_sha256(repo_root, decl.file_path)
 
         evidence = DomainEvidence(
-            family="sv",
+            family=family,
             name=decl.name,
             value_type=value_type,
             domain_kind=domain_kind,
