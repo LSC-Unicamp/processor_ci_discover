@@ -103,6 +103,10 @@ def plan_coordinate_search(
         attempt.to_dict()
         if set(attempt.selected_values) != set(selected):
             raise ValueError("prior attempt is not a complete seed-shaped vector")
+        # A budgeted-out choice is a record of non-execution. A later run with
+        # an increased cap must still be able to schedule that exact vector.
+        if attempt.outcome == "untried":
+            continue
         key = _key(attempt.selected_values)
         seen.add(key)
         if attempt.invocation_ids:

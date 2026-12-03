@@ -95,3 +95,14 @@ def test_rejected_seed_does_not_open_neighborhood():
     assert result.next_choice is None
     assert result.untried == ()
     assert result.jobs_used == 1
+
+
+def test_budgeted_out_seed_and_neighbor_can_run_after_budget_increases():
+    seed_untried = SearchAttemptEvidence(0, {"A": 0, "B": 0}, (),
+                                         "untried", "seed", (), "old budget")
+    first = plan(prior=(seed_untried,))
+    assert first.next_choice.selected_values == {"A": 0, "B": 0}
+    neighbor_untried = SearchAttemptEvidence(1, {"A": 1, "B": 0}, (),
+                                             "untried", "neighbor", (), "old budget")
+    resumed = plan(prior=(evidence({"A": 0, "B": 0}), neighbor_untried))
+    assert resumed.next_choice.selected_values == {"A": 1, "B": 0}
