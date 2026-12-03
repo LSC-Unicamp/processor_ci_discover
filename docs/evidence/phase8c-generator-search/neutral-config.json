@@ -1,0 +1,43 @@
+{
+  "kind": "core-config",
+  "schema_version": "1.1.0",
+  "config_key": "vexriscv-feec0b16fbf123c7-201dd24d3576fa3c",
+  "name": "VexRiscv",
+  "folder": "source",
+  "repository": "https://github.com/SpinalHDL/VexRiscv",
+  "source_sets": {
+    "files": [
+      "VexRiscv.v"
+    ],
+    "include_dirs": [],
+    "source_files": [
+      "src/main/scala/vexriscv/VexRiscv.scala",
+      "src/main/scala/vexriscv/plugin/PmpPluginNapot.scala",
+      "src/main/scala/vexriscv/ip/DataCache.scala",
+      "src/main/scala/vexriscv/ip/InstructionCache.scala",
+      "src/main/scala/vexriscv/demo/MuraxUtiles.scala",
+      "src/main/scala/vexriscv/demo/MuraxUtiles.scala",
+      "src/main/scala/vexriscv/demo/Briey.scala",
+      "src/main/scala/vexriscv/demo/smp/VexRiscvSmpCluster.scala",
+      "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/GCDTop.scala",
+      "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/GCDData.scala",
+      "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/GCDCtrl.scala",
+      "doc/gcdPeripheral/src/main/scala/vexriscv/periph/gcd/Apb3GCDCtrl.scala"
+    ]
+  },
+  "elaboration": {
+    "top": "VexRiscv"
+  },
+  "preparation": {
+    "generator": {
+      "command": "sbt \"runMain vexriscv.demo.VexRiscvCachedWishboneForSim\""
+    }
+  },
+  "design": {
+    "family": "vexriscv",
+    "selected_values": {
+      "branch_prediction": "STATIC"
+    }
+  },
+  "source_revision": "2130484fe93c04edc0f17a4991108fdef9db89b3"
+}

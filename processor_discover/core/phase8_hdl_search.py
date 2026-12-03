@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from dataclasses import replace
 from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,55 @@ from .phase8_seed_preflight import SeedBlock, SeedPreflight, preflight_seed
 from .phase8_stage_defines import project_stage_defines
 from .phase8_sv_domains import infer_sv_domain_evidence
 from .phase8_vhdl_domains import build_vhdl_domain_proposals
+from .phase8_generator_domains import scala_recipe_to_candidates
+from .phase7_scala_recipes import ScalaGeneratorRecipe
+
+
+_VEX_SOURCE = "src/main/scala/vexriscv/demo/VexRiscvCachedWishboneForSim.scala"
+_VEX_EVIDENCE = "docs/evidence/phase7d-generator-selected/report.json"
+
+
+def _vexriscv_search_domain(repo: Path, request: Any, args: Any):
+    """Resolve the sole reviewed private recipe without trusting catalog defaults."""
+    row = request.catalog["parameters"][0]
+    if (request.family != "vexriscv" or request.top_module != "VexRiscv"
+            or request.parameter_names != ("branch_prediction",)
+            or request.top_file is not None or request.dependency_target is not None
+            or args.core_name != "VexRiscv"
+            or row.get("name") != "branch_prediction"
+            or row.get("type") != "enum"
+            or row.get("application") != {"kind": "private_recipe", "recipe": "vexriscv"}):
+        raise SearchBlockedError("unsupported private recipe search binding")
+    recipe = ScalaGeneratorRecipe(
+        recipe_id="vexriscv-static-recipe", tool="sbt",
+        target_or_preset="runMain vexriscv.demo.VexRiscvCachedWishboneForSim",
+        authored_inputs=(_VEX_SOURCE,),
+        declared_argv=("sbt", "runMain", "vexriscv.demo.VexRiscvCachedWishboneForSim"),
+        review_state="reviewed", review_reference=_VEX_EVIDENCE,
+    )
+    candidates = scala_recipe_to_candidates(recipe, repo_root=repo)
+    if (len(candidates) != 1 or candidates[0].review_state != "reviewed"
+            or candidates[0].evidence.candidates != ("STATIC",)):
+        raise SearchBlockedError("pinned VexRiscv source digest mismatch")
+    domain = candidates[0].evidence
+    source_ref = domain.evidence_refs[0]
+    domain = replace(domain, seed="STATIC", seed_evidence_ref=source_ref)
+    # The legacy config is a sibling of the selected RV-Bench core checkout.
+    # The existing checked generator verifies its bytes, name, repository URL,
+    # source revision, recipe and build inputs before launching SBT.
+    config_file = repo.resolve().parents[1] / "config/cores/VexRiscv.json"
+    reviewed = {
+        "profile": "rv_bench_rtl_validation",
+        "source_revision": "2130484fe93c04edc0f17a4991108fdef9db89b3",
+        "config_path": str(config_file),
+        "config_sha256": "0b93b78d9e513a3dc690a4b1ab4616cf1e240725966b4d42f13a3f72b9c05ce6",
+        "recipe_sha256": "955409e346199dd5ac6e9773f9237f8e34a9b5494ec2f9234427b1d4bc9b7191",
+        "build_sbt_sha256": "b1b4955643853026cedbc39e31d5e79a46d2c5de406a56635a84b633ec997680",
+        "build_properties_sha256": "b0ed4c2595135af38cd862ddc2e7293714be64ba3ea084990c7136f3d70b14c7",
+        "main_class": "vexriscv.demo.VexRiscvCachedWishboneForSim",
+        "provenance": "RV-Bench/config/cores/VexRiscv.json pre_script; generators/sbt.json SBT 1.6.0",
+    }
+    return domain, reviewed
 
 
 class SearchInputError(ValueError):
@@ -95,12 +145,20 @@ def run_local_hdl_search(args: Any, raw: dict) -> tuple[int, dict]:
     catalog_rows = {row["name"]: row for row in request.catalog["parameters"]}
     if len(catalog_rows) != len(request.catalog["parameters"]):
         raise SearchInputError("duplicate catalog parameter name")
+    generator_mode = any(catalog_rows[name].get("application", {}).get("kind") == "private_recipe"
+                         for name in request.parameter_names)
+    reviewed_chisel_sbt = None
+    if generator_mode:
+        if len(request.catalog["parameters"]) != 1:
+            raise SearchBlockedError("private recipe search requires the exact reviewed catalog binding")
+        generator_domain, reviewed_chisel_sbt = _vexriscv_search_domain(
+            Path(args.local_repo), request, args)
     stage_names = tuple(name for name in request.parameter_names
                         if catalog_rows[name].get("application", {}).get("kind") == "stage_define")
     hdl_names = tuple(name for name in request.parameter_names if name not in stage_names)
     if any(catalog_rows[name].get("application", {}).get("kind") not in
            {"verilog_top_param", "vhdl_generic", "stage_define"}
-           for name in request.parameter_names):
+           for name in request.parameter_names) and not generator_mode:
         raise SearchBlockedError("requested binding is unsupported by local HDL search")
     reviewed = None
     if stage_names:
@@ -127,9 +185,11 @@ def run_local_hdl_search(args: Any, raw: dict) -> tuple[int, dict]:
                                                for name in stage_names},
                               catalog_parameters=ledger.parameters,
                               binding_rows=tuple(reviewed.values()))
-    from dataclasses import replace
-    top_file, hdl_domains = _source_domains(
-        Path(args.local_repo), replace(request, parameter_names=hdl_names), args.max_variants)
+    if generator_mode:
+        top_file, hdl_domains = None, (generator_domain,)
+    else:
+        top_file, hdl_domains = _source_domains(
+            Path(args.local_repo), replace(request, parameter_names=hdl_names), args.max_variants)
     stage_domains = tuple(DomainEvidence(
         request.family, name, declarations[name].catalog_type, "unknown", "searchable",
         tuple(ref for ref in reviewed[name].evidence_refs if ref),
@@ -227,6 +287,7 @@ def run_local_hdl_search(args: Any, raw: dict) -> tuple[int, dict]:
                 selected_values=neutral_values, selection_family=request.family,
                 selection_catalog=neutral_catalog,
                 stage_define_values=stage_values if stage_names else None,
+                reviewed_chisel_sbt=reviewed_chisel_sbt,
             )
         report = context.report_data
         invocation_ids = tuple(dict.fromkeys(
@@ -238,10 +299,28 @@ def run_local_hdl_search(args: Any, raw: dict) -> tuple[int, dict]:
         selected = None
         if report and report.get("final_status") == "success":
             try:
-                selected = select_variant_candidate(choice, context.candidates)
+                # The Chisel branch records its validated candidate in the
+                # saved report, while the HDL branches also populate context.
+                candidates = (context.cache["phase8_report_object"].candidates
+                              if generator_mode else context.candidates)
+                selected = select_variant_candidate(choice, candidates)
             except ValueError:
                 pass
-        if selected is not None and config and config.get("is_simulable") and invocation_ids:
+        generator_evidence = True
+        if generator_mode:
+            invocations = [inv for candidate in report.get("candidates", [])
+                           for inv in candidate.get("invocations", [])] if report else []
+            lineage = (report.get("generated_lineage") or {}) if report else {}
+            generator_evidence = (
+                [(inv.get("command"), inv.get("outcome")) for inv in invocations]
+                == [("sbt", "success"), ("verilator", "success")]
+                and all(inv.get("invocation_id") for inv in invocations)
+                and bool(lineage.get("edges"))
+                and lineage.get("errors") == []
+                and any(recipe.get("source_to_output") for recipe in
+                        report.get("generator_recipes", [])))
+        if (selected is not None and config and config.get("is_simulable")
+                and invocation_ids and generator_evidence):
             flat = dict(config)
             flat.update(top_module=selected.top_module, sim_files=list(selected.files),
                         include_dirs=list(selected.include_dirs))
@@ -258,9 +337,31 @@ def run_local_hdl_search(args: Any, raw: dict) -> tuple[int, dict]:
                                reason=None if entry["status"] == "validated" else
                                failure or "HDL validation failed")
 
+    def generator_preflight(all_domains, *, family, catalog, original_top,
+                            explicit_selected_values=None, reviewed_preset=None,
+                            incompatible_combinations=()):
+        supplied = (explicit_selected_values if explicit_selected_values is not None
+                    else reviewed_preset.selected_values if reviewed_preset is not None else None)
+        if supplied is not None and supplied != {"branch_prediction": "STATIC"}:
+            return SeedPreflight("blocked", None, {}, blocked=SeedBlock(
+                "unsupported_private_value", "only the pinned STATIC recipe is reviewed",
+                ("branch_prediction",)))
+        if reviewed_preset is not None and (
+                reviewed_preset.preset_id != "vexriscv-static-v1"
+                or reviewed_preset.evidence_ref != _VEX_EVIDENCE):
+            return SeedPreflight("blocked", None, {}, blocked=SeedBlock(
+                "unreviewed_preset", "preset lacks the saved pinned evidence",
+                ("branch_prediction",)))
+        return preflight_seed(all_domains, family=family, catalog=catalog,
+                              original_top=original_top,
+                              explicit_selected_values=explicit_selected_values,
+                              reviewed_preset=reviewed_preset,
+                              incompatible_combinations=incompatible_combinations)
+
     result = run_coordinate_search(request, domains, max_attempts=args.max_variants,
                                    total_runtime_seconds=args.run_timeout, execute=execute,
-                                   **({"preflight": stage_preflight} if stage_names else {}))
+                                   **({"preflight": stage_preflight} if stage_names else
+                                      {"preflight": generator_preflight} if generator_mode else {}))
     attempts = [attempt.to_dict() for attempt in result.attempts]
     untried = [{"variant_id": (_identity(request, choice.selected_values,
                                           split_values(choice.selected_values)[2])
