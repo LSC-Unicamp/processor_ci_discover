@@ -1,7 +1,4 @@
-"""Structured, bounded repair assistance at the Discover CLI boundary.
-
-This module does not run repairs. Later runner integration consumes accepted proposals.
-"""
+"""Structured, bounded repair assistance at the Discover CLI boundary."""
 from __future__ import annotations
 
 import argparse
@@ -196,58 +193,86 @@ def _try_acquire_attempt(state: Path, proposal_digest: str) -> bool:
         return False
 
 
+def _read_private_json(path: Path, limit: int) -> dict:
+    """Read a bounded regular state file without following its final symlink."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info = os.fstat(fd)
+        if not stat_module.S_ISREG(info.st_mode) or info.st_size > limit:
+            raise RepairInputError("invalid bounded state file")
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            data = stream.read(limit + 1)
+        if len(data) > limit:
+            raise RepairInputError("state file exceeds byte limit")
+        value = json.loads(data)
+        if not isinstance(value, dict):
+            raise RepairInputError("expected state JSON object")
+        return value
+    finally:
+        os.close(fd)
+
+
+def _submitted_path(state: Path, proposal) -> Path:
+    return state / (proposal.proposal_digest + ".json")
+
+
+def _check_single_proposal(state: Path, proposal_digest: str) -> None:
+    """The frozen default permits one submitted proposal in a state directory."""
+    for item in state.iterdir():
+        if re.fullmatch(r"[0-9a-f]{64}\.json", item.name) and item.name != proposal_digest + ".json":
+            raise RepairInputError("state directory already contains another submitted proposal")
+
+
 # ---------------------------------------------------------------------------
 # Saved revalidation report validation
 # ---------------------------------------------------------------------------
 
-def _validate_saved_report(state: Path, proposal_digest: str) -> dict | None:
+def _validate_saved_report(state: Path, proposal) -> dict | None:
     """Strictly validate a saved revalidation report; return it or None."""
+    proposal_digest = proposal.proposal_digest
     path = state / (proposal_digest + "-revalidation.json")
     try:
-        st = path.stat()
-    except OSError:
+        marker_info = _attempt_marker(state, proposal_digest).lstat()
+        if not stat_module.S_ISREG(marker_info.st_mode):
+            return None
+        report = _read_private_json(path, MAX_REPORT)
+    except (RepairInputError, OSError, ValueError, UnicodeError):
         return None
-    # Must be a regular file — reject symlinks and special files.
-    if not stat_module.S_ISREG(st.st_mode):
-        return None
-    if st.st_size > MAX_REPORT:
-        return None
-    # Must have an attempt marker paired with it.
-    marker = _attempt_marker(state, proposal_digest)
-    if not marker.exists():
-        return None
-    try:
-        report = _bounded_json(path, MAX_REPORT)
-    except (RepairInputError, OSError, json.JSONDecodeError):
-        return None
-    # Verify kind and schema.
-    if report.get("kind") != "phase6-patch-revalidation":
-        return None
-    if report.get("schema_version") != "1.0.0":
+    if report.get("kind") != "phase6-patch-revalidation" or report.get("schema_version") != "1.0.0":
         return None
     report_id = report.get("report_id")
     if not isinstance(report_id, str) or not _SHA.fullmatch(report_id):
         return None
-    # Verify proposal_digest in repair_result matches submitted proposal.
     rr = report.get("repair_result")
-    if not isinstance(rr, dict):
+    if (not isinstance(rr, dict) or rr.get("kind") != "repair-result"
+            or rr.get("schema_version") != "1.0.0"
+            or rr.get("proposal_digest") != proposal_digest
+            or rr.get("report_id") != proposal.report_id
+            or rr.get("candidate_id") != proposal.candidate_id
+            or rr.get("new_report_id") != report_id
+            or rr.get("outcome") not in ("validated", "rejected")):
         return None
-    if rr.get("proposal_digest") != proposal_digest:
-        return None
-    # Verify stable_identity fields.
     si = report.get("stable_identity")
-    if not isinstance(si, dict):
+    if (not isinstance(si, dict) or si.get("proposal_digest") != proposal_digest
+            or si.get("parent_report_id") != proposal.report_id
+            or si.get("parent_candidate_id") != proposal.candidate_id
+            or si.get("source_revision") != proposal.source_revision
+            or si.get("config_digest") != proposal.input_digests.get("config")):
         return None
-    if si.get("proposal_digest") != proposal_digest:
+    expected_id = hashlib.sha256(json.dumps(
+        si, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    if report_id != expected_id:
         return None
-    # Verify new_report_id matches the report's report_id.
-    if rr.get("new_report_id") != report_id:
+    stable_invocation = hashlib.sha256((report_id + ":verilator:1").encode()).hexdigest()
+    if report.get("stable_invocation_id") != stable_invocation:
         return None
-    # Verify candidate_id is present and valid.
-    if not isinstance(rr.get("candidate_id"), str) or not _SHA.fullmatch(rr["candidate_id"]):
+    invocation = report.get("invocation")
+    if (not isinstance(invocation, dict)
+            or invocation.get("outcome") != si.get("outcome")
+            or invocation.get("exit_code") != si.get("exit_code")):
         return None
-    # Verify parent_invocation_id is present.
-    if si.get("parent_report_id") is None:
+    passed = invocation.get("outcome") == "success" and invocation.get("exit_code") == 0
+    if rr["outcome"] != ("validated" if passed else "rejected"):
         return None
     return report
 
@@ -279,24 +304,18 @@ def _write_revalidation_result(state: Path, proposal_digest: str, report: dict) 
 # Proposal submission verification
 # ---------------------------------------------------------------------------
 
-def _ensure_proposal_submitted(state: Path, proposal_digest: str) -> None:
+def _ensure_proposal_submitted(state: Path, proposal) -> None:
     """Verify the canonical proposal file exists and matches its digest."""
-    target = state / (proposal_digest + ".json")
-    # Must be a regular file — reject symlinks.
+    proposal_digest = proposal.proposal_digest
+    _check_single_proposal(state, proposal_digest)
+    target = _submitted_path(state, proposal)
     try:
-        st = target.stat()
-    except OSError:
-        raise RepairInputError("proposal has not been submitted")
-    if stat_module.S_ISLNK(st.st_mode):
-        raise RepairInputError("proposal has not been submitted")
-    if not stat_module.S_ISREG(st.st_mode):
-        raise RepairInputError("proposal has not been submitted")
-    # Verify stored bytes match digest: read canonical file, compute SHA-256.
-    stored_bytes = target.read_bytes()
-    if len(stored_bytes) > MAX_PROPOSAL:
-        raise RepairInputError("stored proposal exceeds byte limit")
-    actual_digest = hashlib.sha256(stored_bytes).hexdigest()
-    if actual_digest != proposal_digest:
+        stored = _read_private_json(target, MAX_PROPOSAL)
+    except (OSError, ValueError, UnicodeError) as exc:
+        raise RepairInputError("proposal has not been submitted") from exc
+    canonical = json.dumps(stored, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    expected = json.dumps(proposal.raw, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if stored != proposal.raw or canonical != expected or hashlib.sha256(canonical).hexdigest() != proposal_digest:
         raise RepairInputError("stored proposal bytes do not match digest")
 
 
@@ -305,13 +324,11 @@ def _ensure_proposal_submitted(state: Path, proposal_digest: str) -> None:
 # ---------------------------------------------------------------------------
 
 def _state_is_private(state: Path) -> None:
-    """Reject state directories that are group- or other-writable."""
+    """Require an owner-only state directory for submitted repair evidence."""
     st = state.stat()
-    mode = st.st_mode
-    if mode & (stat_module.S_IWGRP | stat_module.S_IWOTH):
-        raise RepairInputError("state directory is group or other writable")
-    if not (mode & stat_module.S_IRWXU):
-        raise RepairInputError("state directory is not owned by the caller")
+    if (not stat_module.S_ISDIR(st.st_mode) or st.st_uid != os.getuid()
+            or st.st_mode & 0o077 or st.st_mode & 0o700 != 0o700):
+        raise RepairInputError("state directory must be owner-only")
 
 
 # ---------------------------------------------------------------------------
@@ -327,7 +344,7 @@ def _handle_validate(args, root, report, proposal, state, proposal_path: Path) -
         return 0
 
     # Patch actions: verify proposal was submitted before any marker or I/O.
-    _ensure_proposal_submitted(state, proposal.proposal_digest)
+    _ensure_proposal_submitted(state, proposal)
 
     # Preflight: validate scratch-root BEFORE acquiring the marker.
     if not args.scratch_root:
@@ -359,7 +376,7 @@ def _handle_validate(args, root, report, proposal, state, proposal_path: Path) -
 
     # If marker already exists, check for saved report.
     if marker.exists():
-        saved = _validate_saved_report(state, proposal.proposal_digest)
+        saved = _validate_saved_report(state, proposal)
         if saved is not None:
             _reply(_write_revalidation_result(state, proposal.proposal_digest, saved))
             return 0
@@ -369,7 +386,7 @@ def _handle_validate(args, root, report, proposal, state, proposal_path: Path) -
 
     # Try to acquire the marker atomically.
     if not _try_acquire_attempt(state, proposal.proposal_digest):
-        saved = _validate_saved_report(state, proposal.proposal_digest)
+        saved = _validate_saved_report(state, proposal)
         if saved is not None:
             _reply(_write_revalidation_result(state, proposal.proposal_digest, saved))
             return 0
@@ -382,7 +399,7 @@ def _handle_validate(args, root, report, proposal, state, proposal_path: Path) -
     try:
         result = revalidate_patch(
             report_path=Path(args.report),
-            proposal_path=proposal_path,
+            proposal_path=_submitted_path(state, proposal),
             source_root=root,
             scratch_root=scratch,
             output_path=state / (proposal.proposal_digest + "-revalidation.json"),
@@ -402,12 +419,12 @@ def _handle_result(args, root, report, proposal, state) -> int:
         return 0
 
     # Patch actions: verify proposal was submitted before reading.
-    _ensure_proposal_submitted(state, proposal.proposal_digest)
+    _ensure_proposal_submitted(state, proposal)
 
     # Read the saved bounded result without executing.
     marker = _attempt_marker(state, proposal.proposal_digest)
     if marker.exists():
-        saved = _validate_saved_report(state, proposal.proposal_digest)
+        saved = _validate_saved_report(state, proposal)
         if saved is not None:
             _reply(_write_revalidation_result(state, proposal.proposal_digest, saved))
             return 0
@@ -487,11 +504,13 @@ def main(argv: list[str] | None = None) -> int:
                 state = state_arg.resolve(strict=True)
                 if not state.is_dir() or state == root or root in state.parents:
                     raise RepairInputError("invalid state directory")
+                _state_is_private(state)
             from processor_ci_configuration_contracts import load_repair_proposal
             proposal = load_repair_proposal(
                 _bounded_json(Path(args.proposal), MAX_PROPOSAL))
             _pin(report, root, proposal)
             if args.operation == "propose":
+                _check_single_proposal(state, proposal.proposal_digest)
                 target = state / (proposal.proposal_digest + ".json")
                 payload = json.dumps(
                     proposal.raw, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -510,6 +529,7 @@ def main(argv: list[str] | None = None) -> int:
                 state = state_arg.resolve(strict=True)
                 if not state.is_dir() or state == root or root in state.parents:
                     raise RepairInputError("invalid state directory")
+                _state_is_private(state)
                 return _handle_validate(
                     args, root, report, proposal, state,
                     Path(args.proposal))
@@ -523,6 +543,7 @@ def main(argv: list[str] | None = None) -> int:
                 state = state_arg.resolve(strict=True)
                 if not state.is_dir() or state == root or root in state.parents:
                     raise RepairInputError("invalid state directory")
+                _state_is_private(state)
                 return _handle_result(args, root, report, proposal, state)
         return 0
     except (RepairInputError, OSError, ValueError, UnicodeError,

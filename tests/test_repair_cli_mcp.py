@@ -49,6 +49,7 @@ def case(tmp_path):
     report_path.write_text(json.dumps(report))
     state = tmp_path / "state"
     state.mkdir()
+    state.chmod(0o700)
     proposal = contracts.make_repair_proposal(
         report_id=report_id, candidate_id=CANDIDATE_ID, source_revision=revision,
         source_input_digest=contracts.compute_input_digest(report["provenance"]["source_digests"]),
@@ -304,6 +305,7 @@ def _make_verilator_case(tmp_path):
     report_path.write_text(json.dumps(report))
     state = tmp_path / "state"
     state.mkdir()
+    state.chmod(0o700)
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     # Patch proposal that adds the missing header.
@@ -596,3 +598,64 @@ def test_result_rejected_fix_status(tmp_path, capsys):
         root, report, state, scratch, bad_path, "result", capsys)
     assert code == 0 and resp["status"] == "rejected"
     assert resp["outcome"] == "rejected"
+
+
+@_verilator_unavailable
+def test_submitted_symlink_and_saved_result_symlink_are_rejected(tmp_path, capsys):
+    root, report, state, scratch, proposal = _make_verilator_case(tmp_path)
+    _, accepted = _call_with_scratch(root, report, state, scratch, proposal, "propose", capsys)
+    digest = accepted["proposal_digest"]
+    canonical = state / (digest + ".json")
+    canonical.unlink()
+    canonical.symlink_to(proposal)
+    code, response = _call_with_scratch(root, report, state, scratch, proposal, "validate", capsys)
+    assert code == 2 and response["status"] == "input_error"
+    assert not (state / (digest + ".attempt")).exists()
+
+    canonical.unlink()
+    canonical.write_text(json.dumps(json.loads(proposal.read_text()), sort_keys=True,
+                                    separators=(",", ":")))
+    code, response = _call_with_scratch(root, report, state, scratch, proposal, "validate", capsys)
+    assert code == 0 and response["status"] == "validated"
+    saved = state / (digest + "-revalidation.json")
+    original = tmp_path / "saved-copy.json"
+    saved.rename(original)
+    saved.symlink_to(original)
+    code, response = _call_with_scratch(root, report, state, scratch, proposal, "result", capsys)
+    assert code == 0 and response["status"] == "blocked"
+
+
+@_verilator_unavailable
+def test_revalidator_receives_canonical_submission(tmp_path, capsys, monkeypatch):
+    root, report, state, scratch, proposal = _make_verilator_case(tmp_path)
+    _, accepted = _call_with_scratch(root, report, state, scratch, proposal, "propose", capsys)
+    digest = accepted["proposal_digest"]
+    import processor_discover.core.phase6_revalidation as revalidation
+
+    def capture(**kwargs):
+        assert kwargs["proposal_path"] == state / (digest + ".json")
+        raise revalidation.RevalidationBlocked("stopped after canonical-path check")
+
+    monkeypatch.setattr(revalidation, "revalidate_patch", capture)
+    code, response = _call_with_scratch(root, report, state, scratch, proposal, "validate", capsys)
+    assert code == 2 and response["status"] == "input_error"
+
+
+def test_private_state_and_single_submitted_proposal(case, capsys):
+    root, report, state, proposal = case
+    state.chmod(0o755)
+    assert _call(case, "propose", capsys, "--proposal", str(proposal))[0] == 2
+    assert not list(state.iterdir())
+    state.chmod(0o700)
+    assert _call(case, "propose", capsys, "--proposal", str(proposal))[0] == 0
+    first = contracts.load_repair_proposal(json.loads(proposal.read_text()))
+    second = contracts.make_repair_proposal(
+        report_id=first.report_id, candidate_id=first.candidate_id,
+        source_revision=first.source_revision,
+        source_input_digest=first.input_digests["source_input"],
+        gate_stage="lint", action={"type": "no_proposal", "reason": "different reason"})
+    second_path = state.parent / "second.json"
+    second_path.write_text(json.dumps(second.raw))
+    code, response = _call(case, "propose", capsys, "--proposal", str(second_path))
+    assert code == 2 and response["status"] == "input_error"
+    assert len(list(state.iterdir())) == 1
