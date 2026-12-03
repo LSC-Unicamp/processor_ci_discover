@@ -202,11 +202,17 @@ def test_mcp_invokes_only_cli(monkeypatch, case):
         return types.SimpleNamespace(returncode=0, stdout=b'{"status":"ok"}\n')
     monkeypatch.setattr(repair_mcp.subprocess, "run", fake_run)
     root, report, state, _ = case
+    scratch = state.parent / "scratch"
+    scratch.mkdir()
     server = repair_mcp.create_server(report=str(report), source_root=str(root),
-                                      state_dir=str(state), cli_argv=["fake-discover"])
+                                      state_dir=str(state), scratch_root=str(scratch),
+                                      cli_argv=["fake-discover"])
     assert server.tools["read_core_file"]("rtl/top.sv") == '{"status":"ok"}\n'
     assert calls[0][:3] == ["fake-discover", "repair", "source"]
     assert "--source-root" in calls[0] and "--report" in calls[0]
+    assert server.tools["validate_repair"]("{}") == '{"status":"ok"}\n'
+    assert calls[1][calls[1].index("--scratch-root") + 1] == str(scratch)
+    assert "--scratch-root" not in calls[0]
 
 
 def test_mcp_rejects_unsafe_roots_before_proposal_tempfile(monkeypatch, case, tmp_path):
@@ -222,6 +228,9 @@ def test_mcp_rejects_unsafe_roots_before_proposal_tempfile(monkeypatch, case, tm
         with pytest.raises(ValueError):
             repair_mcp.create_server(report=str(report), source_root=str(source),
                                      state_dir=str(state_dir))
+    with pytest.raises(ValueError):
+        repair_mcp.create_server(report=str(report), source_root=str(root),
+                                 state_dir=str(state), scratch_root=str(nested))
     assert list(nested.iterdir()) == []
 
 

@@ -13,6 +13,7 @@ MAX_CLI_OUTPUT = 128 * 1024
 
 
 def create_server(*, report: str, source_root: str, state_dir: str,
+                  scratch_root: str | None = None,
                   cli_argv: list[str] | None = None):
     # Import only when the optional server is requested.
     from fastmcp import FastMCP
@@ -27,6 +28,19 @@ def create_server(*, report: str, source_root: str, state_dir: str,
     if (not root.is_dir() or not state.is_dir()
             or state == root or root in state.parents):
         raise ValueError("source root and state directory must exist")
+    state_info = state.stat()
+    if state_info.st_uid != os.getuid() or state_info.st_mode & 0o077 or state_info.st_mode & 0o700 != 0o700:
+        raise ValueError("state directory must be owner-only")
+    scratch_path = None
+    if scratch_root is not None:
+        scratch_arg = Path(scratch_root)
+        if scratch_arg.is_symlink():
+            raise ValueError("scratch root must not be a symlink")
+        scratch = scratch_arg.resolve(strict=True)
+        if (not scratch.is_dir() or scratch == root or root in scratch.parents
+                or scratch == state or state in scratch.parents or scratch in state.parents):
+            raise ValueError("scratch root must be separate from source and state")
+        scratch_path = str(scratch)
     prefix = cli_argv or [sys.executable, "-m", "processor_discover.cli"]
     server = FastMCP("ProcessorCI Discover repair assistance")
 
@@ -35,6 +49,8 @@ def create_server(*, report: str, source_root: str, state_dir: str,
              proposal_json: str | None = None) -> str:
         argv = [*prefix, "repair", operation, "--report", report_path,
                 "--source-root", root_path, "--state-dir", state_path]
+        if operation == "validate" and scratch_path is not None:
+            argv.extend(("--scratch-root", scratch_path))
         for flag, value in (("--candidate-id", candidate_id),
                             ("--invocation-id", invocation_id), ("--path", path)):
             if value is not None:
@@ -50,7 +66,8 @@ def create_server(*, report: str, source_root: str, state_dir: str,
                     temporary = stream.name
                 argv.extend(("--proposal", temporary))
             completed = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True,
-                                       timeout=20, check=False)
+                                       timeout=45 if operation == "validate" else 20,
+                                       check=False)
             if len(completed.stdout) > MAX_CLI_OUTPUT:
                 raise ValueError("CLI response exceeds byte limit")
             if completed.returncode not in (0, 2):
@@ -82,12 +99,12 @@ def create_server(*, report: str, source_root: str, state_dir: str,
 
     @server.tool
     def propose_repair(proposal_json: str) -> str:
-        """Submit one repair-proposal/v1 document for later runner integration."""
+        """Submit one pinned repair-proposal/v1 document."""
         return call("propose", proposal_json=proposal_json)
 
     @server.tool
     def validate_repair(proposal_json: str) -> str:
-        """Validate proposal shape and pinned inputs; execution awaits the runner."""
+        """Run one bounded patch revalidation when the host configured scratch space."""
         return call("validate", proposal_json=proposal_json)
 
     @server.tool
@@ -103,9 +120,10 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--report", required=True)
     parser.add_argument("--source-root", required=True)
     parser.add_argument("--state-dir", required=True)
+    parser.add_argument("--scratch-root")
     args = parser.parse_args(argv)
     create_server(report=args.report, source_root=args.source_root,
-                  state_dir=args.state_dir).run(transport="stdio")
+                  state_dir=args.state_dir, scratch_root=args.scratch_root).run(transport="stdio")
 
 
 if __name__ == "__main__":
