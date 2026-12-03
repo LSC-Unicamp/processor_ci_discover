@@ -82,3 +82,29 @@ def test_selected_generated_lint_miss_hit_corruption_and_changed_bytes(tmp_path,
     _recheck_generated_cache_before_publication(second, context, policy)
     assert not second["is_simulable"]
     assert context.cache["phase7_cache_evidence"]["status"] == "bypassed"
+
+    # A selected source changed during a successful lint cannot be stored or
+    # published under its old identity.
+    (output / "Core.v").write_text("module Core; endmodule\n")
+    for entry in cache.glob("*.entry"):
+        entry.unlink()
+
+    def changes_during_lint(command, **kwargs):
+        if command == ["verilator", "--version"]:
+            return SimpleNamespace(stdout="Verilator 5 fixture\n", returncode=0)
+        if command[0] == "verilator":
+            (output / "Core.v").write_text("module Core; wire changed; endmodule\n")
+            return SimpleNamespace(stdout="", stderr="", returncode=0)
+        return real_run(command, **kwargs)
+
+    monkeypatch.setattr("processor_discover.core.config_generator.subprocess.run", changes_during_lint)
+    changed, _, evidence, _ = lint()
+    assert not changed["is_simulable"] and evidence["reason"] == "inputs changed during lint"
+
+    # Exit zero cannot turn a real Verilator error line into a cached success.
+    monkeypatch.setattr("processor_discover.core.config_generator.subprocess.run",
+                        lambda command, **kwargs: SimpleNamespace(
+                            stdout="%Error: bad generated RTL\n", stderr="", returncode=0))
+    error_config = {"is_simulable": True, "files": ["Core.v"], "top_module": "Core"}
+    normalize_generated_config(error_config, str(output), context=RunContext(repo_root=output))
+    assert not error_config["is_simulable"]

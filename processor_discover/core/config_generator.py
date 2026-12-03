@@ -1005,8 +1005,14 @@ def normalize_generated_config(
                     (context.stop_reason == "none" and context.remaining() != 0))
                 if complete:
                     try:
-                        complete = not any(b"`include" in (Path(repo_root) / path).read_bytes()
-                                           for path in selected)
+                        # Verify paths with the bounded, no-symlink reader before
+                        # examining source text for hidden include dependencies.
+                        complete = all(digest_preparation_artifact(
+                            Path(repo_root), path, max_bytes=16 * 1024 * 1024) == digest
+                            for path, digest in source_files)
+                        if complete:
+                            complete = not any(b"`include" in (Path(repo_root) / path).read_bytes()
+                                               for path in selected)
                         revision = subprocess.run(["git", "-C", str(source_root), "rev-parse", "HEAD"],
                                                   capture_output=True, text=True, check=True).stdout.strip()
                         dirty = bool(subprocess.run(["git", "-C", str(source_root), "status", "--porcelain"],
@@ -1015,7 +1021,7 @@ def normalize_generated_config(
                                                  text=True, check=True).stdout.strip()
                         complete = complete and revision == policy["repository_revision"] and not dirty
                         complete = complete and version == policy["tool_versions"]["verilator"]
-                    except (OSError, KeyError, ValueError, subprocess.SubprocessError):
+                    except (ArtifactRejected, OSError, KeyError, ValueError, subprocess.SubprocessError):
                         complete = False
                 if complete:
                     cache_decision = cache_identity(
@@ -1031,7 +1037,7 @@ def normalize_generated_config(
                         repository_revision=revision, repository_dirty=dirty,
                         effective_inputs_status=policy["effective_inputs_status"],
                         lineage_status=policy["lineage_status"],
-                        validation_gate_version="generated-verilator-lint-v1")
+                        validation_gate_version="generated-verilator-lint-v2")
                 if cache_decision is None:
                     cache_disposition = {"status": "bypassed", "reason": "incomplete selected job evidence"}
                 elif not cache_decision.reusable:
@@ -1042,7 +1048,7 @@ def normalize_generated_config(
                     if hit is not None:
                         try:
                             payload = json.loads(hit.artifact)
-                            if (payload.get("gate") != "generated-verilator-lint-v1" or
+                            if (payload.get("gate") != "generated-verilator-lint-v2" or
                                     payload.get("status") != "success" or
                                     not isinstance(payload.get("evidence"), str)):
                                 hit = None
@@ -1064,7 +1070,7 @@ def normalize_generated_config(
                             frontend_version=policy["frontend_version"], container_version=policy["container_version"],
                             environment_policy=policy["environment_policy"], repository_revision=revision,
                             repository_dirty=dirty, effective_inputs_status=policy["effective_inputs_status"],
-                            lineage_status=policy["lineage_status"], validation_gate_version="generated-verilator-lint-v1")
+                            lineage_status=policy["lineage_status"], validation_gate_version="generated-verilator-lint-v2")
                         if again.key == cache_decision.key:
                             success, status, evidence = True, "compilation_success", payload["evidence"]
                         else:
@@ -1074,6 +1080,9 @@ def normalize_generated_config(
                 context.remaining() == 0 or context.stop_reason in
                 {"run_timeout", "command_timeout", "output_limit", "interrupted", "resource_limit"}
             )
+            if success and stopped:
+                success = False
+                cache_disposition = {"status": "bypassed", "reason": "run stopped before cached validation"}
             if success:
                 pass
             elif not stopped and not shutil.which("verilator"):
@@ -1105,9 +1114,9 @@ def normalize_generated_config(
                     run_limited = remaining is not None and remaining <= 240
                     try:
                         result = subprocess.run(command, cwd=repo_root, capture_output=True, text=True, timeout=lint_timeout)
-                        success = result.returncode == 0
-                        status = "compilation_success" if success else "failure"
                         raw_log = (result.stdout or "") + (result.stderr or "")
+                        success = result.returncode == 0 and not re.search(r"(?m)^%Error(?:-|:)", raw_log)
+                        status = "compilation_success" if success else "failure"
                         evidence = raw_log.strip() or "Verilator lint completed"
                         if success and cache_decision is not None and cache_decision.reusable:
                             from .phase7_cache import store_artifact
@@ -1123,16 +1132,18 @@ def normalize_generated_config(
                                 frontend_version=policy["frontend_version"], container_version=policy["container_version"],
                                 environment_policy=policy["environment_policy"], repository_revision=revision,
                                 repository_dirty=dirty, effective_inputs_status=policy["effective_inputs_status"],
-                                lineage_status=policy["lineage_status"], validation_gate_version="generated-verilator-lint-v1")
+                                lineage_status=policy["lineage_status"], validation_gate_version="generated-verilator-lint-v2")
                             if fresh.key == cache_decision.key:
                                 try:
-                                    artifact = json.dumps({"gate": "generated-verilator-lint-v1", "status": "success",
+                                    artifact = json.dumps({"gate": "generated-verilator-lint-v2", "status": "success",
                                                            "evidence": evidence}, sort_keys=True).encode()
                                     store_artifact(cache_root, cache_decision.key, artifact, max_bytes=1024 * 1024)
                                 except (OSError, ValueError):
                                     cache_disposition = {"status": "store_failed", "cache_key": cache_decision.key}
                             else:
                                 cache_disposition = {"status": "bypassed", "reason": "inputs changed during lint"}
+                                success, status = False, "failure"
+                                evidence = "selected inputs changed during lint"
                         if invocation_sink is not None:
                             invocation_sink.append({
                                 "command": "verilator",
