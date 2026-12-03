@@ -35,8 +35,8 @@ Output
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any, Dict, Mapping
+from dataclasses import dataclass
+from typing import Any, Mapping
 
 # ---------------------------------------------------------------------------
 # Enums / constants
@@ -132,6 +132,8 @@ def _validate_inputs(
             f"unsupported validation_level {validation_level!r}; "
             f"expected one of {sorted(_VALID_VALIDATION_LEVELS)}"
         )
+    if type(validation_failed) is not bool:
+        raise ValueError("validation_failed must be a boolean")
     if not isinstance(evidence, Mapping):
         raise ValueError("evidence must be a mapping")
     for key in evidence:
@@ -209,21 +211,24 @@ def evaluate_publication_policy(
     verified_digests = evidence.get("verified_artifact_digests", False)
     reviewer_approved = evidence.get("reviewer_approval", False)
 
+    gate_passes_deterministic = (
+        validation_level in _DETERMINISTIC_GATE_LEVELS and parent_gate
+    )
+    # This policy publishes only RTL-validated candidates. A broader input
+    # gate never upgrades a candidate to behavioral qualification here.
+    candidate_level = ("none" if validation_failed else
+                       "deterministic" if validation_level == "full" else validation_level)
+
     # Rule 1: Failed/blocked validation never publishes.
     if validation_failed:
         return PublicationDecision(
             automatic_publish=False,
             requires_review=False,
             reason="validation failed or blocked; no publication",
-            candidate_validation_level=validation_level,
+            candidate_validation_level=candidate_level,
         )
 
     # Rule 6: Weak/syntax gate cannot satisfy a required deterministic parent gate.
-    gate_passes_deterministic = (
-        validation_level in _DETERMINISTIC_GATE_LEVELS
-        and parent_gate
-    )
-
     # --- Patch actions ---
     if action_type == "patch":
         if risk_class == "build-only":
@@ -237,7 +242,7 @@ def evaluate_publication_policy(
                         "build-only patch with matching parent deterministic "
                         "gate; auto-publishing separate candidate"
                     ),
-                    candidate_validation_level=validation_level,
+                    candidate_validation_level=candidate_level,
                 )
             # build-only without deterministic gate: fail-closed.
             return PublicationDecision(
@@ -247,7 +252,7 @@ def evaluate_publication_policy(
                     "build-only patch without matching parent deterministic "
                     "gate; not eligible for auto-publish"
                 ),
-                candidate_validation_level=validation_level,
+                candidate_validation_level=candidate_level,
             )
 
         # Rule 3: interface/behavior/unknown patch requires reviewer approval
@@ -262,7 +267,7 @@ def evaluate_publication_policy(
                         "matching parent deterministic gate; separate candidate "
                         "pending review"
                     ),
-                    candidate_validation_level=validation_level,
+                    candidate_validation_level=candidate_level,
                 )
             # Fail-closed: missing approval or gate.
             reasons = []
@@ -278,7 +283,7 @@ def evaluate_publication_policy(
                 reason=(
                     f"{risk_class} patch blocked: {'; '.join(reasons)}"
                 ),
-                candidate_validation_level=validation_level,
+                candidate_validation_level=candidate_level,
             )
 
     # --- Preparation recipe ---
@@ -295,7 +300,7 @@ def evaluate_publication_policy(
                     "verified artifact digests, and matching RTL validation; "
                     "auto-publishing with limited RTL-validation uncertainty"
                 ),
-                candidate_validation_level=validation_level,
+                candidate_validation_level=candidate_level,
             )
         # Fail-closed for recipe without full evidence chain.
         missing = []
@@ -314,7 +319,7 @@ def evaluate_publication_policy(
                 "preparation recipe publication blocked: missing "
                 + ", ".join(missing)
             ),
-            candidate_validation_level=validation_level,
+            candidate_validation_level=candidate_level,
         )
 
     # --- Tool advice, parameter selection, no_proposal ---
@@ -327,7 +332,7 @@ def evaluate_publication_policy(
                 f"{action_type!r} does not auto-publish through the publication "
                 "policy path"
             ),
-            candidate_validation_level=validation_level,
+            candidate_validation_level=candidate_level,
         )
 
     # Fail-closed for any unhandled combination.
@@ -335,7 +340,7 @@ def evaluate_publication_policy(
         automatic_publish=False,
         requires_review=False,
         reason=f"unsupported combination: action={action_type}, risk={risk_class}",
-        candidate_validation_level=validation_level,
+        candidate_validation_level=candidate_level,
     )
 
 

@@ -98,7 +98,16 @@ def test_build_only_patch_auto_publish_with_full_gate():
         requires_review=False,
         reason_contains="build-only patch with matching parent deterministic gate",
     )
-    assert decision.candidate_validation_level == "full"
+    assert decision.candidate_validation_level == "deterministic"
+
+
+def test_validation_failed_requires_boolean():
+    with pytest.raises(ValueError, match="validation_failed must be a boolean"):
+        evaluate_publication_policy(
+            action_type="patch", risk_class="build-only",
+            evidence=_base_evidence(matching_parent_deterministic_gate=True),
+            validation_level="deterministic", validation_failed=0,
+        )
 
 
 # ---------------------------------------------------------------------------
