@@ -25,6 +25,7 @@ from processor_discover.core.phase7_scala_recipes import (
     validate_recipe,
 )
 from processor_discover.core.phase8_domain import DomainEvidence
+import processor_discover.core.phase8_generator_domains as generator_domains
 from processor_discover.core.phase8_generator_domains import (
     GeneratorDomainCandidate,
     build_generator_candidates,
@@ -38,39 +39,40 @@ from processor_discover.core.phase8_generator_domains import (
 # Fixtures
 # ---------------------------------------------------------------------------
 
+_SYNTHETIC_VEX_SOURCE = (
+    "// VexRiscvCachedWishboneForSim.scala\n"
+    "package vexriscv.demo\n"
+    "import spinalhdl.core._\n"
+    "object VexRiscvCachedWishboneForSim {\n"
+    "  def main(args: Array[String]): Unit = {\n"
+    "    val prediction = STATIC\n"
+    "  }\n"
+    "}\n"
+)
+
+
 @pytest.fixture()
-def tmp_repo(tmp_path):
+def tmp_repo(tmp_path, monkeypatch):
     """Create a minimal repo structure for source-file digests."""
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "main").mkdir()
     (tmp_path / "src" / "main" / "scala").mkdir(parents=True)
+    monkeypatch.setattr(
+        generator_domains, "_REVIEWED_VEXRISCV_SHA256",
+        hashlib.sha256(_SYNTHETIC_VEX_SOURCE.encode()).hexdigest(),
+    )
     return tmp_path
 
 
 def _make_vexriscv_static_recipe(tmp_repo):
     """Create a reviewed Scala recipe for VexRiscv STATIC.
 
-    Returns (recipe, expected_sha256) so callers can pass the expected SHA
-    to the adapter for matching against the synthetic source file.
+    The test fixture patches the module's private pin to this synthetic file.
     """
     if tmp_repo is not None:
         source_path = tmp_repo / "src" / "main" / "scala" / "vexriscv" / "demo"
         source_path.mkdir(parents=True, exist_ok=True)
-        (source_path / "VexRiscvCachedWishboneForSim.scala").write_text(
-            "// VexRiscvCachedWishboneForSim.scala\n"
-            "package vexriscv.demo\n"
-            "import spinalhdl.core._\n"
-            "object VexRiscvCachedWishboneForSim {\n"
-            "  def main(args: Array[String]): Unit = {\n"
-            "    val prediction = STATIC\n"
-            "  }\n"
-            "}\n"
-        )
-        expected_sha = hashlib.sha256(
-            (source_path / "VexRiscvCachedWishboneForSim.scala").read_bytes()
-        ).hexdigest()
-    else:
-        expected_sha = None
+        (source_path / "VexRiscvCachedWishboneForSim.scala").write_text(_SYNTHETIC_VEX_SOURCE)
 
     recipe = make_scala_recipe(
         recipe_id="vexriscv-static-recipe",
@@ -87,7 +89,7 @@ def _make_vexriscv_static_recipe(tmp_repo):
         review_reference="PR-vexriscv-static",
         invocation_status="declared_only",
     )
-    return recipe, expected_sha
+    return recipe
 
 
 def _make_unreviewed_scala_recipe():
@@ -170,8 +172,8 @@ class TestScalaRecipeToCandidates:
 
     def test_reviewed_vexriscv_static_produces_searchable_candidate(self, tmp_repo):
         """Reviewed VexRiscv STATIC recipe produces a searchable branch_prediction candidate."""
-        recipe, expected_sha = _make_vexriscv_static_recipe(tmp_repo)
-        candidates = scala_recipe_to_candidates(recipe, repo_root=tmp_repo, expected_sha256=expected_sha)
+        recipe = _make_vexriscv_static_recipe(tmp_repo)
+        candidates = scala_recipe_to_candidates(recipe, repo_root=tmp_repo)
 
         assert len(candidates) == 1
         c = candidates[0]
@@ -189,11 +191,10 @@ class TestScalaRecipeToCandidates:
 
     def test_reviewed_vexriscv_static_with_catalog_correlates(self, tmp_repo):
         """Reviewed VexRiscv recipe with catalog row produces correlated evidence."""
-        recipe, expected_sha = _make_vexriscv_static_recipe(tmp_repo)
+        recipe = _make_vexriscv_static_recipe(tmp_repo)
         catalog_row = _make_catalog_row()
         candidates = scala_recipe_to_candidates(
             recipe, catalog_rows=[catalog_row], repo_root=tmp_repo,
-            expected_sha256=expected_sha,
         )
 
         assert len(candidates) == 1
@@ -242,10 +243,9 @@ class TestScalaRecipeToCandidates:
             declared_argv=("sbt", "runMain", "vexriscv.demo.VexRiscvCachedWishboneForSim"),
             review_state="reviewed",
         )
-        # Use a different SHA than the actual file
+        # The file no longer matches the pinned reviewed source.
         candidates = scala_recipe_to_candidates(
             recipe, repo_root=tmp_repo,
-            expected_sha256="0" * 64,
         )
         assert len(candidates) == 1
         assert candidates[0].review_state == "unreviewed"
@@ -290,7 +290,7 @@ class TestScalaRecipeToCandidates:
 
     def test_scala_recipe_with_invocation_preserves_declared(self, tmp_repo):
         """Invocation evidence updates actual_argv but does not change candidate evidence."""
-        recipe, expected_sha = _make_vexriscv_static_recipe(tmp_repo)
+        recipe = _make_vexriscv_static_recipe(tmp_repo)
         candidates = scala_recipe_to_candidates(
             recipe,
             invocations=[{
@@ -299,7 +299,6 @@ class TestScalaRecipeToCandidates:
                 "outcome": "success",
             }],
             repo_root=tmp_repo,
-            expected_sha256=expected_sha,
         )
         assert len(candidates) == 1
         assert candidates[0].review_state == "reviewed"
@@ -307,15 +306,15 @@ class TestScalaRecipeToCandidates:
 
     def test_scala_recipe_without_repo_root(self):
         """Recipe without repo_root cannot verify the pinned source."""
-        recipe, expected_sha = _make_vexriscv_static_recipe(None)
-        candidates = scala_recipe_to_candidates(recipe, repo_root=None, expected_sha256=expected_sha)
+        recipe = _make_vexriscv_static_recipe(None)
+        candidates = scala_recipe_to_candidates(recipe, repo_root=None)
         assert len(candidates) == 1
         assert candidates[0].evidence.source_sha256 is None
         assert candidates[0].evidence.disposition == "unknown"
 
     def test_catalog_rows_add_unknown_for_non_static_params(self, tmp_repo):
         """Catalog rows for non-branch_prediction params are marked unknown."""
-        recipe, expected_sha = _make_vexriscv_static_recipe(tmp_repo)
+        recipe = _make_vexriscv_static_recipe(tmp_repo)
         catalog_row = _make_catalog_row(
             parameter="pipeline_depth",
             catalog_type="int",
@@ -326,7 +325,6 @@ class TestScalaRecipeToCandidates:
         )
         candidates = scala_recipe_to_candidates(
             recipe, catalog_rows=[catalog_row], repo_root=tmp_repo,
-            expected_sha256=expected_sha,
         )
         # One for branch_prediction (reviewed), one for pipeline_depth (unknown)
         assert len(candidates) == 2
@@ -506,7 +504,7 @@ class TestBuildGeneratorCandidates:
 
     def test_scala_recipe_only(self, tmp_repo):
         """build_generator_candidates with only a Scala recipe."""
-        recipe, expected_sha = _make_vexriscv_static_recipe(tmp_repo)
+        recipe = _make_vexriscv_static_recipe(tmp_repo)
         candidates = build_generator_candidates(
             scala_recipe=recipe, repo_root=tmp_repo,
         )
@@ -536,7 +534,7 @@ class TestBuildGeneratorCandidates:
 
     def test_scala_with_invocations(self, tmp_repo):
         """Scala recipe with invocations still produces candidates."""
-        recipe, expected_sha = _make_vexriscv_static_recipe(tmp_repo)
+        recipe = _make_vexriscv_static_recipe(tmp_repo)
         candidates = build_generator_candidates(
             scala_recipe=recipe,
             invocations=[{
@@ -545,7 +543,6 @@ class TestBuildGeneratorCandidates:
                 "outcome": "success",
             }],
             repo_root=tmp_repo,
-            expected_sha256=expected_sha,
         )
         assert len(candidates) == 1
         assert candidates[0].review_state == "reviewed"
@@ -559,8 +556,8 @@ class TestDomainEvidenceValidation:
 
     def test_searchable_candidate_has_valid_binding(self, tmp_repo):
         """A searchable candidate's DomainEvidence passes validation."""
-        recipe, expected_sha = _make_vexriscv_static_recipe(tmp_repo)
-        candidates = scala_recipe_to_candidates(recipe, repo_root=tmp_repo, expected_sha256=expected_sha)
+        recipe = _make_vexriscv_static_recipe(tmp_repo)
+        candidates = scala_recipe_to_candidates(recipe, repo_root=tmp_repo)
         c = candidates[0]
 
         # to_dict should not raise
@@ -581,8 +578,8 @@ class TestDomainEvidenceValidation:
 
     def test_candidate_candidates_are_scalars(self, tmp_repo):
         """All candidate values are typed scalars (bool, int, str)."""
-        recipe, expected_sha = _make_vexriscv_static_recipe(tmp_repo)
-        candidates = scala_recipe_to_candidates(recipe, repo_root=tmp_repo, expected_sha256=expected_sha)
+        recipe = _make_vexriscv_static_recipe(tmp_repo)
+        candidates = scala_recipe_to_candidates(recipe, repo_root=tmp_repo)
         c = candidates[0]
 
         for val in c.evidence.candidates:
@@ -590,8 +587,8 @@ class TestDomainEvidenceValidation:
 
     def test_candidate_evidence_refs_nonempty(self, tmp_repo):
         """All candidates have non-empty evidence refs."""
-        recipe, expected_sha = _make_vexriscv_static_recipe(tmp_repo)
-        candidates = scala_recipe_to_candidates(recipe, repo_root=tmp_repo, expected_sha256=expected_sha)
+        recipe = _make_vexriscv_static_recipe(tmp_repo)
+        candidates = scala_recipe_to_candidates(recipe, repo_root=tmp_repo)
         c = candidates[0]
 
         assert len(c.evidence.evidence_refs) > 0
@@ -606,8 +603,8 @@ class TestSourceDigestAttachment:
 
     def test_source_sha256_attached_for_reviewed_scala(self, tmp_repo):
         """Reviewed Scala recipe has source SHA-256 attached."""
-        recipe, expected_sha = _make_vexriscv_static_recipe(tmp_repo)
-        candidates = scala_recipe_to_candidates(recipe, repo_root=tmp_repo, expected_sha256=expected_sha)
+        recipe = _make_vexriscv_static_recipe(tmp_repo)
+        candidates = scala_recipe_to_candidates(recipe, repo_root=tmp_repo)
         c = candidates[0]
 
         assert c.evidence.source_sha256 is not None
@@ -621,7 +618,7 @@ class TestSourceDigestAttachment:
 
     def test_source_sha256_none_without_repo_root(self):
         """No source SHA-256 when repo_root is not provided."""
-        recipe, _ = _make_vexriscv_static_recipe(None)
+        recipe = _make_vexriscv_static_recipe(None)
         candidates = scala_recipe_to_candidates(recipe, repo_root=None)
         c = candidates[0]
         assert c.evidence.source_sha256 is None
@@ -759,8 +756,8 @@ class TestEdgeCases:
 
     def test_candidate_to_dict_roundtrip(self, tmp_repo):
         """GeneratorDomainCandidate serialises and deserialises correctly."""
-        recipe, expected_sha = _make_vexriscv_static_recipe(tmp_repo)
-        candidates = scala_recipe_to_candidates(recipe, repo_root=tmp_repo, expected_sha256=expected_sha)
+        recipe = _make_vexriscv_static_recipe(tmp_repo)
+        candidates = scala_recipe_to_candidates(recipe, repo_root=tmp_repo)
         c = candidates[0]
         d = c.evidence.to_dict()
 
@@ -772,22 +769,21 @@ class TestEdgeCases:
 
     def test_multiple_candidates_from_multiple_catalog_rows(self, tmp_repo):
         """Multiple catalog rows produce multiple candidates."""
-        recipe, expected_sha = _make_vexriscv_static_recipe(tmp_repo)
+        recipe = _make_vexriscv_static_recipe(tmp_repo)
         rows = [
             _make_catalog_row(parameter="branch_prediction", catalog_default="STATIC"),
             _make_catalog_row(parameter="depth", catalog_default=8, catalog_type="int"),
         ]
         candidates = scala_recipe_to_candidates(
             recipe, catalog_rows=rows, repo_root=tmp_repo,
-            expected_sha256=expected_sha,
         )
         # One for branch_prediction (reviewed), one for depth (unknown)
         assert len(candidates) == 2
 
     def test_no_catalog_rows_scala_recipe(self, tmp_repo):
         """Scala recipe without catalog rows still produces candidates."""
-        recipe, expected_sha = _make_vexriscv_static_recipe(tmp_repo)
-        candidates = scala_recipe_to_candidates(recipe, catalog_rows=None, repo_root=tmp_repo, expected_sha256=expected_sha)
+        recipe = _make_vexriscv_static_recipe(tmp_repo)
+        candidates = scala_recipe_to_candidates(recipe, catalog_rows=None, repo_root=tmp_repo)
         assert len(candidates) == 1
         assert candidates[0].evidence.name == "branch_prediction"
 
@@ -810,20 +806,20 @@ class TestNoExecutionGuarantee:
 
         monkeypatch.setattr(sub, "run", fake_run)
 
-        recipe, expected_sha = _make_vexriscv_static_recipe(tmp_repo)
-        scala_recipe_to_candidates(recipe, repo_root=tmp_repo, expected_sha256=expected_sha)
+        recipe = _make_vexriscv_static_recipe(tmp_repo)
+        scala_recipe_to_candidates(recipe, repo_root=tmp_repo)
         assert len(called) == 0
 
     def test_adapter_never_reads_config_generator(self, tmp_repo, monkeypatch):
         """The adapter does not import or use config_generator."""
-        recipe, expected_sha = _make_vexriscv_static_recipe(tmp_repo)
-        candidates = scala_recipe_to_candidates(recipe, repo_root=tmp_repo, expected_sha256=expected_sha)
+        recipe = _make_vexriscv_static_recipe(tmp_repo)
+        candidates = scala_recipe_to_candidates(recipe, repo_root=tmp_repo)
         # Should complete without importing config_generator
         assert len(candidates) >= 1
 
     def test_invocation_evidence_does_not_imply_execution(self, tmp_repo):
         """Invocation evidence updates recipe but does not imply generator execution."""
-        recipe, expected_sha = _make_vexriscv_static_recipe(tmp_repo)
+        recipe = _make_vexriscv_static_recipe(tmp_repo)
         candidates = scala_recipe_to_candidates(
             recipe,
             invocations=[{
@@ -832,7 +828,6 @@ class TestNoExecutionGuarantee:
                 "outcome": "success",
             }],
             repo_root=tmp_repo,
-            expected_sha256=expected_sha,
         )
         # Candidate is still about the recipe, not about execution
         c = candidates[0]
@@ -843,7 +838,7 @@ class TestNoExecutionGuarantee:
 
 # Direct probes for generator-domain evidence boundaries.
 def test_reviewed_scala_name_and_catalog_default_without_source_stay_unknown():
-    recipe, _ = _make_vexriscv_static_recipe(None)
+    recipe = _make_vexriscv_static_recipe(None)
     candidate = scala_recipe_to_candidates(recipe, [_make_catalog_row()], repo_root=None)[0]
     assert candidate.evidence.disposition == "unknown"
     assert candidate.evidence.candidates == ()
@@ -851,10 +846,10 @@ def test_reviewed_scala_name_and_catalog_default_without_source_stay_unknown():
 
 
 def test_catalog_default_cannot_override_verified_source(tmp_repo):
-    recipe, sha = _make_vexriscv_static_recipe(tmp_repo)
+    recipe = _make_vexriscv_static_recipe(tmp_repo)
     row = _make_catalog_row(catalog_default="DYNAMIC")
     candidate = scala_recipe_to_candidates(
-        recipe, [row], repo_root=tmp_repo, expected_sha256=sha,
+        recipe, [row], repo_root=tmp_repo,
     )[0]
     assert candidate.evidence.disposition == "unknown"
     assert "conflicts" in candidate.reason
@@ -901,3 +896,21 @@ def test_authored_digest_rejects_path_escape(tmp_repo, tmp_path):
             scala_recipe=recipe, repo_root=tmp_repo,
             authored_sources=("../outside.scala",),
         )
+
+
+def test_caller_digest_cannot_promote_changed_source(tmp_repo):
+    recipe = _make_vexriscv_static_recipe(tmp_repo)
+    source = tmp_repo / "src/main/scala/vexriscv/demo/VexRiscvCachedWishboneForSim.scala"
+    source.write_text(_SYNTHETIC_VEX_SOURCE + "// changed after review\n")
+    alternate_digest = hashlib.sha256(source.read_bytes()).hexdigest()
+
+    for adapter, kwargs in (
+        (scala_recipe_to_candidates, {"recipe": recipe}),
+        (build_generator_candidates, {"scala_recipe": recipe}),
+    ):
+        with pytest.raises(TypeError, match="expected_sha256"):
+            adapter(repo_root=tmp_repo, expected_sha256=alternate_digest, **kwargs)
+        candidate = adapter(repo_root=tmp_repo, **kwargs)[0]
+        assert candidate.evidence.disposition == "unknown"
+        assert candidate.evidence.candidates == ()
+        candidate.evidence.to_dict()

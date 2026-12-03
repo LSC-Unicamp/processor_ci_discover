@@ -24,7 +24,6 @@ Key constraints
 from __future__ import annotations
 
 import hashlib
-import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -104,7 +103,6 @@ def scala_recipe_to_candidates(
     *,
     repo_root: Path | None = None,
     invocations: Sequence[Mapping[str, Any]] | None = None,
-    expected_sha256: str | None = None,
 ) -> tuple[GeneratorDomainCandidate, ...]:
     """Convert a reviewed Scala generator recipe into DomainEvidence candidates.
 
@@ -123,9 +121,6 @@ def scala_recipe_to_candidates(
         Optional invocation records.  Matching invocations populate
         ``actual_argv`` and update ``invocation_status`` but do *not* imply
         generator execution for the candidate adapter.
-    expected_sha256 :
-        When provided, used as the expected source SHA-256 instead of the
-        hardcoded constant.  Useful for testing with synthetic source files.
 
     Returns
     -------
@@ -137,9 +132,7 @@ def scala_recipe_to_candidates(
     resolved_recipe = _resolve_scala_recipe(recipe, invocations)
 
     # --- Step 2: classify review state ---
-    review_state = _classify_scala_review_state(
-        resolved_recipe, catalog_rows, repo_root, expected_sha256=expected_sha256
-    )
+    review_state = _classify_scala_review_state(resolved_recipe, catalog_rows, repo_root)
 
     # --- Step 3: extract candidate evidence ---
     if review_state == "reviewed":
@@ -190,8 +183,6 @@ def _classify_scala_review_state(
     recipe: ScalaGeneratorRecipe,
     catalog_rows: Sequence[Mapping[str, Any]] | None,
     repo_root: Path | None,
-    *,
-    expected_sha256: str | None = None,
 ) -> str:
     """Classify the review state of a Scala recipe.
 
@@ -207,7 +198,7 @@ def _classify_scala_review_state(
 
     # Check for the only accepted reviewed generator: VexRiscv STATIC
     if recipe.review_state == "reviewed":
-        return _check_vexriscv_reviewed(recipe, repo_root, expected_sha256=expected_sha256)
+        return _check_vexriscv_reviewed(recipe, repo_root)
 
     return "unreviewed"
 
@@ -215,8 +206,6 @@ def _classify_scala_review_state(
 def _check_vexriscv_reviewed(
     recipe: ScalaGeneratorRecipe,
     repo_root: Path | None,
-    *,
-    expected_sha256: str | None = None,
 ) -> str:
     """Return ``"reviewed"`` only for the accepted VexRiscv STATIC recipe.
 
@@ -226,29 +215,17 @@ def _check_vexriscv_reviewed(
         The Scala generator recipe to validate.
     repo_root :
         When provided, the source file is read and its SHA-256 is verified.
-    expected_sha256 :
-        When provided, used as the expected SHA-256 instead of the
-        hardcoded constant.  Useful for testing with synthetic source files.
     """
     # Must reference the specific source file
     if _REVIEWED_VEXRISCV_SOURCE not in recipe.authored_inputs:
         return "unreviewed"
 
     # Check source SHA-256
-    check_sha = expected_sha256 or _REVIEWED_VEXRISCV_SHA256
     if repo_root is None:
         return "unreviewed"
     source_path = _contained_file(repo_root, _REVIEWED_VEXRISCV_SOURCE)
-    if _file_sha256(source_path) != check_sha:
+    if _file_sha256(source_path) != _REVIEWED_VEXRISCV_SHA256:
         return "unreviewed"
-    if expected_sha256 is not None:
-        # Synthetic pins must still demonstrate the reviewed source value.
-        try:
-            source_text = source_path.read_text(encoding="utf-8")
-        except (OSError, UnicodeError):
-            return "unreviewed"
-        if not re.search(r"(?m)^\s*(?:val\s+)?prediction\s*=\s*STATIC\b", source_text):
-            return "unreviewed"
 
     # Check the exact reviewed declaration, without conflating actual argv.
     if recipe.declared_argv != (
@@ -263,8 +240,6 @@ def _extract_scala_candidates_reviewed(
     recipe: ScalaGeneratorRecipe,
     catalog_rows: Sequence[Mapping[str, Any]] | None,
     repo_root: Path | None,
-    *,
-    expected_sha256: str | None = None,
 ) -> tuple[GeneratorDomainCandidate, ...]:
     """Extract DomainEvidence candidates from a reviewed Scala recipe.
 
@@ -273,9 +248,7 @@ def _extract_scala_candidates_reviewed(
     candidates: list[GeneratorDomainCandidate] = []
 
     # Look for branch_prediction in catalog rows
-    bp_candidate = _find_branch_prediction_candidate(
-        recipe, catalog_rows, repo_root, expected_sha256=expected_sha256
-    )
+    bp_candidate = _find_branch_prediction_candidate(recipe, catalog_rows, repo_root)
     if bp_candidate is not None:
         candidates.append(bp_candidate)
 
@@ -303,8 +276,6 @@ def _find_branch_prediction_candidate(
     recipe: ScalaGeneratorRecipe,
     catalog_rows: Sequence[Mapping[str, Any]] | None,
     repo_root: Path | None,
-    *,
-    expected_sha256: str | None = None,
 ) -> GeneratorDomainCandidate | None:
     """Find the branch_prediction candidate if it is STATIC.
 
@@ -312,8 +283,6 @@ def _find_branch_prediction_candidate(
     passed as a CLI argument — it is baked into the authored source.
     When the recipe passes the VexRiscv review check, we know the value.
     """
-    check_sha = expected_sha256 or _REVIEWED_VEXRISCV_SHA256
-
     # Check catalog rows for branch_prediction
     bp_catalog = None
     if catalog_rows:
@@ -665,7 +634,6 @@ def build_generator_candidates(
     authored_sources: Sequence[str] = (),
     repo_root: Path | None = None,
     invocations: Sequence[Mapping[str, Any]] | None = None,
-    expected_sha256: str | None = None,
 ) -> tuple[GeneratorDomainCandidate, ...]:
     """Build DomainEvidence candidates from a generator recipe and catalog.
 
@@ -687,9 +655,6 @@ def build_generator_candidates(
         When provided, source file digests are computed.
     invocations :
         Optional invocation records for Scala recipes.
-    expected_sha256 :
-        When provided, used as the expected source SHA-256 for Scala recipes.
-        Useful for testing with synthetic source files.
 
     Returns
     -------
@@ -715,7 +680,6 @@ def build_generator_candidates(
             scala_recipe_to_candidates(
                 scala_recipe, catalog_rows, repo_root=repo_root,
                 invocations=invocations,
-                expected_sha256=expected_sha256,
             )
         )
     else:
