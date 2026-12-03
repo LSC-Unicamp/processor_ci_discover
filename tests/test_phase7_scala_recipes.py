@@ -33,7 +33,7 @@ class TestMakeScalaRecipe:
         assert recipe.actual_argv == ()
         assert recipe.invocation_status == "declared_only"
         assert recipe.source_ref is None
-        assert recipe.tool_env == {}
+        assert recipe.tool_env == ()
         assert recipe.unresolved_fields == ()
         assert recipe.unavailable_fields == ()
         assert recipe.review_state == "unreviewed"
@@ -53,7 +53,7 @@ class TestMakeScalaRecipe:
         )
         assert recipe.tool == "mill"
         assert recipe.target_or_preset == "RiscvCore.run"
-        assert recipe.tool_env == {"scala_version": "2.13.12"}
+        assert recipe.tool_env == (("scala_version", "2.13.12"),)
         assert recipe.review_state == "reviewed"
         assert recipe.review_reference == "PR-123"
 
@@ -173,6 +173,7 @@ class TestAdaptCatalogRecipe:
     """Tests for adapting catalog proposals into recipe metadata."""
 
     def test_chisel_catalog_adaptation(self):
+        """Chisel without explicit tool → unresolved (may use SBT or Mill)."""
         catalog = {
             "language": "chisel",
             "source_files": ["src/main/scala/Cpu.scala"],
@@ -186,26 +187,26 @@ class TestAdaptCatalogRecipe:
             source_ref="catalog/chisel.json",
             tool_env={"scala_version": "2.13.12"},
         )
-        assert recipe.tool == "sbt"
-        assert recipe.target_or_preset == "runMain Cpu"
+        assert recipe.tool == "unresolved"
+        assert recipe.target_or_preset is None
         assert recipe.authored_inputs == ("src/main/scala/Cpu.scala",)
         assert recipe.declared_argv == ("sbt", "runMain", "Cpu")
         assert recipe.actual_argv == ()
         assert recipe.invocation_status == "declared_only"
         assert recipe.source_ref == "catalog/chisel.json"
 
-    def test_bluespec_catalog_adaptation(self):
+    def test_bluespec_rejected_as_scala(self):
+        """Bluespec is not a Scala language (uses BSC) → rejected."""
         catalog = {
             "language": "bluespec",
             "source_files": ["src/MkCpu.bsv"],
-            "argv": ["sbt", "runMain", "MkCpu"],
+            "argv": ["bsc", "-u", "MkCpu.bsv"],
         }
-        recipe = adapt_catalog_recipe(
-            recipe_id="catalog-bsv-1",
-            catalog_recipe=catalog,
-        )
-        assert recipe.tool == "sbt"
-        assert recipe.invocation_status == "declared_only"
+        with pytest.raises(ValueError, match="not a supported Scala generator"):
+            adapt_catalog_recipe(
+                recipe_id="catalog-bsv-1",
+                catalog_recipe=catalog,
+            )
 
     def test_unsupported_language_raises(self):
         with pytest.raises(ValueError, match="not a supported Scala generator"):
@@ -227,6 +228,38 @@ class TestAdaptCatalogRecipe:
         )
         assert "build_tool" in recipe.unresolved_fields
         assert "scala_version" in recipe.unresolved_fields
+
+    def test_chisel_explicit_mill_tool(self):
+        """Chisel with explicit reviewed tool=mill → mill, not sbt."""
+        catalog = {
+            "language": "chisel",
+            "tool": "mill",
+            "source_files": ["src/Top.scala"],
+            "argv": ["mill", "Top.run"],
+            "review_state": "reviewed",
+            "review_reference": "PR-789",
+        }
+        recipe = adapt_catalog_recipe(
+            recipe_id="catalog-chisel-mill",
+            catalog_recipe=catalog,
+        )
+        assert recipe.tool == "mill"
+        assert recipe.target_or_preset == "Top.run"
+        assert recipe.review_state == "reviewed"
+
+    def test_unknown_tool_from_arbitrary_argv(self):
+        """Unresolved tool with unknown argv → no target synthesized."""
+        catalog = {
+            "language": "chisel",
+            "source_files": ["src/Top.scala"],
+            "argv": ["magic-tool", "build", "--flags"],
+        }
+        recipe = adapt_catalog_recipe(
+            recipe_id="catalog-unknown-tool",
+            catalog_recipe=catalog,
+        )
+        assert recipe.tool == "unresolved"
+        assert recipe.target_or_preset is None
 
 
 # ---------------------------------------------------------------------------
@@ -284,8 +317,8 @@ class TestAdaptInvocation:
             "reason": "sbt not installed",
         })
         assert updated.invocation_status == "unavailable"
-        assert "build_tool" in updated.unavailable_fields
-        assert "scala_version" in updated.unavailable_fields
+        # No auto-populated unavailable fields – preserves original
+        assert updated.unavailable_fields == ()
 
     def test_unavailable_invocation(self):
         recipe = make_scala_recipe(
@@ -301,7 +334,8 @@ class TestAdaptInvocation:
             "reason": "JDK not found",
         })
         assert updated.invocation_status == "unavailable"
-        assert "jvm" in updated.unavailable_fields
+        # No auto-populated unavailable fields – preserves original
+        assert updated.unavailable_fields == ()
 
     def test_skipped_invocation(self):
         recipe = make_scala_recipe(
@@ -331,6 +365,38 @@ class TestAdaptInvocation:
             "outcome": "timeout",
         })
         assert updated.invocation_status == "unavailable"
+
+    def test_mismatched_command_raises(self):
+        """Invoking an SBT recipe with a Mill command must fail."""
+        recipe = make_scala_recipe(
+            recipe_id="r7",
+            tool="sbt",
+            authored_inputs=("src/Cpu.scala",),
+            declared_argv=("sbt", "runMain", "Cpu"),
+        )
+        with pytest.raises(ValueError, match="does not match recipe tool"):
+            adapt_invocation(recipe, {
+                "command": "mill Cpu.run",
+                "argv": ["mill", "Cpu.run"],
+                "outcome": "success",
+            })
+
+    def test_blocked_reason_preserved(self):
+        """Blocked invocation preserves original unavailable_fields."""
+        recipe = make_scala_recipe(
+            recipe_id="r8",
+            tool="sbt",
+            authored_inputs=("src/Cpu.scala",),
+            declared_argv=("sbt", "runMain", "Cpu"),
+        )
+        updated = adapt_invocation(recipe, {
+            "command": "sbt runMain Cpu",
+            "argv": [],
+            "outcome": "blocked",
+            "reason": "sbt not installed",
+        })
+        assert updated.invocation_status == "unavailable"
+        assert updated.unavailable_fields == ()
 
     def test_adapt_invalid_recipe_raises(self):
         bad = ScalaGeneratorRecipe(
@@ -440,7 +506,7 @@ class TestNoNeutralSynthesis:
         assert "build_tool" in recipe.unresolved_fields
         assert "scala_version" in recipe.unresolved_fields
         # tool_env should be empty – never synthesised
-        assert recipe.tool_env == {}
+        assert recipe.tool_env == ()
 
     def test_tool_env_empty_when_not_provided(self):
         recipe = make_scala_recipe(
@@ -449,7 +515,7 @@ class TestNoNeutralSynthesis:
             authored_inputs=("src/Top.scala",),
             declared_argv=("sbt", "runMain", "Top"),
         )
-        assert recipe.tool_env == {}
+        assert recipe.tool_env == ()
         assert recipe.unresolved_fields == ()
 
     def test_blocked_recipe_no_execution_claim(self):
@@ -465,7 +531,7 @@ class TestNoNeutralSynthesis:
         )
         assert recipe.invocation_status == "blocked"
         assert recipe.actual_argv == ()
-        assert recipe.tool_env == {}
+        assert recipe.tool_env == ()
 
 
 # ---------------------------------------------------------------------------
@@ -482,6 +548,22 @@ class TestImmutability:
         )
         with pytest.raises(Exception):  # dataclass frozen → FrozenInstanceError
             recipe.authored_inputs = ("other",)
+
+    def test_tool_env_is_immutable_tuple_of_tuples(self):
+        """tool_env is stored as tuple[tuple[str,str]] so the frozen
+        dataclass invariant is preserved."""
+        recipe = make_scala_recipe(
+            recipe_id="immutable-env",
+            tool="sbt",
+            authored_inputs=("src/Cpu.scala",),
+            declared_argv=("sbt", "runMain", "Cpu"),
+            tool_env={"scala_version": "2.13.12"},
+        )
+        assert isinstance(recipe.tool_env, tuple)
+        assert recipe.tool_env == (("scala_version", "2.13.12"),)
+        # The dataclass is frozen – tool_env cannot be reassigned
+        with pytest.raises(Exception):
+            recipe.tool_env = (("other", "val"),)
 
     def test_adapt_invocation_returns_new_recipe(self):
         recipe = make_scala_recipe(

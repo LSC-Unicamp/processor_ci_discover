@@ -49,11 +49,13 @@ class ScalaGeneratorRecipe:
     source_ref : str | None
         Human-readable reference to where the recipe was discovered
         (file path, line, catalog entry key, etc.).
-    tool_env : dict[str, str]
+    tool_env : tuple[tuple[str, str], ...]
         Tool environment claims extracted from the repository or build file.
-        Keys may include ``"jvm"``, ``"java_version"``, ``"sbt_version"``,
-        ``"mill_version"``, ``"scala_version"``.  Values are strings when
-        available; absent keys are simply omitted (never synthesised).
+        Stored as an immutable sequence of (key, value) pairs so the frozen
+        dataclass invariant is preserved.  Keys may include ``"jvm"``,
+        ``"java_version"``, ``"sbt_version"``, ``"mill_version"``,
+        ``"scala_version"``.  Values are strings when available; absent keys
+        are simply omitted (never synthesised).
     unresolved_fields : tuple[str, ...]
         Explicitly unresolved fields that could not be determined.  Common
         values: ``"build_tool"``, ``"scala_version"``, ``"jvm"``.
@@ -83,7 +85,7 @@ class ScalaGeneratorRecipe:
     declared_argv: tuple[str, ...]
     actual_argv: tuple[str, ...] = field(default=tuple())
     source_ref: Optional[str] = None
-    tool_env: dict[str, str] = field(default_factory=dict)
+    tool_env: tuple[tuple[str, str], ...] = field(default_factory=tuple)
     unresolved_fields: tuple[str, ...] = field(default_factory=tuple)
     unavailable_fields: tuple[str, ...] = field(default_factory=tuple)
     review_state: str = "unreviewed"
@@ -150,7 +152,7 @@ def _validate_recipe(recipe: ScalaGeneratorRecipe) -> list[str]:
     if recipe.source_ref is not None and not isinstance(recipe.source_ref, str):
         errors.append("source_ref must be a string or None")
 
-    for key, value in recipe.tool_env.items():
+    for key, value in recipe.tool_env:
         if not isinstance(key, str) or not key:
             errors.append(f"tool_env key must be a non-empty string, got {key!r}")
         if not isinstance(value, str):
@@ -247,7 +249,7 @@ def make_scala_recipe(
         declared_argv=tuple(declared_argv),
         actual_argv=tuple(actual_argv),
         source_ref=source_ref,
-        tool_env=dict(tool_env or {}),
+        tool_env=tuple(tool_env.items()) if isinstance(tool_env, dict) else tuple(tool_env or ()),
         unresolved_fields=tuple(unresolved_fields),
         unavailable_fields=tuple(unavailable_fields),
         review_state=review_state,
@@ -281,7 +283,7 @@ def adapt_catalog_recipe(
     *declared* recipe without claiming execution.
     """
     language = catalog_recipe.get("language", "")
-    if language not in ("chisel", "bluespec"):
+    if language not in ("chisel",):
         raise ValueError(
             f"catalog recipe language {language!r} is not a supported Scala generator"
         )
@@ -324,13 +326,31 @@ def adapt_invocation(
     invocation
         A dict with keys ``"command"``, ``"argv"``, ``"outcome"`` and
         optionally ``"reason"``.
+
+    Raises
+    ------
+    ValueError
+        When the invocation's command or tool does not match the recipe
+        (identity check) or the recipe is invalid.
     """
     if not validate_recipe(recipe):
         raise ValueError("cannot adapt an invalid recipe")
 
     actual_argv = tuple(invocation.get("argv", []))
+    command = invocation.get("command", "")
     outcome = invocation.get("outcome", "skipped")
     reason = invocation.get("reason", "")
+
+    # Require command/tool identity: the invocation must match the recipe's
+    # declared tool and command before we accept success or failure.
+    if recipe.tool == "sbt" and command and "sbt" not in command:
+        raise ValueError(
+            f"invocation command {command!r} does not match recipe tool {recipe.tool!r}"
+        )
+    if recipe.tool == "mill" and command and "mill" not in command:
+        raise ValueError(
+            f"invocation command {command!r} does not match recipe tool {recipe.tool!r}"
+        )
 
     if outcome == "success":
         new_status = "success"
@@ -343,13 +363,6 @@ def adapt_invocation(
     else:
         new_status = "declared_only"
 
-    # Track unavailable fields
-    unavailable_fields = list(recipe.unavailable_fields)
-    if new_status in ("unavailable", "blocked"):
-        for field_name in ("build_tool", "scala_version", "jvm"):
-            if field_name not in recipe.tool_env and field_name not in unavailable_fields:
-                unavailable_fields.append(field_name)
-
     return make_scala_recipe(
         recipe_id=recipe.recipe_id,
         tool=recipe.tool,
@@ -358,9 +371,9 @@ def adapt_invocation(
         declared_argv=recipe.declared_argv,
         actual_argv=actual_argv,
         source_ref=recipe.source_ref,
-        tool_env=dict(recipe.tool_env),
+        tool_env=recipe.tool_env,
         unresolved_fields=recipe.unresolved_fields,
-        unavailable_fields=tuple(unavailable_fields),
+        unavailable_fields=recipe.unavailable_fields,
         review_state=recipe.review_state,
         review_reference=recipe.review_reference,
         invocation_status=new_status,
@@ -372,9 +385,16 @@ def adapt_invocation(
 # ---------------------------------------------------------------------------
 
 def _infer_tool_from_language(language: str) -> str:
-    """Return the conventional build tool for a given Scala HDL language."""
-    mapping = {"chisel": "sbt", "bluespec": "sbt"}
-    return mapping.get(language, "unresolved")
+    """Return the conventional build tool for a given Scala HDL language.
+
+    Chisel *may* use SBT or Mill – without an explicit reviewed tool or
+    literal argv executable we cannot safely infer one, so we record
+    ``"unresolved"``.  Bluespec is not a Scala language (it uses BSC) and
+    is therefore also unresolved.
+    """
+    # Neither Chisel nor Bluespec can be safely mapped to a single tool
+    # without explicit reviewed evidence or a literal argv executable.
+    return "unresolved"
 
 
 def _extract_target_or_preset(
@@ -384,6 +404,9 @@ def _extract_target_or_preset(
 
     SBT: ``sbt runMain <MainClass>`` → ``runMain <MainClass>``
     Mill: ``mill <target>`` → ``<target>``
+
+    When the tool is unresolved we do *not* synthesise a target/preset
+    from arbitrary unknown argv – that would be an unreviewed guess.
     """
     if not argv:
         return None
@@ -392,9 +415,8 @@ def _extract_target_or_preset(
         return " ".join(args[1:])
     if tool == "mill" and len(args) >= 1 and args[0] == "mill":
         return " ".join(args[1:])
-    if tool == "unresolved":
-        return " ".join(args)
-    return " ".join(args)
+    # unresolved or unknown tool – do not synthesise from arbitrary argv
+    return None
 
 
 # ---------------------------------------------------------------------------
