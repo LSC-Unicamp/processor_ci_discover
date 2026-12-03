@@ -41,6 +41,20 @@ def test_explicit_bender_target_uses_authored_files_in_saved_argv(tmp_path: Path
                               top_module_override="Cpu", max_candidates=1)
     report = json.loads((out / "discovery/demo/report.json").read_text())
     assert report["manifest_selection"]["effective_files"] == ["rtl/z.sv", "rtl/a.sv"]
+    effective = report["effective_compilation_inputs"]
+    assert effective["candidate_id"] == report["successful_candidate"]["candidate_id"]
+    assert effective["authored"]["source_ref"] == "manifest_selection"
+    assert effective["authored"]["files"] == ["rtl/z.sv", "rtl/a.sv"]
+    assert effective["authored"]["define_flags"] == ["+define+FIRST=1", "+define+SECOND=2"]
+    assert effective["status"] == "unknown"  # discovered rtl include has no authored origin
+    for job in effective["jobs"]:
+        assert job["argv"] == next(i["argv"] for i in report["successful_candidate"]["invocations"]
+                                   if i["invocation_id"] == job["invocation_id"])
+        assert job["source_files"] == ["rtl/z.sv", "rtl/a.sv"]
+        assert job["include_dirs"] == ["inc_z", "inc_a", "rtl"]
+        assert job["defines"][-2:] == effective["authored"]["define_flags"]
+        assert job["language"][:2] == ["--language", "1800-2023"]
+        assert any(s["token"] == "-Irtl" and s["origin"] == "unknown" for s in job["switches"])
     invocations = [inv for candidate in report["candidates"] for inv in candidate["invocations"]]
     assert invocations
     for inv in invocations:

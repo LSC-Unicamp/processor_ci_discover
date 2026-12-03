@@ -49,6 +49,40 @@
         "then": {"required": ["reason"]}
       }
     },
+    "effective_compilation_inputs": {
+      "type": "object", "additionalProperties": false,
+      "required": ["status", "candidate_id", "reason", "authored", "jobs", "tool_defaults", "issues"],
+      "properties": {
+        "status": {"enum": ["supported", "unknown", "unavailable", "unsupported"]},
+        "candidate_id": {"type": ["string", "null"]},
+        "reason": {"type": "string"},
+        "authored": {"type": ["object", "null"], "required": ["files", "include_dirs", "defines", "define_flags", "libraries", "source_ref"], "properties": {
+          "files": {"type": "array", "items": {"type": "string"}},
+          "include_dirs": {"type": "array", "items": {"type": "string"}},
+          "defines": {"type": "array", "items": {"type": "string"}},
+          "define_flags": {"type": "array", "items": {"type": "string"}},
+          "libraries": {"type": "object", "additionalProperties": {"type": "string"}},
+          "source_ref": {"type": ["string", "null"]}
+        }},
+        "jobs": {"type": "array", "items": {"type": "object", "additionalProperties": false,
+          "required": ["invocation_id", "outcome", "argv", "source_files", "include_dirs", "defines", "language", "libraries", "switches", "unmatched_authored"],
+          "properties": {
+            "invocation_id": {"type": "string"}, "outcome": {"type": "string"},
+            "argv": {"type": "array", "items": {"type": "string"}},
+            "source_files": {"type": "array", "items": {"type": "string"}},
+            "include_dirs": {"type": "array", "items": {"type": "string"}},
+            "defines": {"type": "array", "items": {"type": "string"}},
+            "language": {"type": "array", "items": {"type": "string"}},
+            "libraries": {"type": "array", "items": {"type": "object", "required": ["source_file", "library", "origin"], "properties": {
+              "source_file": {"type": "string"}, "library": {"type": ["string", "null"]}, "origin": {"type": "string"}}}},
+            "switches": {"type": "array", "items": {"type": "object", "required": ["token", "kind", "origin", "status"], "properties": {
+              "token": {"type": "string"}, "kind": {"type": "string"}, "origin": {"enum": ["authored_selection", "discover_control", "unknown"]}, "status": {"enum": ["confirmed", "unknown", "mismatch"]}}}},
+            "unmatched_authored": {"type": "array", "items": {"type": "string"}}
+          }}},
+        "tool_defaults": {"type": "array", "items": {"type": "object"}},
+        "issues": {"type": "array", "items": {"type": "string"}}
+      }
+    },
     "metadata_proposals": {
       "type": "object",
       "required": ["status", "provenance_state", "source_revision"],

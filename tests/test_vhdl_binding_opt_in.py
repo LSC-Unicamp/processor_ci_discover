@@ -99,6 +99,16 @@ def test_opt_in_binding_is_reported_by_generator_and_invalid_override_cannot_pub
         "pkg.vhd": "special", "top.vhd": "work"}
     assert candidate["source_sets"]["vhdl"] == {
         "default_library": "work", "library_overrides": {"pkg.vhd": "special"}}
+    effective = good["effective_compilation_inputs"]
+    assert effective["candidate_id"] == candidate["candidate_id"]
+    assert effective["authored"]["libraries"] == {"pkg.vhd": "special", "top.vhd": "work"}
+    assert [path for job in effective["jobs"] for path in job["source_files"]] == ["pkg.vhd", "top.vhd"]
+    assert [job["invocation_id"] for job in effective["jobs"]] == [
+        inv["invocation_id"] for inv in candidate["invocations"] if inv["argv"][1] == "-a"]
+    assert effective["jobs"][0]["libraries"] == [{"source_file": "pkg.vhd", "library": "special", "origin": "authored_selection"}]
+    assert effective["jobs"][1]["libraries"][0]["origin"] == "unknown"
+    assert all(job["language"] == ["--std=08", "--std=08"] for job in effective["jobs"])
+    assert effective["status"] == "unknown"  # implicit work default and repeated std remain unresolved
     assert "--work=special" in candidate["invocations"][0]["argv"]
     assert candidate["invocations"][-1]["argv"][1] == "-r"
     assert "-gWIDTH=2" in candidate["invocations"][-1]["argv"]
@@ -113,6 +123,7 @@ def test_opt_in_binding_is_reported_by_generator_and_invalid_override_cannot_pub
     assert bad["candidates"][0]["status"] == "failure"
     assert "invalid_library_override" in bad["candidates"][0]["errors"][0]
     assert bad["candidates"][0]["invocations"][0]["argv"] == []
+    assert bad["effective_compilation_inputs"]["status"] == "unavailable"
     assert not (bad_out / "demo.json").exists()
 
     mismatch_out = tmp_path / "mismatch"

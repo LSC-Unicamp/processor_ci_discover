@@ -459,6 +459,9 @@ def _save_report_with_context(
         report.ranking = ranking
         report.manifest_selection = run_context.cache.get("manifest_selection")
         report.source_plan = run_context.cache.get("source_plan")
+        from .phase7_effective_inputs import assemble_effective_inputs
+        report.effective_compilation_inputs = assemble_effective_inputs(
+            report, run_context.cache.get("vhdl_source_contract"))
         report.generator_recipes = _assembled_generator_recipes(report, run_context)
         _attach_dis_proposals(report, run_context)
         _attach_source_metadata(report, run_context)
