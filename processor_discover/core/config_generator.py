@@ -2597,6 +2597,7 @@ def generate_processor_config(
     legacy_input: dict | None = None,
     reviewed_chisel_sbt: dict | None = None,
     phase7_cache: dict | None = None,
+    stage_define_values: dict[str, bool | int] | None = None,
 ) -> dict:
     """
     Main function to generate a processor configuration.
@@ -2609,6 +2610,8 @@ def generate_processor_config(
         local_repo: Path to local repository (skips cloning if provided)
         max_candidates: Maximum number of distinct candidates to explore
     """
+    if stage_define_values is not None and legacy_input is not None:
+        raise ValueError("stage defines cannot be used with legacy_input")
     if legacy_input is not None:
         from .legacy_input import run_legacy_candidate
         return run_legacy_candidate(url, config_path, local_repo, legacy_input, context,
@@ -2619,6 +2622,27 @@ def generate_processor_config(
     if explicit_defines and define_mode != "strict":
         raise ValueError("explicit defines require strict define mode")
     explicit_define_flags = [parse_define(raw) for raw in (explicit_defines or [])]
+    if stage_define_values is not None:
+        from .phase7_catalog_parameters import adapt_ledger
+        from .phase8_bindings import classify_unbound
+        from .phase8_stage_defines import project_stage_defines
+
+        if not selection_family or not top_module_override:
+            raise ValueError("stage defines require selection_family and an explicit top_module_override")
+        if define_mode != "strict":
+            raise ValueError("stage defines require strict define mode")
+        catalog = adapt_ledger()
+        stage_projection = project_stage_defines(
+            family=selection_family, selected_values=stage_define_values,
+            catalog_parameters=catalog.parameters,
+            binding_rows=classify_unbound(catalog).rows,
+        )
+        handled = set(stage_projection.handled_names)
+        if selected_values is not None and handled.intersection(selected_values):
+            raise ValueError("stage defines overlap neutral selected_values")
+        if handled.intersection(flag[2:].partition("=")[0] for flag in explicit_define_flags):
+            raise ValueError("stage defines overlap explicit_defines")
+        explicit_define_flags.extend(parse_define(token) for token in stage_projection.explicit_defines)
     if selected_values is not None:
         try:
             from processor_ci_configuration_contracts import project_selected_values
