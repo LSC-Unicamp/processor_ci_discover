@@ -58,7 +58,8 @@ def test_duplicate_source_occurrences_are_retained():
 
 def test_real_like_package_special_then_top_work():
     contract = {"source_sets": {"vhdl": {"files": ["rtl/pkg.vhd", "rtl/top.vhdl"],
-        "default_library": "work", "library_overrides": {"rtl/pkg.vhd": "special"}}}}
+        "default_library": "work", "library_overrides": {"rtl/pkg.vhd": "special"},
+        "include_dirs": ["-Irtl/inc"], "standard": "08"}}}
     actual = [
         record("--std=08", "--workdir=/tmp/ghdl_1", "--work=special",
                "-Irtl/inc", "rtl/pkg.vhd", index=1),
@@ -71,6 +72,13 @@ def test_real_like_package_special_then_top_work():
     assert result.actual_include_dirs == ("-Irtl/inc", "-Irtl/inc")
     assert tuple(c.actual_library for c in result.file_comparisons) == ("special", "work")
     assert extract_ghdl_analyze_argv(actual)[0]["argv"] == list(actual[0]["argv"])
+
+
+def test_unprovided_include_and_standard_proposals_remain_unknown():
+    result = compare_vhdl_inputs(bindings("pkg.vhd"), [record("pkg.vhd")])
+    assert result.status == EvidenceStatus.UNKNOWN
+    assert "include proposal unavailable" in result.issues
+    assert "standard proposal unavailable" in result.issues
 
 
 def test_library_mismatch():

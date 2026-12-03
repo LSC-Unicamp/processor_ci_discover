@@ -221,7 +221,7 @@ def compare_vhdl_inputs(
 
     comparisons: list[FileComparison] = []
     conflicts: list[str] = []
-    available = all(inv.succeeded for inv in invocations)
+    available = bool(invocations) and all(inv.succeeded for inv in invocations)
     actual_by_path: dict[str, list[VhdlInvocation]] = {}
     for path, inv in actual_occurrences:
         actual_by_path.setdefault(path, []).append(inv)
@@ -270,11 +270,21 @@ def compare_vhdl_inputs(
     if proposal_work_library is not None and all(b.library == proposal_work_library for b in bindings):
         if any(lib != proposal_work_library for lib in libraries):
             issues.append("work library mismatch")
-    overall = EvidenceStatus.SUPPORTED
-    if not invocations or not available or any(c.status == EvidenceStatus.UNKNOWN for c in comparisons) or any("unknown" in i for i in issues):
-        overall = EvidenceStatus.UNKNOWN
-    elif issues or any(c.status != EvidenceStatus.SUPPORTED for c in comparisons):
+    if proposal_include_dirs is None:
+        issues.append("include proposal unavailable")
+    if proposal_standard is None:
+        issues.append("standard proposal unavailable")
+    if available and (
+        any(c.status in (EvidenceStatus.UNSUPPORTED, EvidenceStatus.DUPLICATE,
+                         EvidenceStatus.MISSING) for c in comparisons)
+        or any("mismatch" in issue or "duplicate" in issue for issue in issues)
+    ):
         overall = EvidenceStatus.UNSUPPORTED
+    elif (not available or proposal_include_dirs is None or proposal_standard is None
+          or issues or any(c.status != EvidenceStatus.SUPPORTED for c in comparisons)):
+        overall = EvidenceStatus.UNKNOWN
+    else:
+        overall = EvidenceStatus.SUPPORTED
     return VhdlInputComparison(proposal_files, actual_files, tuple(comparisons),
         proposal_includes, actual_includes, proposal_standard,
         standards[0] if standards and len(set(standards)) == 1 else None,
@@ -293,7 +303,12 @@ def build_vhdl_compare_profile(repo_root: str, source_contract: Mapping, invocat
     default = vhdl.get("default_library", "work")
     overrides = vhdl.get("library_overrides", {})
     bindings = (ProposalBinding(path, overrides.get(path, default)) for path in vhdl.get("files", ()))
-    return compare_vhdl_inputs(bindings, invocations, proposal_work_library=default)
+    return compare_vhdl_inputs(
+        bindings, invocations,
+        proposal_include_dirs=vhdl.get("include_dirs"),
+        proposal_standard=vhdl.get("standard"),
+        proposal_work_library=default,
+    )
 
 
 def extract_ghdl_analyze_argv(invocations: Iterable) -> list[dict]:
