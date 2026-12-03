@@ -139,7 +139,7 @@ Frozen implementation and finite acceptance: [cross-tool implementation plan](cr
 
 The [Phase 7 plan](phase7-implementation-plan.md) fixes eight independently closable functional subphases and checks 7A.1–7H.5. It covers the original D7-A–D plus the user-authorized missing Discover-owned field dispositions. The fixed static audit ledger contains 247 rows; missing values may remain honestly proposed, explicit-required, unsupported or unknown. No 7A–7H acceptance is claimed yet.
 
-- [ ] **7A — Multiple CPU identities and publication** (`D7-A`): checks 7A.1–7A.4.
+- [x] **7A — Multiple CPU identities and publication** (`D7-A`): checks 7A.1–7A.4. Isolated identity/publisher `6820839`, stable/unsafe-input correction `4007037`, opt-in batch CLI `92435b7`; ten focused assembled variant/helper/legacy checks passed. Two CPUs have distinct IDs/keys/files, ambiguous duplicate tops publish no default, a failed sibling leaves the valid artifact unchanged, and the old single-core path remains compatible.
 - [ ] **7B — Target and stage source discovery**: checks 7B.1–7B.4.
 - [ ] **7C — Generator recipes and environments**: checks 7C.1–7C.4.
 - [ ] **7D — Parameter declarations, presets and bounded sweeps** (`D7-B`): checks 7D.1–7D.4.
