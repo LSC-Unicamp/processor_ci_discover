@@ -307,10 +307,9 @@ def test_simple_entity_ambiguous_flags():
     # Ports with explicit type+range are not ambiguous.
     assert by_name["data_in"].ambiguous is False
     assert by_name["data_out"].ambiguous is False
-    # Ports with type but no range (std_logic) — type_text is present,
-    # but no range means ambiguous.
-    assert by_name["clk"].ambiguous is True
-    assert by_name["valid"].ambiguous is True
+    # Scalar std_logic has an explicit one-bit width.
+    assert by_name["clk"].ambiguous is False
+    assert by_name["valid"].ambiguous is False
 
 
 def test_simple_entity_source_location():
@@ -434,7 +433,25 @@ def test_ambiguous_symbolic_width():
     assert by_name["wide_in"].ambiguous is True
     assert by_name["wide_out"].ambiguous is True
     assert by_name["narrow"].type_text == "std_logic"
-    assert by_name["narrow"].ambiguous is True
+    assert by_name["narrow"].ambiguous is False
+
+
+def test_custom_type_keeps_written_evidence_and_unknown_width():
+    source = "entity e is port (data : in custom_record_t); end;"
+    result = extract_port_clues("e.vhd", source, _REV)
+    assert result.diagnostics == ()
+    assert [(p.port_name, p.type_text, p.ambiguous) for p in result.ports] == [
+        ("data", "custom_record_t", True)
+    ]
+
+
+def test_comment_marker_inside_string_does_not_hide_later_ports():
+    source = 'entity e is port (a : in std_logic := "a--b"; b : out std_logic); end;'
+    result = extract_port_clues("e.vhd", source, _REV)
+    assert result.diagnostics == ()
+    assert [(p.port_name, p.direction) for p in result.ports] == [
+        ("a", "in"), ("b", "out")
+    ]
 
 
 # ---------------------------------------------------------------------------

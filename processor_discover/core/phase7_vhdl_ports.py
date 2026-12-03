@@ -42,7 +42,8 @@ _ENTITY = re.compile(
 )
 # Accept both "end entity name;" and "end name;" (latter is common in practice).
 _ENDENTITY = re.compile(
-    r"\bend\b\s*(?:entity\s*)?([A-Za-z_][A-Za-z0-9_]*)", re.IGNORECASE
+    r"\bend\b\s*(?:entity\b\s*([A-Za-z_][A-Za-z0-9_]*)?|([A-Za-z_][A-Za-z0-9_]*))?\s*;",
+    re.IGNORECASE,
 )
 _PORT_LIST = re.compile(r"\bport\b\s*\(", re.IGNORECASE)
 
@@ -93,17 +94,23 @@ def _masked(content: str) -> str:
     VHDL block comment: ``/* ... */`` (not standard but common in tools).
     VHDL string: ``"..."`` (with escaped quotes ``""``).
     """
-    # Block comments first (may span lines).
-    text = re.sub(r"/\*[\s\S]*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group()), content)
-    # Single-line comments.
-    text = re.sub(r"--[^\n]*", lambda m: re.sub(r"[^\n]", " ", m.group()), text)
-    # Strings with escaped-quote handling.
-    text = re.sub(
-        r'"(?:[^"\\]|\\.)*"',
+    # One pass keeps comment markers inside strings from consuming later code.
+    return re.sub(
+        r'"(?:""|[^"])*"|--[^\n]*|/\*[\s\S]*?\*/',
         lambda m: re.sub(r"[^\n]", " ", m.group()),
-        text,
+        content,
     )
-    return text
+
+
+def _width_ambiguous(type_text: str | None) -> bool:
+    if type_text is None:
+        return True
+    if type_text.lower() in {"bit", "std_logic", "boolean"}:
+        return False
+    if "(" not in type_text:
+        return True
+    bounds = type_text.split("(", 1)[1].rstrip(")").strip()
+    return _RANGE_NUMERIC.fullmatch(bounds) is None
 
 
 def _line(content: str, offset: int) -> int:
@@ -225,8 +232,8 @@ def _parse_port_fragment(
             # Identifier-based range without type keyword.
             type_text = range_match_id.group(0)
         else:
-            # Unknown type syntax; treat as unknown type.
-            type_text = None
+            # Preserve the written custom type while leaving its width unresolved.
+            type_text = type_part
 
     # For multiple names sharing a type, each port gets the same type_text.
     results: list[tuple[str, str, str | None]] = []
@@ -321,7 +328,14 @@ def extract_port_clues(
     for index, entity in enumerate(entities):
         entity_name = entity.group(1)
         next_entity = entities[index + 1].start() if index + 1 < len(entities) else len(text)
-        end_match = _ENDENTITY.search(text, entity.end(), next_entity)
+        end_match = next(
+            (
+                match for match in _ENDENTITY.finditer(text, entity.end(), next_entity)
+                if not (match.group(1) or match.group(2))
+                or (match.group(1) or match.group(2)).lower() == entity_name.lower()
+            ),
+            None,
+        )
         limit = end_match.start() if end_match else next_entity
         if not end_match:
             diagnostics.append(
@@ -385,24 +399,7 @@ def extract_port_clues(
                         inherited_type = type_text
                     # A port is ambiguous when type_text is absent or when
                     # the range contains symbolic (non-numeric) bounds.
-                    ambiguous = type_text is None
-                    if not ambiguous and type_text is not None:
-                        # Extract the range portion inside parentheses.
-                        range_content = type_text
-                        if "(" in range_content:
-                            range_content = range_content.split("(", 1)[1]
-                            # Strip trailing parenthes(s) and whitespace.
-                            range_content = range_content.rstrip(")").strip()
-                        # Remove the downto/to keyword and surrounding whitespace
-                        # to check if remaining content is purely numeric.
-                        cleaned = re.sub(
-                            r"\s*(?:downto|to)\s*",
-                            " ",
-                            range_content,
-                            flags=re.IGNORECASE,
-                        ).strip()
-                        # If any letter remains after cleaning, it's symbolic.
-                        ambiguous = bool(re.search(r"[A-Za-z_]", cleaned))
+                    ambiguous = _width_ambiguous(type_text)
                     name_offset = offset + fragment.rfind(name)
                     ports.append(
                         PortClue(
@@ -429,24 +426,7 @@ def extract_port_clues(
                     inherited_type = type_text
                 # A port is ambiguous when type_text is absent or when
                 # the range contains symbolic (non-numeric) bounds.
-                ambiguous = type_text is None
-                if not ambiguous and type_text is not None:
-                    # Extract the range portion inside parentheses.
-                    range_content = type_text
-                    if "(" in range_content:
-                        range_content = range_content.split("(", 1)[1]
-                        # Strip trailing parenthes(s) and whitespace.
-                        range_content = range_content.rstrip(")").strip()
-                    # Remove the downto/to keyword and surrounding whitespace
-                    # to check if remaining content is purely numeric.
-                    cleaned = re.sub(
-                        r"\s*(?:downto|to)\s*",
-                        " ",
-                        range_content,
-                        flags=re.IGNORECASE,
-                    ).strip()
-                    # If any letter remains after cleaning, it's symbolic.
-                    ambiguous = bool(re.search(r"[A-Za-z_]", cleaned))
+                ambiguous = _width_ambiguous(type_text)
                 name_offset = offset + fragment.rfind(name)
                 ports.append(
                     PortClue(
