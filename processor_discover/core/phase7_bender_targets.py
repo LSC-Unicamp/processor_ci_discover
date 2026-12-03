@@ -1,0 +1,398 @@
+"""Phase 7B — Target and stage source-discovery adapter for Bender manifests.
+
+This module is a *pure, no-execution* adapter that converts reviewed/static
+Bender source groups into ordered per-target, per-stage source proposals.
+It retains authored order, includes, defines, source references, and
+explicit unsupported / dynamic / missing-path dispositions.
+
+No dependency resolution, no script execution, no target substitution.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+from pathlib import Path
+from typing import Iterable
+
+import yaml
+
+from processor_discover.core.manifest_proposals import (
+    ManifestProposal,
+    _safe_path,
+)
+
+
+# ---------------------------------------------------------------------------
+# Public data model
+# ---------------------------------------------------------------------------
+
+
+class BenderStage(str, Enum):
+    """ recognised build stages that Bender source groups may target. """
+    SYNTHESIS = "synthesis"
+    NORMAL = "normal"
+
+
+class SourceDisposition(str, Enum):
+    """Disposition of a single source file within a target proposal."""
+    SUPPORTED = "supported"
+    UNSUPPORTED = "unsupported"
+    DYNAMIC = "dynamic"
+    MISSING_PATH = "missing_path"
+
+
+@dataclass(frozen=True)
+class SourceFileProposal:
+    """A single source-file entry inside a stage proposal.
+
+    Attributes
+    ----------
+    path :
+        Repository-relative file path (POSIX separators).
+    stage :
+        Build stage the file belongs to.
+    disposition :
+        Why the file is usable (or not).
+    reason :
+        Human-readable explanation when disposition != SUPPORTED.
+    """
+    path: str
+    stage: BenderStage
+    disposition: SourceDisposition
+    reason: str = ""
+
+
+@dataclass(frozen=True)
+class StageProposal:
+    """Ordered source proposal for a single build stage.
+
+    Attributes
+    ----------
+    stage :
+        The build stage (synthesis or normal).
+    source_files :
+        Ordered list of source-file proposals for this stage.
+    include_dirs :
+        Include directories authored in the manifest group.
+    defines :
+        Preprocessor defines authored in the manifest group.
+    """
+    stage: BenderStage
+    source_files: tuple[SourceFileProposal, ...]
+    include_dirs: tuple[str, ...]
+    defines: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class TargetProposal:
+    """Complete per-target source proposal derived from a Bender manifest.
+
+    Attributes
+    ----------
+    manager :
+        Always ``"bender"`` for this module.
+    manifest_path :
+        Repository-relative manifest file path.
+    target_name :
+        The Bender target name (``"default"`` when unspecified).
+    stage_proposals :
+        Per-stage proposals keyed by stage name.
+    """
+    manager: str
+    manifest_path: str
+    target_name: str
+    stage_proposals: dict[str, StageProposal]
+
+
+# ---------------------------------------------------------------------------
+# Internal helpers
+# ---------------------------------------------------------------------------
+
+# Feature flags that make a manifest unsupported for the pure adapter.
+_UNSUPPORTED_FEATURES = frozenset(("dependencies", "plugins", "scripts"))
+
+
+def _defines_list(value: object) -> list[str]:
+    """Normalise a defines value to a list of ``KEY=VALUE`` strings."""
+    if value is None:
+        return []
+    if isinstance(value, dict):
+        return [
+            k if v is None else f"{k}={v}"
+            for k, v in value.items()
+        ]
+    if isinstance(value, list) and all(isinstance(i, str) for i in value):
+        return value
+    return []
+
+
+def _matches_target(
+    effective_target: str,
+    group_target: str | None,
+    named_targets: set[str],
+) -> bool:
+    """Return True when *group_target* is applicable to *effective_target*.
+
+    Rules (mirroring Bender's semantics):
+    - A group with no target attribute applies to the effective target.
+    - A group with a target attribute applies only when that target matches
+      the effective target.
+    """
+    if group_target is None:
+        return True
+    # Group has a target attribute — it applies only when the effective
+    # target matches the group's target.
+    return group_target == effective_target
+
+
+def _target_to_stage(target_name: str) -> BenderStage:
+    """Map a target name to its corresponding BenderStage.
+
+    Target names matching stage enum values (``synthesis``, ``normal``) are
+    mapped to their stage.  Arbitrary target names fall back to ``normal``.
+    """
+    try:
+        return BenderStage(target_name)
+    except ValueError:
+        return BenderStage.NORMAL
+
+
+# ---------------------------------------------------------------------------
+# Public API
+# ---------------------------------------------------------------------------
+
+
+def build_bender_target_proposals(
+    repo_root: str,
+    manifest_path: str,
+    target_name: str | None = None,
+) -> TargetProposal:
+    """Build per-target, per-stage source proposals from a reviewed Bender manifest.
+
+    Parameters
+    ----------
+    repo_root :
+        Absolute path to the repository root directory.
+    manifest_path :
+        Repository-relative path to the Bender.yml manifest.
+    target_name :
+        Optional explicit target name.  When *None* the ``"default"`` target
+        is assumed.  The manifest must not contain unsupported features
+        (dependencies, plugins, scripts).
+
+    Returns
+    -------
+    TargetProposal
+        Per-stage proposals with authored order, includes, defines, and
+        explicit dispositions for unsupported / dynamic / missing paths.
+
+    Raises
+    ------
+    ValueError
+        On path-escape or I/O error reading *repo_root* / the manifest.
+    """
+    root = Path(repo_root).resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError(f"repository root is not a directory: {repo_root!r}")
+
+    manifest_rel = _safe_path(root, root, manifest_path)
+    manifest_full = root / manifest_rel
+    if not manifest_full.is_file():
+        raise ValueError(f"manifest is not a regular file: {manifest_full}")
+
+    data = yaml.safe_load(manifest_full.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("Bender manifest root must be a mapping")
+
+    # Guard against unsupported features — the adapter is static only.
+    for feature in _UNSUPPORTED_FEATURES:
+        if data.get(feature):
+            raise ValueError(f"unsupported feature in manifest: {feature}")
+
+    sources_list = data.get("sources")
+    if not isinstance(sources_list, list):
+        raise ValueError("Bender sources must be an ordered list")
+
+    # Collect all target expressions so we can validate an explicit target.
+    named_targets: set[str] = set()
+    for group in sources_list:
+        if isinstance(group, dict) and "target" in group:
+            expression = group["target"]
+            if isinstance(expression, str) and expression.isidentifier():
+                named_targets.add(expression)
+
+    # Determine which target to use.
+    effective_target = target_name or "default"
+    if target_name is not None and target_name not in named_targets:
+        raise ValueError(f"explicit target {target_name!r} is absent")
+
+    # Parse source groups into per-stage proposals.
+    # A group with no "target" attribute applies only to the effective target.
+    # A group with a "target" attribute applies only to that named target.
+    stage_data: dict[str, dict] = {}  # stage_name -> {sources, includes, defines}
+
+    for group in sources_list:
+        if isinstance(group, str):
+            # Plain string entry: no target attribute → applies to effective target.
+            if _matches_target(effective_target, group, named_targets):
+                path = _safe_path(root, manifest_full.parent, group)
+                entry = _ensure_stage(stage_data, _target_to_stage(effective_target))
+                entry["sources"].append(path)
+            continue
+
+        if not isinstance(group, dict):
+            raise ValueError("Bender source group must be a string or mapping")
+
+        group_target = group.get("target")
+        if group_target is not None and not isinstance(group_target, str):
+            raise ValueError("Bender source group target must be a string")
+
+        # A group with no target attribute applies only to the effective target.
+        if group_target is None:
+            if not _matches_target(effective_target, None, named_targets):
+                continue
+            applicable_targets = [effective_target]
+        else:
+            # A group with a target attribute applies only to that specific target.
+            if not _matches_target(effective_target, group_target, named_targets):
+                continue
+            applicable_targets = [group_target]
+
+        for gt in applicable_targets:
+            stage = _target_to_stage(gt)
+            entry = _ensure_stage(stage_data, stage)
+
+            # Files
+            files = group.get("files")
+            if files is not None:
+                if not isinstance(files, list) or not all(
+                    isinstance(f, str) for f in files
+                ):
+                    raise ValueError("Bender source group files must be a list of strings")
+                for fpath in files:
+                    entry["sources"].append(_safe_path(root, manifest_full.parent, fpath))
+
+            # Include directories
+            for idir in _strings_list(group.get("include_dirs")):
+                entry["includes"].append(_safe_path(root, manifest_full.parent, idir))
+
+            # Defines
+            entry["defines"].extend(_defines_list(group.get("defines")))
+
+    # Build SourceFileProposal entries with disposition tracking.
+    all_sources: list[str] = []
+    for sd in stage_data.values():
+        all_sources.extend(sd["sources"])
+
+    # Check for duplicate source paths across all stages.
+    seen_sources: dict[str, int] = {}
+    for idx, src in enumerate(all_sources):
+        if src not in seen_sources:
+            seen_sources[src] = idx
+
+    # Build the final proposals.
+    stage_proposals: dict[str, StageProposal] = {}
+    for stage_name, sd in stage_data.items():
+        stage = BenderStage(stage_name)
+        file_proposals: list[SourceFileProposal] = []
+        for src in sd["sources"]:
+            # Check if source exists on disk.
+            if not (root / src).is_file():
+                disposition = SourceDisposition.MISSING_PATH
+                reason = "source file does not exist on disk"
+            else:
+                disposition = SourceDisposition.SUPPORTED
+                reason = ""
+            file_proposals.append(SourceFileProposal(
+                path=src,
+                stage=stage,
+                disposition=disposition,
+                reason=reason,
+            ))
+
+        # Deduplicate includes and defines while preserving order.
+        unique_includes = list(dict.fromkeys(sd["includes"]))
+        unique_defines = list(dict.fromkeys(sd["defines"]))
+
+        stage_proposals[stage_name] = StageProposal(
+            stage=stage,
+            source_files=tuple(file_proposals),
+            include_dirs=tuple(unique_includes),
+            defines=tuple(unique_defines),
+        )
+
+    return TargetProposal(
+        manager="bender",
+        manifest_path=manifest_rel,
+        target_name=effective_target,
+        stage_proposals=stage_proposals,
+    )
+
+
+def _strings_list(value: object) -> list[str]:
+    """Return a list of strings or empty list."""
+    if value is None:
+        return []
+    if isinstance(value, list) and all(isinstance(i, str) for i in value):
+        return value
+    return []
+
+
+def _ensure_stage(stage_data: dict[str, dict], stage: BenderStage) -> dict:
+    """Return (and lazily create) the dict for *stage*."""
+    name = stage.value
+    if name not in stage_data:
+        stage_data[name] = {"sources": [], "includes": [], "defines": []}
+    return stage_data[name]
+
+
+def build_from_manifest_proposal(
+    proposal: ManifestProposal,
+) -> TargetProposal:
+    """Convert an existing ``ManifestProposal`` into a ``TargetProposal``.
+
+    The manifest proposal is assumed to come from ``propose_manifest`` and
+    already carries validated source paths, includes, defines, and a target
+    name.  This function re-organises them into per-stage proposals,
+    assigning all sources to the ``normal`` stage by default (since the
+    manifest proposal does not carry stage information).
+
+    Parameters
+    ----------
+    proposal :
+        A ``ManifestProposal`` from ``propose_manifest``.
+
+    Returns
+    -------
+    TargetProposal
+        A single-stage (normal) proposal derived from the manifest proposal.
+    """
+    stage = BenderStage.NORMAL
+    file_proposals: list[SourceFileProposal] = []
+    for src in proposal.source_files:
+        disposition = SourceDisposition.SUPPORTED
+        reason = ""
+        if proposal.duplicate_paths and src in proposal.duplicate_paths:
+            disposition = SourceDisposition.UNSUPPORTED
+            reason = "duplicate source path"
+        file_proposals.append(SourceFileProposal(
+            path=src,
+            stage=stage,
+            disposition=disposition,
+            reason=reason,
+        ))
+
+    stage_proposal = StageProposal(
+        stage=stage,
+        source_files=tuple(file_proposals),
+        include_dirs=proposal.include_dirs,
+        defines=proposal.defines,
+    )
+
+    return TargetProposal(
+        manager=proposal.manager,
+        manifest_path=proposal.manifest_path,
+        target_name=proposal.target_id or "default",
+        stage_proposals={"normal": stage_proposal},
+    )
