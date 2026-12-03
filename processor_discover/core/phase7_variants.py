@@ -14,7 +14,7 @@ import re
 import tempfile
 from dataclasses import dataclass
 from hashlib import sha256
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Mapping
 from urllib.parse import unquote, urlsplit, urlunsplit
 
@@ -65,11 +65,21 @@ def variant_id(choice: Mapping[str, Any]) -> str:
         raise ValueError("variant choice must be an object")
     if set(choice) - _FIELDS:
         raise ValueError("unknown variant choice field")
-    payload = {key: choice.get(key) for key in ("dependency_target", "top_module", "top_file", "preset_id")}
+    top_file = choice.get("top_file")
+    if top_file is not None:
+        if (not isinstance(top_file, str) or not top_file or "\\" in top_file
+                or any(ord(character) < 32 for character in top_file)):
+            raise ValueError("top_file must be a repository-relative path")
+        parsed = PurePosixPath(top_file)
+        if parsed.is_absolute() or ".." in parsed.parts or str(parsed) == ".":
+            raise ValueError("top_file must be a repository-relative path")
+        top_file = parsed.as_posix()
+    payload = {key: choice.get(key) for key in ("dependency_target", "top_module", "preset_id")}
+    payload["top_file"] = top_file
     payload["selected_values"] = choice.get("selected_values") or {}
-    # Family/catalog distinguish bindings whose names and scalar values coincide.
+    # Family identifies the typed selection context. Catalog content is
+    # evidence and may evolve without changing this logical selection.
     payload["family"] = choice.get("family")
-    payload["catalog"] = choice.get("catalog")
     return sha256(_canonical(payload)).hexdigest()
 
 
@@ -131,7 +141,10 @@ def parse_variant_request(raw: Mapping[str, Any], *, max_variants: int = 1) -> V
         if selections:
             if not choice.get("family") or not choice.get("catalog") or not choice.get("top_module"):
                 raise ValueError(f"variant {index}: selected values require family, catalog and top_module")
-            from processor_ci_configuration_contracts import project_selected_values
+            try:
+                from processor_ci_configuration_contracts import project_selected_values
+            except ImportError as exc:
+                raise ValueError("neutral_contract_unavailable for selected values") from exc
             project_selected_values(family=choice["family"], catalog=choice["catalog"],
                                     selected_values=selections, original_top=choice["top_module"])
         identity = variant_id(choice)

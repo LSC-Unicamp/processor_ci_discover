@@ -40,6 +40,7 @@ def test_two_cpu_identities_and_neutral_files(tmp_path):
         assert document["source_revision"] == "rev-a"
         assert item.path.parent == tmp_path / "variants" / item.repository_key
     assert variant_id(choices[0]) == variant_id({**choices[0]})
+    assert variant_id(choices[0]) == variant_id({**choices[0], "top_file": "rtl/./a.v"})
     assert variant_id(choices[0]) != variant_id({**choices[0], "preset_id": "debug"})
 
 
@@ -49,6 +50,7 @@ def test_duplicate_top_disambiguation_and_ambiguity(tmp_path):
                {**base, "top_file": "other/Cpu.v"},
                {**base, "selected_values": {"WIDTH": 32}, "family": "cpu", "catalog": {"x": 1}}]
     assert len({variant_id(c) for c in choices}) == 4
+    assert variant_id(choices[3]) == variant_id({**choices[3], "catalog": {"changed": True}})
     attempts = [CandidateResult(top_module="Cpu", top_file="rtl/Cpu.v",
                                 files=["rtl/Cpu.v"], status="compilation_success"),
                 CandidateResult(top_module="Cpu", top_file="other/Cpu.v",
@@ -92,3 +94,6 @@ def test_bounded_order_and_legacy_path_untouched(tmp_path):
     with pytest.raises(ValueError, match="duplicate"):
         parse_variant_request({"schema_version": "1.0", "variants": [choices[0], choices[0]]},
                               max_variants=1)
+    with pytest.raises(ValueError, match="repository-relative"):
+        parse_variant_request({"schema_version": "1.0", "variants":
+                               [{"top_module": "A", "top_file": "../outside.v"}]})
