@@ -11,7 +11,7 @@ from typing import Mapping
 
 
 Scalar = bool | int | str
-_TYPES = frozenset({"bool", "int", "range", "enum"})
+_TYPES = frozenset({"bool", "int", "range", "enum", "unknown"})
 _KINDS = frozenset({"declared", "catalog_correlated", "trial_window", "unknown"})
 _DISPOSITIONS = frozenset({"searchable", "unsupported", "unknown"})
 _OUTCOMES = frozenset({"validated", "rejected", "blocked", "untried"})
