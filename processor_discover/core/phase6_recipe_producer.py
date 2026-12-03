@@ -9,14 +9,13 @@ import hashlib
 import os
 import re
 import shutil
-import stat
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping, Sequence
 
 from processor_discover.core.patch_workspace import source_tree_digest
-from processor_discover.core.preparation_recipes import EvidenceReader, EvidenceRejected
+from processor_discover.core.preparation_recipes import EvidenceReader, EvidenceRejected, EvidenceMissing
 from processor_discover.core.phase6_agent_isolation import (
     AgentArtifactRejected, AgentCommandResult, AgentIsolationUnavailable,
     read_agent_artifact, run_agent_proposal,
@@ -31,7 +30,6 @@ MAX_SOURCE_BYTES = 64 * 1024 * 1024
 MAX_ARTIFACT_BYTES = 4 * 1024 * 1024
 # Hard cap on parent_source_digests: at most 256 entries, total bytes bounded by MAX_SOURCE_BYTES.
 MAX_PARENT_DIGESTS = 256
-_SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -111,7 +109,7 @@ def _verify_parent_source_digests(
 
     Returns a canonicalised dict (sorted keys) suitable for ``compute_input_digest``.
     """
-    if not isinstance(parent_source_digests, dict):
+    if not isinstance(parent_source_digests, Mapping):
         raise ValueError("parent_source_digests must be a mapping")
     if len(parent_source_digests) == 0:
         raise ValueError("parent_source_digests must be nonempty")
@@ -123,6 +121,7 @@ def _verify_parent_source_digests(
 
     verified: dict[str, str] = {}
     total_bytes = 0
+    reader = EvidenceReader(source_root, max_bytes=MAX_SOURCE_BYTES)
 
     for path_str, expected_digest in parent_source_digests.items():
         # Validate digest format
@@ -132,47 +131,18 @@ def _verify_parent_source_digests(
         # Validate path is clean and relative
         if not isinstance(path_str, str) or not path_str:
             raise ValueError("parent_source_digests key must be a non-empty string")
-        if path_str.startswith("/") or "\\" in path_str:
+        if path_str.startswith("/") or "\\" in path_str or "\x00" in path_str:
             raise ValueError(f"parent_source_digests path {path_str!r} escapes root")
         parts = path_str.split("/")
         if any(p in ("", ".", "..") for p in parts):
             raise ValueError(f"parent_source_digests path {path_str!r} escapes root")
 
-        # Check for symlinks at every component of the original path (before resolve).
-        # We must use lstat, not is_symlink on a resolved path, because resolve()
-        # follows symlinks and would hide them.
-        orig = source_root / path_str
-        for component in (orig, *orig.parents):
-            try:
-                if component.is_symlink():
-                    raise ValueError(
-                        f"parent_source_digests path {path_str!r} has a symlink component"
-                    )
-            except OSError:
-                # A parent that doesn't exist yet is handled below.
-                pass
-
-        candidate = orig.resolve()
-        real_root = source_root.resolve()
-
-        # Containment check: resolved path must be under source_root
+        # The shared reader verifies each path component and opens the regular
+        # file with O_NOFOLLOW while enforcing a bound before reading.
         try:
-            candidate.relative_to(real_root)
-        except ValueError:
-            raise ValueError(f"parent_source_digests path {path_str!r} is outside source root")
-
-        # Must be a regular file (not symlink, not dir, not special)
-        try:
-            st = candidate.lstat()
-        except OSError:
-            raise ValueError(f"parent_source_digests path {path_str!r} not accessible")
-        if stat.S_ISLNK(st.st_mode):
-            raise ValueError(f"parent_source_digests path {path_str!r} is a symlink")
-        if not stat.S_ISREG(st.st_mode):
-            raise ValueError(f"parent_source_digests path {path_str!r} is not a regular file")
-
-        # Read and hash the actual bytes
-        data = candidate.read_bytes()
+            data = reader.read(path_str)
+        except (EvidenceRejected, EvidenceMissing) as exc:
+            raise ValueError(str(exc)) from exc
         actual_digest = hashlib.sha256(data).hexdigest()
         if actual_digest != expected_digest:
             raise ValueError(
