@@ -109,7 +109,9 @@ INVOCATION_KEYS = ("invocation_id", "invocation_index", "stage", "command", "out
 
 def _report(path: Path) -> dict:
     report = _bounded_json(path, MAX_REPORT)
-    if report.get("final_status") == "success" or not _ID.fullmatch(str(report.get("report_id", ""))):
+    if (report.get("final_status") not in ("no_success", "blocked")
+            or not isinstance(report.get("report_id"), str)
+            or not _SHA.fullmatch(report["report_id"])):
         raise RepairInputError("expected a pinned failed Discover report")
     if not isinstance(report.get("candidates"), list):
         raise RepairInputError("report candidates missing")
@@ -137,13 +139,15 @@ def _check_checkout(report: dict, root: Path) -> None:
     revision = report.get("source_revision")
     if not isinstance(revision, str) or not _REV.fullmatch(revision):
         raise RepairInputError("source revision unavailable")
+    git_env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     for argv in (("git", "rev-parse", "--show-toplevel"), ("git", "rev-parse", "HEAD"),
                  ("git", "status", "--porcelain")):
-        result = subprocess.run(argv, cwd=root, capture_output=True, text=True, timeout=5, check=True)
+        result = subprocess.run(argv, cwd=root, env=git_env, capture_output=True,
+                                text=True, timeout=5, check=True)
         actual = result.stdout.strip()
-        if argv[1] == "--show-toplevel" and Path(actual).resolve() != root:
+        if argv[-1] == "--show-toplevel" and Path(actual).resolve() != root:
             raise RepairInputError("source root is not selected repository root")
-        if argv[1] == "HEAD" and actual != revision:
+        if argv[-1] == "HEAD" and actual != revision:
             raise RepairInputError("source revision changed")
         if argv[1] == "status" and actual:
             raise RepairInputError("source repository is dirty")
@@ -184,8 +188,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--state-dir")
     args = parser.parse_args(argv)
     try:
-        root = Path(args.source_root).resolve(strict=True)
-        if not root.is_dir() or root.is_symlink():
+        source_arg = Path(args.source_root)
+        if source_arg.is_symlink():
+            raise RepairInputError("invalid source root")
+        root = source_arg.resolve(strict=True)
+        if not root.is_dir():
             raise RepairInputError("invalid source root")
         report = _report(Path(args.report))
         if args.operation == "report":
@@ -214,15 +221,20 @@ def main(argv: list[str] | None = None) -> int:
         elif args.operation in ("propose", "validate", "result"):
             if not args.proposal:
                 raise RepairInputError("proposal path required")
+            state = None
+            if args.operation == "propose":
+                if not args.state_dir:
+                    raise RepairInputError("state directory required")
+                state_arg = Path(args.state_dir)
+                if state_arg.is_symlink():
+                    raise RepairInputError("invalid state directory")
+                state = state_arg.resolve(strict=True)
+                if not state.is_dir() or state == root or root in state.parents:
+                    raise RepairInputError("invalid state directory")
             from processor_ci_configuration_contracts import load_repair_proposal
             proposal = load_repair_proposal(_bounded_json(Path(args.proposal), MAX_PROPOSAL))
             _pin(report, root, proposal)
             if args.operation == "propose":
-                if not args.state_dir:
-                    raise RepairInputError("state directory required")
-                state = Path(args.state_dir).resolve(strict=True)
-                if not state.is_dir() or state.is_symlink():
-                    raise RepairInputError("invalid state directory")
                 target = state / (proposal.proposal_digest + ".json")
                 payload = json.dumps(proposal.raw, sort_keys=True, separators=(",", ":")).encode("utf-8")
                 fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)

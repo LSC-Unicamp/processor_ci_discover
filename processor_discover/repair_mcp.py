@@ -17,10 +17,15 @@ def create_server(*, report: str, source_root: str, state_dir: str,
     # Import only when the optional server is requested.
     from fastmcp import FastMCP
 
+    source_arg, state_arg = Path(source_root), Path(state_dir)
+    if source_arg.is_symlink() or state_arg.is_symlink():
+        raise ValueError("source root and state directory must not be symlinks")
     report_path = str(Path(report).resolve(strict=True))
-    root_path = str(Path(source_root).resolve(strict=True))
-    state_path = str(Path(state_dir).resolve(strict=True))
-    if not Path(root_path).is_dir() or not Path(state_path).is_dir():
+    root = source_arg.resolve(strict=True)
+    state = state_arg.resolve(strict=True)
+    root_path, state_path = str(root), str(state)
+    if (not root.is_dir() or not state.is_dir()
+            or state == root or root in state.parents):
         raise ValueError("source root and state directory must exist")
     prefix = cli_argv or [sys.executable, "-m", "processor_discover.cli"]
     server = FastMCP("ProcessorCI Discover repair assistance")
