@@ -149,38 +149,61 @@ def _file_rel_to_root(path: Path, root: Path) -> str:
 # Known version patterns found in build files and source declarations.
 # Each tuple is (regex, group_index) where group_index extracts the version.
 # Ordered by specificity — more specific patterns first so they match before
-# generic ones.
+# generic ones.  Word boundaries prevent substring matches (e.g. "sbt" inside
+# "scalaVersion").
 _VERSION_PATTERNS: list[tuple[str, int]] = [
     # Scala version in build.sbt: scalaVersion := "2.13.8"
     (r'scalaVersion\s*[:=]+\s*["\'](\d+\.\d+(?:\.\d+)?)["\']', 1),
     # Scala version in log/error text: "Scala 2.12.15" or "Scala 3.3.0"
-    (r'Scala\s+(\d+\.\d+(?:\.\d+)?)', 1),
+    (r'\bScala\s+(\d+\.\d+(?:\.\d+)?)', 1),
     # sbt version in build.sbt: "libraryDependencies += \"chisel3\" % \"3.5.0\""
     (r'["\'](?:chisel3|spinalhdl-core|spinalhdl-lib|chisel)\s*["\']\s*%\s*["\'](\d+\.\d+(?:\.\d+)?)["\']', 1),
     # Mill version in build.sc: version("0.11.0") or def version = "0.11.0"
     (r'version\s*=\s*["\'](\d+\.\d+(?:\.\d+)?)["\']', 1),
     (r'version\s*\(\s*["\'](\d+\.\d+(?:\.\d+)?)["\']', 1),
-    # sbt version file: sbt 1.6.0
-    (r'sbt\s+(?:version\s*)?["\']?(\d+\.\d+(?:\.\d+)?)["\']?', 1),
+    # sbt version file: sbt 1.6.0  (not scalaVersion)
+    (r'(?<!\w)sbt\s+(?:version\s*)?["\']?(\d+\.\d+(?:\.\d+)?)["\']?', 1),
     # Java version in source: // java 11, // Java 8, // JDK 17
-    (r'(?:java|JDK|Java)\s*(?:version\s*)?(?:(\d+))', 1),
+    (r'\b(?:java|JDK|Java)\b\s*(?:version\s*)?(?:(\d+))', 1),
     # Perl version: use Perl 5.32, #!/usr/bin/perl -w (Perl 5)
-    (r'(?:Perl|perl)\s*(?:version\s*)?(\d+\.\d+(?:\.\d+)?)', 1),
+    (r'\b(?:Perl|perl)\b\s*(?:version\s*)?(\d+\.\d+(?:\.\d+)?)', 1),
     # Verilator version from source reference: verilator 5.0xx
-    (r'verilator\s+(?:version\s*)?(\d+\.\d+(?:\.\d+)?)', 1),
+    (r'\bverilator\s+(?:version\s*)?(\d+\.\d+(?:\.\d+)?)', 1),
     # GHDL version: ghdl 0.37
-    (r'ghdl\s+(?:version\s*)?(\d+\.\d+(?:\.\d+)?)', 1),
+    (r'\bghdl\s+(?:version\s*)?(\d+\.\d+(?:\.\d+)?)', 1),
     # bsc version: Bluespec bsc 202101
-    (r'bsc\s+(?:version\s*)?(\d{4,})', 1),
+    (r'\bbsc\s+(?:version\s*)?(\d{4,})', 1),
 ]
+
+
+# Tool-specific pattern index mapping.  Each tool only checks its own
+# patterns so that, for example, a "Scala 2.13.8" mention in a GHDL log
+# never leaks into the GHDL version.
+_TOOL_PATTERNS: dict[str, list[int]] = {
+    "sbt": [2, 5],         # chisel dep, sbt line (NOT scalaVersion — that's for scala)
+    "scala": [0, 1],        # scalaVersion, "Scala X.Y.Z"
+    "mill": [3, 4],         # version = / version(
+    "java": [6],             # \bjava/JDK/Java\b
+    "perl": [7],             # \bPerl\b
+    "verilator": [8],        # \bverilator\b
+    "ghdl": [9],             # \bghdl\b
+    "bsc": [10],             # \bbsc\b
+}
 
 
 def _extract_version_from_text(text: str, tool_name: str) -> Optional[str]:
     """Try to extract a version string from text for *tool_name*.
 
+    Only patterns relevant to *tool_name* are checked, preventing cross-tool
+    version leakage (e.g. Scala version in a GHDL log).
+
     Returns ``None`` when no version pattern matches.
     """
-    for pattern, group_idx in _VERSION_PATTERNS:
+    indices = _TOOL_PATTERNS.get(tool_name)
+    if indices is None:
+        return None
+    for idx in indices:
+        pattern, group_idx = _VERSION_PATTERNS[idx]
         m = re.search(pattern, text, re.IGNORECASE)
         if m and m.group(group_idx):
             return m.group(group_idx)
@@ -628,6 +651,14 @@ def analyse_source_declarations(
     for raw_path in source_paths:
         file_path = Path(raw_path)
         if not file_path.is_file():
+            continue
+        # Reject symlinks to prevent unsafe path traversal
+        if file_path.is_symlink():
+            continue
+        # Reject files outside the repository root
+        try:
+            file_path.resolve().relative_to(root)
+        except ValueError:
             continue
         try:
             content = file_path.read_text(encoding="utf-8", errors="replace")

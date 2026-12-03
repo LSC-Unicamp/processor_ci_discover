@@ -655,3 +655,181 @@ def test_multiple_source_files_all_analysed(tmp_path):
     assert "ghdl" in names
     assert "perl" in names
     assert len(result.requirements) == 3
+
+
+# ---------------------------------------------------------------------------
+# Regression tests for Phase 6C defects
+# ---------------------------------------------------------------------------
+
+
+def test_sbt_version_not_inferred_from_scala_version_only(tmp_path):
+    """build.sbt with only scalaVersion must NOT produce sbt version 2.13.8.
+
+    Regression: the sbt regex previously matched "scalaVersion" via substring,
+    causing sbt version_constraint to be "2.13.8" instead of None.
+    """
+    _write_file(
+        tmp_path,
+        "build.sbt",
+        """
+        name := "my-core"
+        scalaVersion := "2.13.8"
+        """,
+    )
+    result = analyse_source_declarations(str(tmp_path), [str(tmp_path / "build.sbt")])
+
+    sbt_req = next(r for r in result.requirements if r.tool_name == "sbt")
+    assert sbt_req.version_constraint is None
+    assert sbt_req.status == "proposed"
+
+    # Scala should still be extracted correctly
+    scala_req = next(r for r in result.requirements if r.tool_name == "scala")
+    assert scala_req.version_constraint == "2.13.8"
+
+
+def test_java_version_not_inferred_from_scala_version_only(tmp_path):
+    """build.sbt with only scalaVersion must NOT produce java version 2.13.8.
+
+    Regression: the java regex previously matched "scalaVersion" via substring,
+    causing java version_constraint to be "2.13.8" instead of None.
+    """
+    _write_file(
+        tmp_path,
+        "build.sbt",
+        """
+        name := "my-core"
+        scalaVersion := "2.13.8"
+        """,
+    )
+    result = analyse_source_declarations(str(tmp_path), [str(tmp_path / "build.sbt")])
+
+    java_req = next(r for r in result.requirements if r.tool_name == "java")
+    assert java_req.version_constraint is None
+    assert java_req.status == "proposed"
+
+
+def test_outside_root_build_sbt_rejected(tmp_path):
+    """A build.sbt outside the repository root must NOT be read.
+
+    Regression: files outside repo_root were previously accepted and proposed.
+    """
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    outside_dir = tmp_path / "outside"
+    outside_dir.mkdir()
+    _write_file(outside_dir, "build.sbt", 'scalaVersion := "2.13.8"\n')
+
+    result = analyse_source_declarations(
+        str(repo_root),
+        [str(outside_dir / "build.sbt")],
+    )
+
+    assert result.requirements == []
+
+
+def test_symlinked_build_sbt_rejected(tmp_path):
+    """A symlinked build.sbt must NOT be read (symlink safety)."""
+    _write_file(tmp_path, "real_build.sbt", 'scalaVersion := "2.13.8"\n')
+    symlink_path = tmp_path / "build.sbt"
+    symlink_path.symlink_to(tmp_path / "real_build.sbt")
+
+    result = analyse_source_declarations(str(tmp_path), [str(symlink_path)])
+
+    assert result.requirements == []
+
+
+def test_ghdl_invocation_no_scala_leak(tmp_path):
+    """A failed GHDL log mentioning Scala must NOT produce GHDL version.
+
+    Regression: the extraction function previously checked all patterns
+    regardless of tool, so "Scala 2.13.8" in a GHDL log became GHDL version.
+    """
+    invocation = {
+        "command": "ghdl",
+        "argv": ["ghdl", "--analyze", "counter.vhd"],
+        "raw_log": "ghdl: compilation failed\nError: Scala 2.13.8 required\n",
+        "exit_code": 1,
+        "outcome": "failure",
+        "invocation_id": "inv-ghdl-001",
+    }
+    result = analyse_failed_invocation(invocation, "")
+
+    ghdl_req = next(r for r in result.requirements if r.tool_name == "ghdl")
+    assert ghdl_req.version_constraint is None
+    # Non-missing failure: status is "proposed" (tool was invoked, just failed)
+    assert ghdl_req.status == "proposed"
+
+
+def test_ghdl_version_extracted_from_actual_ghdl_log(tmp_path):
+    """Legitimate GHDL version from actual GHDL output should still be extracted."""
+    invocation = {
+        "command": "ghdl",
+        "argv": ["ghdl", "--version"],
+        "raw_log": "GHDL 0.37.0 (git v0.37.0-13-g0a1b2c3)\n",
+        "exit_code": 0,
+        "outcome": "success",
+        "invocation_id": "inv-ghdl-ver",
+    }
+    result = analyse_failed_invocation(invocation, "")
+
+    ghdl_req = next(r for r in result.requirements if r.tool_name == "ghdl")
+    assert ghdl_req.version_constraint == "0.37.0"
+    assert ghdl_req.status == "proposed"
+
+
+def test_source_backed_scala_declaration_preserved(tmp_path):
+    """Legitimate scalaVersion in build.sbt must still produce Scala requirement."""
+    _write_file(
+        tmp_path,
+        "build.sbt",
+        """
+        name := "core"
+        scalaVersion := "3.3.0"
+        libraryDependencies += "chisel3" % "3.5.0"
+        """,
+    )
+    result = analyse_source_declarations(str(tmp_path), [str(tmp_path / "build.sbt")])
+
+    scala_req = next(r for r in result.requirements if r.tool_name == "scala")
+    assert scala_req.version_constraint == "3.3.0"
+    assert scala_req.source_line is None  # source_line not tracked for build files
+    assert scala_req.source_hash is not None  # SHA-256 present
+
+
+def test_source_backed_sbt_declaration_preserved(tmp_path):
+    """Legitimate sbt version declaration must still produce SBT requirement."""
+    (tmp_path / "project").mkdir()
+    _write_file(
+        tmp_path / "project",
+        "build.properties",
+        "sbt.version=1.9.6\n",
+    )
+    _write_file(
+        tmp_path,
+        "build.sbt",
+        'name := "project"\n',
+    )
+    result = analyse_source_declarations(
+        str(tmp_path),
+        [str(tmp_path / "build.sbt")],
+    )
+
+    sbt_req = next(r for r in result.requirements if r.tool_name == "sbt")
+    assert sbt_req.status == "proposed"
+    assert sbt_req.source_hash is not None
+
+
+def test_source_backed_java_declaration_preserved(tmp_path):
+    """Legitimate Java version comment in source must still be extracted."""
+    _write_file(
+        tmp_path,
+        "Main.java",
+        """
+        // Java 21
+        public class Main {}
+        """,
+    )
+    result = analyse_source_declarations(str(tmp_path), [str(tmp_path / "Main.java")])
+
+    java_req = next(r for r in result.requirements if r.tool_name == "java")
+    assert java_req.version_constraint == "21"
