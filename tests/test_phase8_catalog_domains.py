@@ -242,9 +242,12 @@ def test_int_source_corroborated_trial_window():
     result = correlate_catalog_parameter(p, source_evidence=src)
     assert result.seed == 512
     assert result.seed_evidence_ref == "src:10"
-    # Trial window: seed ± max(1, seed//10)
+    assert result.domain_kind == "trial_window"
+    assert (result.range_min, result.range_max, result.range_step) == (None, None, None)
+    # Trial window: seed first, then adjacent values through ±10%.
     window = max(1, 512 // 10)  # 51
-    expected = tuple(range(512 - window, 512 + window + 1))
+    expected = (512, *(value for distance in range(1, window + 1)
+                       for value in (512 - distance, 512 + distance)))
     assert result.candidates == expected
 
 
@@ -256,7 +259,7 @@ def test_int_source_corroborated_zero():
     result = correlate_catalog_parameter(p, source_evidence=src)
     assert result.seed == 0
     window = max(1, 0 // 10)  # 1
-    assert result.candidates == (0 - window, 0, 0 + window)
+    assert result.candidates == (0, 0 - window, 0 + window)
 
 
 # ---------------------------------------------------------------------------
@@ -669,7 +672,74 @@ def test_trial_window_small_seed():
     result = correlate_catalog_parameter(p, source_evidence=src)
     assert result.seed == 1
     window = max(1, 1 // 10)  # 1
-    assert result.candidates == (0, 1, 2)
+    assert result.candidates == (1, 0, 2)
+
+
+@pytest.mark.parametrize("catalog_type", ["int", "range"])
+def test_huge_documented_range_is_sampled_with_exact_metadata(catalog_type):
+    p = _make_param(50, "ibex", "Huge", catalog_type, 0, "known_catalog_value",
+                    "verilog_top_param", "Huge")
+    spec = {"type": catalog_type, "min": 5, "max": 10**30 + 7, "step": 3}
+    result = correlate_catalog_parameter(p, catalog_spec=spec, candidate_cap=5)
+    count = (spec["max"] - 5) // 3 + 1
+    assert result.candidates == tuple(5 + (i * (count - 1) // 4) * 3 for i in range(5))
+    assert (result.range_min, result.range_max, result.range_step) == (5, 10**30 + 7, 3)
+    assert result.domain_kind == "catalog_correlated"
+
+
+def test_huge_source_seed_has_bounded_seed_first_trial_window():
+    p = _make_param(51, "ibex", "HugeSeed", "int", 0, "known_catalog_value",
+                    "verilog_top_param", "HugeSeed")
+    seed = 10**30
+    result = correlate_catalog_parameter(p, source_evidence=_source(seed), candidate_cap=4)
+    assert result.candidates == (seed, seed - 1, seed + 1, seed - 2)
+    assert result.domain_kind == "trial_window"
+    assert (result.range_min, result.range_max, result.range_step) == (None, None, None)
+
+
+def test_unbounded_range_type_uses_trial_window():
+    p = _make_param(56, "ibex", "RangeSeed", "range", 4, "known_catalog_value",
+                    "verilog_top_param", "RangeSeed")
+    result = correlate_catalog_parameter(p, source_evidence=_source(4), candidate_cap=2)
+    assert result.candidates == (4, 3)
+    assert result.domain_kind == "trial_window"
+    assert (result.range_min, result.range_max, result.range_step) == (None, None, None)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("min", True), ("max", "10"), ("step", False), ("step", "2"),
+    ("step", 0), ("step", -1), ("min", 11),
+])
+def test_malformed_documented_bounds_fail_closed(field, value):
+    p = _make_param(52, "ibex", "Malformed", "int", 0, "known_catalog_value",
+                    "verilog_top_param", "Malformed")
+    spec = {"type": "int", "min": 0, "max": 10, "step": 1}
+    spec[field] = value
+    with pytest.raises(ValueError):
+        correlate_catalog_parameter(p, catalog_spec=spec)
+
+
+def test_partial_documented_bounds_and_invalid_caps_fail_closed():
+    p = _make_param(53, "ibex", "Partial", "int", 0, "known_catalog_value",
+                    "verilog_top_param", "Partial")
+    for spec in ({"type": "int", "min": 0}, {"type": "int", "step": 2}):
+        with pytest.raises(ValueError, match="bounds and step must be integers"):
+            correlate_catalog_parameter(p, catalog_spec=spec)
+    for cap in (0, -1, True, "5"):
+        with pytest.raises(ValueError, match="candidate_cap"):
+            correlate_catalog_parameter(p, candidate_cap=cap)
+
+
+def test_batch_passes_candidate_cap_and_keeps_order():
+    params = tuple(_make_param(row, "ibex", f"P{row}", "int", 0,
+                               "known_catalog_value", "verilog_top_param", f"P{row}")
+                   for row in (54, 55))
+    specs = {f"ibex.P{row}": {"type": "int", "min": 0, "max": 1000}
+             for row in (54, 55)}
+    results = correlate_batch(params, catalog_specs=specs, candidate_cap=2)
+    assert tuple(result.name for result in results) == ("P54", "P55")
+    assert all(result.candidates == (0, 1000) and result.range_step == 1
+               for result in results)
 
 
 # ---------------------------------------------------------------------------

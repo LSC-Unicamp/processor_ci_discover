@@ -35,6 +35,44 @@ from .phase8_domain import DomainEvidence, Scalar
 # ---------------------------------------------------------------------------
 
 _ACCEPTED_TYPES = frozenset({"bool", "int", "range", "enum", "unknown"})
+_DEFAULT_CANDIDATE_CAP = 128
+
+
+def _integer_bounds(spec: Mapping[str, Any] | None, family: str, name: str) -> tuple[int, int, int] | None:
+    """Validate a documented finite range before constructing candidates."""
+    if spec is None or not any(key in spec for key in ("min", "max", "step")):
+        return None
+    minimum, maximum, step = spec.get("min"), spec.get("max"), spec.get("step", 1)
+    if type(minimum) is not int or type(maximum) is not int or type(step) is not int:
+        raise ValueError(f"neutral spec bounds and step must be integers for {family}.{name}")
+    if minimum > maximum:
+        raise ValueError(f"neutral spec minimum exceeds maximum for {family}.{name}")
+    if step < 1:
+        raise ValueError(f"neutral spec step must be a positive integer for {family}.{name}")
+    return minimum, maximum, step
+
+
+def _sample_range(minimum: int, maximum: int, step: int, cap: int) -> list[int]:
+    """Sample legal range indices evenly without materializing the range."""
+    count = (maximum - minimum) // step + 1
+    if count <= cap:
+        return [minimum + index * step for index in range(count)]
+    if cap == 1:
+        return [minimum]
+    return [minimum + (index * (count - 1) // (cap - 1)) * step
+            for index in range(cap)]
+
+
+def _trial_window(seed: int, cap: int) -> list[int]:
+    """Offer nearby trials, starting at the source-backed seed."""
+    window = max(1, abs(seed) // 10)
+    candidates = [seed]
+    for distance in range(1, min(window, (cap + 1) // 2) + 1):
+        if len(candidates) < cap:
+            candidates.append(seed - distance)
+        if len(candidates) < cap:
+            candidates.append(seed + distance)
+    return candidates
 
 # ---------------------------------------------------------------------------
 # Internal result type
@@ -159,6 +197,8 @@ def correlate_catalog_parameter(
     parameter: CatalogParameter,
     catalog_spec: Mapping[str, Any] | None = None,
     source_evidence: Mapping[str, Any] | None = None,
+    *,
+    candidate_cap: int = _DEFAULT_CANDIDATE_CAP,
 ) -> DomainEvidence:
     """Correlate one CatalogParameter with optional external evidence.
 
@@ -174,6 +214,8 @@ def correlate_catalog_parameter(
         Optional source-declaration evidence from another adapter.  Accepted
         keys include ``value`` (observed scalar), ``evidence_ref`` (file:line
         of the declaration), and ``source_sha256``.
+    candidate_cap:
+        Positive maximum number of integer candidates to materialize.
 
     Returns
     -------
@@ -187,6 +229,8 @@ def correlate_catalog_parameter(
         On unsupported types, family/name/type conflicts, or missing
         evidence references.
     """
+    if type(candidate_cap) is not int or candidate_cap < 1:
+        raise ValueError("candidate_cap must be a positive integer")
     _validate_type(parameter.catalog_type)
     if catalog_spec is not None:
         catalog_spec = _validate_catalog_spec(catalog_spec)
@@ -208,6 +252,7 @@ def correlate_catalog_parameter(
     catalog_default = parameter.catalog_default
     default_status = parameter.default_status
     binding_kind = parameter.binding_kind
+    bounds = _integer_bounds(catalog_spec, family, name) if catalog_type in ("int", "range") else None
 
     # --- Validate source evidence (family/name required) ---
     if source_evidence is not None:
@@ -330,32 +375,13 @@ def correlate_catalog_parameter(
             candidates = [True, False]
 
     elif catalog_type == "int":
-        neutral_min = catalog_spec.get("min") if has_neutral_spec else None
-        neutral_max = catalog_spec.get("max") if has_neutral_spec else None
-        neutral_step = catalog_spec.get("step") if has_neutral_spec else None
-
-        if has_neutral_spec and neutral_min is not None and neutral_max is not None:
-            # Bounded integer: preserve documented min/max/step.
-            if neutral_min is not None and neutral_max is not None:
-                candidates = []
-                rng_min = int(neutral_min)
-                rng_max = int(neutral_max)
-                step = int(neutral_step) if neutral_step is not None else 1
-                if step < 1:
-                    raise ValueError(
-                        f"neutral spec step must be a positive integer "
-                        f"for {family}.{name}, got {step}"
-                    )
-                val = rng_min
-                while val <= rng_max:
-                    candidates.append(val)
-                    val += step
-        elif has_source and source_value is not None and isinstance(source_value, int):
+        if bounds is not None:
+            candidates = _sample_range(*bounds, candidate_cap)
+        elif has_source and type(source_value) is int:
             # Source-corroborated integer with no reviewed finite bound:
             # only a labelled trial window around the source seed.
-            seed_val = source_value
-            window = max(1, abs(seed_val) // 10)
-            candidates = list(range(seed_val - window, seed_val + window + 1))
+            domain_kind = "trial_window"
+            candidates = _trial_window(source_value, candidate_cap)
         else:
             candidates = []
 
@@ -368,23 +394,11 @@ def correlate_catalog_parameter(
                 candidates.append(val)
 
     elif catalog_type == "range":
-        neutral_min = catalog_spec.get("min") if has_neutral_spec else None
-        neutral_max = catalog_spec.get("max") if has_neutral_spec else None
-        neutral_step = catalog_spec.get("step") if has_neutral_spec else None
-
-        if has_neutral_spec and neutral_min is not None and neutral_max is not None:
-            rng_min = int(neutral_min)
-            rng_max = int(neutral_max)
-            step = int(neutral_step) if neutral_step is not None else 1
-            if step < 1:
-                raise ValueError(
-                    f"neutral spec step must be a positive integer "
-                    f"for {family}.{name}, got {step}"
-                )
-            val = rng_min
-            while val <= rng_max:
-                candidates.append(val)
-                val += step
+        if bounds is not None:
+            candidates = _sample_range(*bounds, candidate_cap)
+        elif has_source and type(source_value) is int:
+            domain_kind = "trial_window"
+            candidates = _trial_window(source_value, candidate_cap)
 
     # --- Determine disposition ---
     # Catalog default alone (no source, no neutral spec) is a proposal only:
@@ -417,16 +431,7 @@ def correlate_catalog_parameter(
     # Catalog default alone: NEVER becomes a seed.
 
     # --- Integer bounds (preserve documented min/max/step) ---
-    rng_min: int | None = None
-    rng_max: int | None = None
-    rng_step: int | None = None
-    if catalog_type in ("int", "range") and has_neutral_spec:
-        if neutral_min is not None:
-            rng_min = int(neutral_min)
-        if neutral_max is not None:
-            rng_max = int(neutral_max)
-        if neutral_step is not None:
-            rng_step = int(neutral_step)
+    rng_min, rng_max, rng_step = bounds if bounds is not None else (None, None, None)
 
     # --- Reason for unsupported ---
     reason: str | None = None
@@ -470,6 +475,8 @@ def correlate_batch(
     parameters: tuple[CatalogParameter, ...],
     catalog_specs: Mapping[str, Mapping[str, Any]] | None = None,
     source_evidences: Mapping[str, Mapping[str, Any]] | None = None,
+    *,
+    candidate_cap: int = _DEFAULT_CANDIDATE_CAP,
 ) -> tuple[DomainEvidence, ...]:
     """Correlate multiple CatalogParameter rows.
 
@@ -495,5 +502,5 @@ def correlate_batch(
         key = f"{param.family}.{param.parameter}"
         spec = catalog_specs.get(key)
         src = source_evidences.get(key)
-        results.append(correlate_catalog_parameter(param, spec, src))
+        results.append(correlate_catalog_parameter(param, spec, src, candidate_cap=candidate_cap))
     return tuple(results)
