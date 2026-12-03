@@ -144,6 +144,6 @@ The [Phase 7 plan](phase7-implementation-plan.md) fixes eight independently clos
 - [ ] **7C — Generator recipes and environments**: checks 7C.1–7C.4.
 - [ ] **7D — Parameter declarations, presets and bounded sweeps** (`D7-B`): checks 7D.1–7D.4.
 - [ ] **7E — Effective compilation inputs**: checks 7E.1–7E.4.
-- [ ] **7F — Metadata, provenance and remaining-field disposition**: checks 7F.1–7F.5.
+- [x] **7F — Metadata, provenance and remaining-field disposition**: checks 7F.1–7F.5. Fixed 179+68=247-row [ledger](phase7-field-ledger.md) accepted in `3317a06`/`2fd4090` with exactly one evidenced disposition per row; four static integrity checks passed. Source-linked metadata/ISA claims remain proposals or unknown/conflicting (`dae5086`, `ccf9909`, `8ed7466`, `06ffcde`), while report field evidence and exact canonical-byte/source provenance linkage passed a 37-case focused checkpoint plus one real disposable Verilator discovery (`42a81a6`, `290ee24`). Unreviewed text and lint ISA do not become neutral core facts; dirty or unavailable provenance cannot authorize cache reuse.
 - [ ] **7G — Optional interface clues** (`D7-C`): checks 7G.1–7G.4.
 - [ ] **7H — Digest-safe cache and phase checkpoint** (`D7-D`): checks 7H.1–7H.5.
