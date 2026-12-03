@@ -13,6 +13,7 @@ Tests cover:
 
 import hashlib
 import os
+import shlex
 import stat
 import tempfile
 from pathlib import Path
@@ -230,7 +231,19 @@ class TestMakefileParser:
         assert proposal.status == "proposed"
         assert proposal.candidate_argv == ("make", "all")
         assert proposal.source_ref is not None
-        assert "CC" in dict(proposal.required_env)
+        assert proposal.required_env == ()
+
+    def test_makefile_include_and_assignments_are_not_recipe_requirements(self, tmp_path):
+        (tmp_path / "Makefile").write_text(
+            "OUTDIR = target\nCC = gcc\ninclude generated.mk\nall:\n\t@true\n"
+        )
+        proposal = _makefile_to_recipe(EvidenceReader(tmp_path), "Makefile", recipe_id="make")
+        assert proposal.status == "proposed"
+        assert proposal.required_env == ()
+        assert proposal.include_dirs == ()
+        assert proposal.source_files == ()
+        assert proposal.evidence_files == ("Makefile",)
+        assert proposal.source_ref == hashlib.sha256((tmp_path / "Makefile").read_bytes()).hexdigest()
 
     def test_makefile_to_recipe_unknown_no_target(self, tmp_path):
         mf = tmp_path / "Makefile"
@@ -287,7 +300,7 @@ class TestShellScriptParser:
     def test_parse_commands(self):
         content = b'#!/bin/bash\nmake -j4\n'
         result = _parse_shell_script(content)
-        assert "make" in result["commands"]
+        assert ("make", "-j4") in result["commands"]
 
     def test_parse_no_commands(self):
         content = b'#!/bin/bash\necho "Hello"\n'
@@ -310,6 +323,39 @@ class TestShellScriptParser:
         proposal = _shell_script_to_recipe(reader, "build.sh", recipe_id="test-005")
         assert proposal.status == "unknown"
         assert "candidate_argv" in proposal.unresolved
+
+    @pytest.mark.parametrize("line", [
+        "make rtl CONFIG=foo", "make -j 4 rtl", "make 'rtl target'",
+    ])
+    def test_shell_preserves_literal_argv(self, tmp_path, line):
+        (tmp_path / "build.sh").write_text("#!/bin/sh\n" + line + "\n")
+        proposal = _shell_script_to_recipe(EvidenceReader(tmp_path), "build.sh", recipe_id="shell")
+        assert proposal.status == "proposed"
+        assert proposal.candidate_argv == tuple(shlex.split(line))
+
+    @pytest.mark.parametrize("line", [
+        "make rtl && echo done", "make $TARGET", "make $(echo rtl)",
+        "make rtl; rm -rf build", "make rtl | tee log", "make *.v",
+    ])
+    def test_shell_constructs_remain_unknown(self, tmp_path, line):
+        (tmp_path / "build.sh").write_text("#!/bin/sh\n" + line + "\n")
+        proposal = _shell_script_to_recipe(EvidenceReader(tmp_path), "build.sh", recipe_id="shell")
+        assert proposal.status == "unknown"
+        assert proposal.candidate_argv == ()
+
+    def test_multiple_shell_build_commands_are_ambiguous(self, tmp_path):
+        (tmp_path / "build.sh").write_text("make rtl\nmake sim\n")
+        proposal = _shell_script_to_recipe(EvidenceReader(tmp_path), "build.sh", recipe_id="shell")
+        assert proposal.status == "unknown"
+        assert proposal.candidate_argv == ()
+
+    @pytest.mark.parametrize("prefix", ["cd src", "export MODE=rtl", "source config.sh", "set -e"])
+    def test_shell_context_changes_remain_unknown(self, tmp_path, prefix):
+        (tmp_path / "build.sh").write_text(f"#!/bin/sh\n{prefix}\nmake rtl\n")
+        proposal = _shell_script_to_recipe(EvidenceReader(tmp_path), "build.sh", recipe_id="shell")
+        assert proposal.status == "unknown"
+        assert proposal.candidate_argv == ()
+        assert proposal.required_env == ()
 
 
 # ---------------------------------------------------------------------------
@@ -361,7 +407,30 @@ ROOT = /opt
         assert proposal.status == "proposed"
         assert proposal.candidate_argv == ("make",)
         assert proposal.source_ref is not None
-        assert "ROOT" in dict(proposal.required_env)
+        assert proposal.required_env == ()
+
+    @pytest.mark.parametrize("command", [
+        "make $TARGET", "make rtl && echo done", "make $(echo rtl)",
+        "make rtl; echo done", "sh -c 'make rtl'", "make 'unterminated",
+    ])
+    def test_config_unsafe_command_remains_unknown(self, tmp_path, command):
+        (tmp_path / "test.config").write_text(f"[build]\ncommand = {command}\n")
+        proposal = _config_to_recipe(EvidenceReader(tmp_path), "test.config", recipe_id="config")
+        assert proposal.status == "unknown"
+        assert proposal.candidate_argv == ()
+
+    def test_config_conflicting_commands_and_paths_are_not_claimed(self, tmp_path):
+        (tmp_path / "test.config").write_text(
+            "workdir = /outside\n[build]\ncommand = make rtl\n"
+            "srcdir = src\ninclude_dir = include\n[other]\ncommand = make sim\n"
+        )
+        proposal = _config_to_recipe(EvidenceReader(tmp_path), "test.config", recipe_id="config")
+        assert proposal.status == "unknown"
+        assert proposal.candidate_argv == ()
+        assert proposal.workdir == "."
+        assert proposal.required_env == ()
+        assert proposal.include_dirs == ()
+        assert proposal.source_files == ()
 
     def test_config_to_recipe_unknown_no_command(self, tmp_path):
         config = tmp_path / "test.config"
@@ -370,6 +439,12 @@ ROOT = /opt
         proposal = _config_to_recipe(reader, "test.config", recipe_id="test-007")
         assert proposal.status == "unknown"
         assert "candidate_argv" in proposal.unresolved
+
+    def test_config_preserves_literal_arguments(self, tmp_path):
+        (tmp_path / "test.config").write_text("[build]\ncommand = make rtl CONFIG=foo\n")
+        proposal = _config_to_recipe(EvidenceReader(tmp_path), "test.config", recipe_id="config")
+        assert proposal.status == "proposed"
+        assert proposal.candidate_argv == ("make", "rtl", "CONFIG=foo")
 
 
 # ---------------------------------------------------------------------------
@@ -447,6 +522,13 @@ class TestProposeRecipes:
             if p.evidence_files:
                 assert p.source_ref is not None
                 assert len(p.source_ref) == 64  # SHA-256 hex length
+
+    def test_selected_unsupported_evidence_is_digest_linked(self, tmp_path):
+        (tmp_path / "notes.txt").write_text("some evidence")
+        proposal = propose_single_recipe(tmp_path, "notes.txt")
+        assert proposal.status == "unsupported"
+        assert proposal.evidence_files == ("notes.txt",)
+        assert proposal.source_ref == hashlib.sha256(b"some evidence").hexdigest()
 
     def test_propose_recipes_set_serializes(self, tmp_path):
         mf = tmp_path / "Makefile"
@@ -593,12 +675,10 @@ include_dir = include/sw
 """)
         reader = EvidenceReader(tmp_path)
         proposal = _config_to_recipe(reader, "configs/veer.config", recipe_id="veer-001")
-        assert proposal.status == "proposed"
-        assert proposal.candidate_argv == ("make",)
+        assert proposal.status == "unknown"
+        assert proposal.candidate_argv == ()
         assert proposal.workdir == "."
-        # Should have ENV/DIR related vars
-        env_keys = [k for k, _ in proposal.required_env]
-        assert "srcdir" in env_keys or "include_dir" in env_keys
+        assert proposal.required_env == ()
 
     def test_veer_config_serializes(self, tmp_path):
         config = tmp_path / "configs/veer.config"

@@ -44,6 +44,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shlex
 import stat
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -239,14 +240,37 @@ def _read_bounded_file(path: Path, *, max_bytes: int) -> bytes:
             f"file {path} ({st.st_size} bytes) exceeds {max_bytes} byte cap"
         )
     try:
-        return path.read_bytes()
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise EvidenceRejected(f"not a regular file: {path}")
+            with os.fdopen(fd, "rb", closefd=False) as stream:
+                content = stream.read(max_bytes + 1)
+        finally:
+            os.close(fd)
     except OSError as exc:
         raise EvidenceRejected(f"cannot read {path}: {exc}") from exc
+    if len(content) > max_bytes:
+        raise EvidenceRejected(f"file {path} exceeds {max_bytes} byte cap")
+    return content
 
 
 def _file_digest(content: bytes) -> str:
     """Return lowercase SHA-256 hex digest of file contents."""
     return hashlib.sha256(content).hexdigest()
+
+
+def _literal_argv(value: str) -> tuple[str, ...]:
+    """Tokenize one literal command, rejecting shell expansion and operators."""
+    if not value or not value.isprintable() or any(c in value for c in "$`\\;|&<>(){}*?[]\ufffd"):
+        return ()
+    try:
+        argv = shlex.split(value, comments=True, posix=True)
+    except ValueError:
+        return ()
+    if not argv or argv[0] not in ("make", "cmake", "ninja", "meson"):
+        return ()
+    return tuple(argv)
 
 
 # ---------------------------------------------------------------------------
@@ -412,6 +436,7 @@ def _makefile_to_recipe(
     evidence_name: str,
     *,
     recipe_id: str,
+    content: Optional[bytes] = None,
 ) -> PreparationRecipeProposal:
     """Convert a Makefile evidence into a preparation-recipe proposal.
 
@@ -428,7 +453,8 @@ def _makefile_to_recipe(
     -------
     PreparationRecipeProposal
     """
-    content = reader.read(evidence_name)
+    if content is None:
+        content = reader.read(evidence_name)
     digest = _file_digest(content)
     parsed = _parse_makefile(content)
 
@@ -441,31 +467,11 @@ def _makefile_to_recipe(
     status = "proposed"
     reason = ""
 
-    # Extract variables that look like environment requirements
-    for var_name, var_value in parsed["variables"].items():
-        upper = var_name.upper()
-        if any(kw in upper for kw in ("CC", "CXX", "CFLAGS", "CPPFLAGS",
-                                        "LDFLAGS", "MAKE", "PREFIX",
-                                        "DESTDIR", "SRCDIR", "OUTDIR")):
-            required_env.append((var_name, var_value))
-
-    # Extract source files from variable patterns
-    for var_name, var_value in parsed["variables"].items():
-        upper = var_name.upper()
-        if any(kw in upper for kw in ("SRC", "SOURCES", "OBJS", "OBJECTS",
-                                        "SRCS", "FILES")):
-            for item in var_value.split():
-                if item.endswith((".c", ".cpp", ".cc", ".s", ".S",
-                                  ".v", ".sv", ".vhdl", ".vhd",
-                                  ".bsv", ".scala", ".java")):
-                    source_files.append(item)
-
-    # Extract include directories
-    for inc in parsed["includes"]:
-        include_dirs.append(inc)
+    # Make variables are local assignments, and make includes are dependency
+    # files. Neither establishes an external environment or HDL include path.
 
     # Build candidate argv from default target
-    if parsed["default_target"]:
+    if parsed["default_target"] and re.fullmatch(r"[A-Za-z0-9_./+-]+", parsed["default_target"]):
         candidate_argv = ["make", parsed["default_target"]]
 
     if not candidate_argv:
@@ -519,13 +525,16 @@ def _parse_shell_script(content: bytes) -> dict[str, Any]:
     help_lines: list[str] = []
     sources: list[str] = []
     env_vars: list[str] = []
-    commands: list[str] = []
+    commands: list[tuple[str, ...]] = []
+    other_statements = False
 
     in_help = False
     help_indent = 0
 
     for line in text.splitlines():
         stripped = line.strip()
+        if not stripped or stripped.startswith("#!"):
+            continue
 
         # Detect help section markers (comment lines starting with --help, -h, usage, etc.)
         if re.match(r"^#\s*(--help|-h|usage|help|USAGE)", stripped, re.IGNORECASE):
@@ -555,6 +564,7 @@ def _parse_shell_script(content: bytes) -> dict[str, Any]:
         )
         if source_match:
             sources.append(source_match.group(3))
+            other_statements = True
             continue
 
         # Export / declare env vars
@@ -563,19 +573,21 @@ def _parse_shell_script(content: bytes) -> dict[str, Any]:
         )
         if export_match:
             env_vars.append(export_match.group(3))
+            other_statements = True
             continue
 
         # Command references (simple patterns) — must be a bare command, not in a comment or assignment
-        if not stripped.startswith("#") and "=" not in stripped.split()[0] if stripped.split() else True:
-            cmd_match = re.match(r"^(\s*)(make|cmake|ninja|meson)\b", line)
-            if cmd_match:
-                commands.append(cmd_match.group(2))
+        if re.match(r"^(make|cmake|ninja|meson)(?:\s|$)", stripped):
+            commands.append(_literal_argv(stripped))
+        elif not stripped.startswith("#"):
+            other_statements = True
 
     return {
         "help_text": "\n".join(help_lines),
         "sources": sources,
         "env_vars": env_vars,
         "commands": commands,
+        "other_statements": other_statements,
     }
 
 
@@ -584,6 +596,7 @@ def _shell_script_to_recipe(
     evidence_name: str,
     *,
     recipe_id: str,
+    content: Optional[bytes] = None,
 ) -> PreparationRecipeProposal:
     """Convert a shell script evidence into a preparation-recipe proposal.
 
@@ -600,7 +613,8 @@ def _shell_script_to_recipe(
     -------
     PreparationRecipeProposal
     """
-    content = reader.read(evidence_name)
+    if content is None:
+        content = reader.read(evidence_name)
     digest = _file_digest(content)
     parsed = _parse_shell_script(content)
 
@@ -613,23 +627,15 @@ def _shell_script_to_recipe(
     status = "proposed"
     reason = ""
 
-    # Build argv from command references in script
-    for cmd in parsed["commands"]:
-        candidate_argv = [cmd]
-        break
-
-    # Add sourced files as source references
-    for src in parsed["sources"]:
-        source_files.append(src)
-
-    # Add env vars as required
-    for var in parsed["env_vars"]:
-        required_env.append((var, ""))
+    # A script can have many branches; only a single literal build line gives
+    # an unambiguous argv. Sourced and exported values are not requirements.
+    if len(parsed["commands"]) == 1 and not parsed["other_statements"]:
+        candidate_argv = list(parsed["commands"][0])
 
     if not candidate_argv:
         unresolved.append("candidate_argv")
         status = "unknown"
-        reason = "no build command found in shell script"
+        reason = "no single literal build command found in shell script"
 
     if not parsed["help_text"]:
         unresolved.append("help_text")
@@ -721,6 +727,7 @@ def _config_to_recipe(
     evidence_name: str,
     *,
     recipe_id: str,
+    content: Optional[bytes] = None,
 ) -> PreparationRecipeProposal:
     """Convert a config file evidence into a preparation-recipe proposal.
 
@@ -737,7 +744,8 @@ def _config_to_recipe(
     -------
     PreparationRecipeProposal
     """
-    content = reader.read(evidence_name)
+    if content is None:
+        content = reader.read(evidence_name)
     digest = _file_digest(content)
     parsed = _parse_config_file(content)
 
@@ -750,38 +758,34 @@ def _config_to_recipe(
     status = "proposed"
     reason = ""
 
-    # Look for common configuration patterns in sections
+    # Only an explicit command key can identify a command. Section metadata,
+    # path values and ordinary assignments do not prove external requirements.
+    commands: list[tuple[str, ...]] = []
+    explicit_workdir = False
     for section_name, entries in parsed["sections"].items():
         for key, value in entries:
             upper_key = key.upper()
-            # Environment variables in config sections
-            if any(kw in upper_key for kw in ("ENV", "PATH", "ROOT", "DIR")):
-                required_env.append((key, value))
-            # Source file references
-            if any(value.endswith(ext) for ext in (
-                ".v", ".sv", ".vhdl", ".vhd", ".bsv", ".scala",
-                ".c", ".cpp", ".cc", ".s", ".S"
-            )):
-                source_files.append(value)
-            # Include directory references
-            if upper_key in ("INCLUDE_DIR", "INC_DIR", "INCLUDE"):
-                include_dirs.append(value)
-            # Command references in sections
             if upper_key in ("COMMAND", "BUILDCMD", "MAKECMD"):
-                candidate_argv = value.split()
+                commands.append(_literal_argv(value))
+            elif upper_key == "WORKDIR" and value != ".":
+                explicit_workdir = True
 
-    # Check global vars for command / workdir hints
+    # A workdir hint may contain expansion or point outside the repository;
+    # keep the repository root until a separate verifier can pin it.
     for key, value in parsed["global_vars"].items():
         upper_key = key.upper()
         if upper_key in ("COMMAND", "BUILDCMD", "MAKECMD"):
-            candidate_argv = value.split()
-        elif upper_key in ("WORKDIR", "SRCDIR", "ROOTDIR", "BASEDIR"):
-            workdir = value
+            commands.append(_literal_argv(value))
+        elif upper_key == "WORKDIR" and value != ".":
+            explicit_workdir = True
+
+    if len(commands) == 1 and not explicit_workdir:
+        candidate_argv = list(commands[0])
 
     if not candidate_argv:
         unresolved.append("candidate_argv")
         status = "unknown"
-        reason = "no command found in config file"
+        reason = "no single literal command with repository-root workdir found in config file"
 
     if not source_files:
         unresolved.append("source_files")
@@ -911,11 +915,11 @@ def propose_recipes(
             if lower in ("makefile", "makefile.win", "makefile.linux",
                           "makefile.mingw", "makefile.macos",
                           "makefile.freebsd", "makefile.solaris"):
-                proposal = _makefile_to_recipe(reader, evidence_name, recipe_id=recipe_id)
+                proposal = _makefile_to_recipe(reader, evidence_name, recipe_id=recipe_id, content=content)
             elif lower.endswith((".sh", ".bash")):
-                proposal = _shell_script_to_recipe(reader, evidence_name, recipe_id=recipe_id)
+                proposal = _shell_script_to_recipe(reader, evidence_name, recipe_id=recipe_id, content=content)
             elif lower.endswith(".config"):
-                proposal = _config_to_recipe(reader, evidence_name, recipe_id=recipe_id)
+                proposal = _config_to_recipe(reader, evidence_name, recipe_id=recipe_id, content=content)
             else:
                 # Unknown evidence type — record as unsupported
                 proposal = PreparationRecipeProposal(
@@ -923,6 +927,7 @@ def propose_recipes(
                     recipe_kind="unknown",
                     status="unsupported",
                     reason=f"unsupported evidence type: {evidence_name!r}",
+                    source_ref=_file_digest(content),
                     evidence_files=(evidence_name,),
                     missing_files=(),
                     unresolved=("candidate_argv", "recipe_kind"),
