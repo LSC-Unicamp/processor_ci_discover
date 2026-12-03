@@ -19,7 +19,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
+from typing import Mapping, Sequence
 
 
 class AgentIsolationUnavailable(RuntimeError):
@@ -87,13 +87,15 @@ def build_agent_sandbox_argv(
     proposal_argv: Sequence[str], snapshot_root: Path, scratch_root: Path,
     *, allowed_executable: Path, runtime_files: Sequence[Path],
     work_dir: str = "", bwrap_path: str | None = None,
+    runtime_dirs: Sequence[Path] = (), trusted_env: Mapping[str, str] | None = None,
 ) -> list[str]:
     """Construct a narrow mount namespace; paths inside are /source and /scratch.
 
     ``runtime_files`` must include the dynamic loader and every required shared
     library at its actual absolute lookup path. It is trusted policy input,
-    never parsed from a proposal. Directories are disallowed to keep mounts
-    specific. The executable is mounted at its same absolute host path.
+    never parsed from a proposal. Runtime directories are for explicitly
+    reviewed language libraries; callers must restrict them to the needed
+    toolchain paths. The executable is mounted at its same absolute host path.
     """
     if isinstance(proposal_argv, (str, bytes)) or not proposal_argv:
         raise ValueError("proposal_argv must be nonempty")
@@ -122,6 +124,22 @@ def build_agent_sandbox_argv(
         if _within(source, destination) or _within(scratch, destination):
             raise ValueError("runtime_file must be outside mounted roots")
         runtime.append((file, destination))
+    directories = []
+    for item in runtime_dirs:
+        if not Path(item).is_absolute():
+            raise ValueError("runtime_dir must be absolute")
+        directory = _directory(item, "runtime_dir")
+        if (directory == Path("/") or _within(source, directory)
+                or _within(scratch, directory) or _within(directory, source)
+                or _within(directory, scratch)):
+            raise ValueError("runtime_dir must be disjoint from mounted roots")
+        directories.append(directory)
+    env = dict(trusted_env or {})
+    reserved = {"HOME", "TMPDIR", "PATH"}
+    for key, value in env.items():
+        if (not isinstance(key, str) or not key.isidentifier() or key in reserved
+                or not isinstance(value, str) or "\x00" in value or "\n" in value):
+            raise ValueError("invalid trusted environment")
     working = "/scratch"
     if work_dir:
         relative = _relative(work_dir, "work_dir")
@@ -139,9 +157,14 @@ def build_agent_sandbox_argv(
             "--bind", str(scratch), "/scratch"]
     for file, destination in dict.fromkeys(((executable, executable), *runtime)):
         argv.extend(("--ro-bind", str(file), str(destination)))
+    for directory in dict.fromkeys(directories):
+        argv.extend(("--ro-bind", str(directory), str(directory)))
     argv.extend(("--chdir", working, "--setenv", "HOME", "/scratch",
-                 "--setenv", "TMPDIR", "/scratch", "--setenv", "PATH", "/nonexistent",
-                 "--", *proposal_argv))
+                 "--setenv", "TMPDIR", "/scratch", "--setenv", "PATH",
+                 "/usr/bin:/bin" if env else "/nonexistent"))
+    for key, value in sorted(env.items()):
+        argv.extend(("--setenv", key, value))
+    argv.extend(("--", *proposal_argv))
     return argv
 
 
@@ -162,6 +185,7 @@ def run_agent_proposal(
     *, allowed_executable: Path, runtime_files: Sequence[Path],
     timeout_seconds: float, output_limit_bytes: int, memory_limit_bytes: int,
     work_dir: str = "", bwrap_path: str | None = None,
+    runtime_dirs: Sequence[Path] = (), trusted_env: Mapping[str, str] | None = None,
 ) -> AgentCommandResult:
     """Execute exact argv under wall, CPU, address-space and output limits.
 
@@ -178,6 +202,7 @@ def run_agent_proposal(
         proposal_argv, snapshot_root, scratch_root,
         allowed_executable=allowed_executable, runtime_files=runtime_files,
         work_dir=work_dir, bwrap_path=bwrap_path,
+        runtime_dirs=runtime_dirs, trusted_env=trusted_env,
     )
     read_fd, write_fd = os.pipe()
     outer[outer.index("--"):outer.index("--")] = ["--info-fd", str(write_fd)]
