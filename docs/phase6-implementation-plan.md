@@ -67,9 +67,9 @@ rerun the same applicable deterministic gate, with an explicit default budget
 of one proposal and one validation. Preserve exact commands, invocation IDs,
 bounded logs, artifacts, and validation level in a new report.
 
-- [ ] **6D.1** An include fix passes the parent gate with a changed source digest.
-- [ ] **6D.2** A wrong fix remains failed with raw diagnostic evidence.
-- [ ] **6D.3** Repeating identical pinned inputs yields matching stable IDs
+- [x] **6D.1** An include fix passes the parent gate with a changed source digest.
+- [x] **6D.2** A wrong fix remains failed with raw diagnostic evidence.
+- [x] **6D.3** Repeating identical pinned inputs yields matching stable IDs
   after documented volatile fields are removed.
 
 ## 6E — Risk and publication (D6-D)
