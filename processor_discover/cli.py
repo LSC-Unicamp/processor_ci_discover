@@ -186,10 +186,21 @@ def _run_variant_batch(args: argparse.Namespace) -> int:
 
     try:
         raw = json.loads(Path(args.variant_request).read_text(encoding="utf-8"))
+        if isinstance(raw, dict) and "search" in raw:
+            from processor_discover.core.phase8_hdl_search import run_local_hdl_search
+            code, result = run_local_hdl_search(args, raw)
+            print(json.dumps(result, indent=2, ensure_ascii=False))
+            return code
         request = (parse_assembled_sweep_request(raw, max_variants=args.max_variants or 1)
                    if isinstance(raw, dict) and "sweep" in raw else
                    parse_variant_request(raw, max_variants=args.max_variants or 1))
     except (OSError, ValueError, TypeError) as exc:
+        from processor_discover.core.phase8_hdl_search import SearchBlockedError
+        if isinstance(exc, SearchBlockedError):
+            print(json.dumps({"status": "blocked", "reason": str(exc),
+                              "variants": [], "attempts": [], "untried": [],
+                              "jobs_used": 0}))
+            return EXIT_BLOCKED
         print(f"[ERROR] invalid variant request: {exc}", file=sys.stderr)
         print(json.dumps({"status": "input_error", "variants": [], "untried": []}))
         return EXIT_CANDIDATES_INPUT_ERROR

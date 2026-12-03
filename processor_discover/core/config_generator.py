@@ -495,6 +495,10 @@ def _save_report_with_context(
             report, run_context.cache.get("vhdl_source_contract"))
         report.cache_evidence = run_context.cache.get("phase7_cache_evidence")
         report.generator_recipes = _assembled_generator_recipes(report, run_context)
+        # Phase 8's opt-in caller completes the exact attempt after the HDL job
+        # and resaves this same report through the schema-valid publisher.
+        if run_context.cache.get("phase8_capture_report"):
+            run_context.cache["phase8_report_object"] = report
         _attach_dis_proposals(report, run_context)
         _attach_source_metadata(report, run_context)
         _attach_interface_clues(report, run_context)

@@ -1,0 +1,117 @@
+"""Real local HDL search handoff and publication checks."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+NEUTRAL = Path('/home/gabcro/Code/Processor_CI/processor_ci_configuration_contracts/src')
+
+
+def _run(tmp_path, source, suffix, kind, *, cap=2, seed=None, flags=()):
+    repo = tmp_path / 'repo'
+    repo.mkdir(parents=True)
+    (repo / f'Cpu.{suffix}').write_text(source)
+    search = {'family': 'cpu', 'catalog': {'parameters': [{
+        'name': 'WIDTH', 'type': 'int', 'default': 8,
+        'application': {'kind': kind, 'target': 'WIDTH'}}]},
+        'top_module': 'Cpu', 'parameter_names': ['WIDTH']}
+    if seed is not None:
+        search['seed'] = {'kind': 'explicit', 'selected_values': {'WIDTH': seed}}
+    request = tmp_path / 'request.json'
+    request.write_text(json.dumps({'schema_version': '1.0', 'search': search}))
+    env = os.environ.copy()
+    env['PYTHONPATH'] = f'{NEUTRAL}{os.pathsep}{ROOT}'
+    command = [sys.executable, '-m', 'processor_discover.cli', '-u',
+               'https://example.invalid/cpu', '-l', str(repo), '-p',
+               str(tmp_path / 'output'), '--core-name', 'cpu',
+               '--variant-request', str(request), '--output-mode', 'json', *flags]
+    if cap is not None:
+        command += ['--max-variants', str(cap), '--run-timeout', '30']
+    completed = subprocess.run(command, cwd=ROOT, env=env, capture_output=True,
+                               text=True, check=False)
+    return completed, json.loads(completed.stdout), tmp_path / 'output'
+
+
+@pytest.mark.skipif(not shutil.which('verilator') or not NEUTRAL.exists(),
+                    reason='Verilator or neutral contract unavailable')
+def test_sv_seed_budget_and_report(tmp_path):
+    run, data, output = _run(tmp_path,
+        'module Cpu #(parameter int WIDTH = 8)(); logic [WIDTH-1:0] data; endmodule\n',
+        'sv', 'verilog_top_param', cap=1)
+    assert run.returncode == 0, run.stderr
+    assert data['seed']['origin'] == 'source_declared'
+    assert data['jobs_used'] == 1 and data['untried']
+    assert all(row['config_path'] is None and row['report_path'] is None
+               for row in data['untried'])
+    attempt, row = data['attempts'][0], data['variants'][0]
+    assert attempt['outcome'] == row['status'] == 'validated'
+    assert attempt['invocation_ids'] and Path(row['config_path']).is_file()
+    report = json.loads(Path(row['report_path']).read_text())
+    assert report['parameter_search']['request_id'] == data['request_id']
+    assert report['parameter_search']['attempt'] == attempt
+    assert report['parameter_search']['domains'][0]['seed'] == 8
+    assert attempt['invocation_ids'][0] in [inv['invocation_id'] for candidate in
+        report['candidates'] for inv in candidate['invocations']]
+    assert not (output / 'cpu.json').exists()
+
+
+@pytest.mark.skipif(not shutil.which('ghdl') or not NEUTRAL.exists(),
+                    reason='GHDL or neutral contract unavailable')
+def test_vhdl_rejected_neighbor_has_no_config(tmp_path):
+    source = ('entity Cpu is generic (WIDTH : integer := 8); end Cpu;\n'
+              'architecture rtl of Cpu is begin process begin '
+              'assert WIDTH = 8 report "wrong WIDTH" severity failure; wait; '
+              'end process; end rtl;\n')
+    run, data, _ = _run(tmp_path, source, 'vhd', 'vhdl_generic')
+    assert run.returncode == 14, run.stderr
+    assert [a['outcome'] for a in data['attempts']] == ['validated', 'rejected']
+    rejected = data['variants'][1]
+    assert rejected['config_path'] is None and rejected['invocation_ids']
+    report = json.loads(Path(rejected['report_path']).read_text())
+    assert report['parameter_search']['attempt'] == data['attempts'][1]
+    assert any('-gWIDTH=7' in inv['argv'] for candidate in report['candidates']
+               for inv in candidate['invocations'])
+
+
+@pytest.mark.skipif(not NEUTRAL.exists(), reason='neutral contract unavailable')
+def test_conflicting_seed_and_required_budget_stop_before_job(tmp_path):
+    source = 'module Cpu #(parameter int WIDTH = 8)(); endmodule\n'
+    conflict, data, output = _run(tmp_path / 'conflict', source, 'sv',
+                                  'verilog_top_param', seed='bad')
+    assert conflict.returncode == 11
+    assert data['status'] == 'blocked' and data['jobs_used'] == 0
+    assert data['variants'] == [] and not output.exists()
+    missing, data, output = _run(tmp_path / 'missing', source, 'sv',
+                                 'verilog_top_param', cap=None)
+    assert missing.returncode == 2
+    assert data['status'] == 'input_error' and not output.exists()
+
+
+def test_duplicate_top_requires_source_selection(tmp_path):
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    (repo / 'A.sv').write_text('module Cpu #(parameter int WIDTH = 8)(); endmodule\n')
+    (repo / 'B.sv').write_text('module Cpu(); endmodule\n')
+    request = {'schema_version': '1.0', 'search': {
+        'family': 'cpu', 'catalog': {'parameters': [{
+            'name': 'WIDTH', 'type': 'int',
+            'application': {'kind': 'verilog_top_param', 'target': 'WIDTH'}}]},
+        'top_module': 'Cpu', 'parameter_names': ['WIDTH']}}
+    path = tmp_path / 'request.json'
+    path.write_text(json.dumps(request))
+    command = [sys.executable, '-m', 'processor_discover.cli', '-u',
+               'https://example.invalid/cpu', '-l', str(repo), '-p',
+               str(tmp_path / 'output'), '--variant-request', str(path),
+               '--max-variants', '1', '--run-timeout', '30', '--output-mode', 'json']
+    env = os.environ.copy()
+    env['PYTHONPATH'] = f'{NEUTRAL}{os.pathsep}{ROOT}'
+    run = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True)
+    assert run.returncode == 2
+    assert json.loads(run.stdout)['status'] == 'input_error'
+    assert not (tmp_path / 'output').exists()
