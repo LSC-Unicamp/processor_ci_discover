@@ -1,6 +1,7 @@
 """Focused no-tool seed and constraint checks for Phase 8D."""
 
 from copy import deepcopy
+from dataclasses import replace
 
 import pytest
 
@@ -74,6 +75,12 @@ def test_catalog_default_never_selected_and_empty_explicit_is_distinct():
     assert empty.selected_values == {}
     assert empty.projection["selected_values"] == {}
     assert empty.origin == "explicit"
+
+
+def test_source_backed_trial_window_seed_requires_matching_digest_evidence():
+    evidenced = replace(domain(kind="trial_window"), source_sha256="a" * 64)
+    assert check([evidenced]).selected_values == {"WIDTH": 8}
+    assert check([domain(kind="trial_window")]).blocked.code == "untrusted_seed"
 
 
 def test_ambiguous_seed_and_duplicate_domain_block():

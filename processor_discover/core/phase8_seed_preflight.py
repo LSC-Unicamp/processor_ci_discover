@@ -113,7 +113,11 @@ def preflight_seed(
         if not searchable:
             return _blocked("missing_seed", "no searchable source declaration")
         for domain in searchable:
-            if domain.domain_kind != "declared" and domain.seed is not None:
+            source_seed = (domain.domain_kind == "declared" or
+                           (domain.domain_kind == "trial_window" and
+                            domain.source_sha256 is not None and
+                            domain.seed_evidence_ref in domain.evidence_refs))
+            if not source_seed and domain.seed is not None:
                 code = "catalog_only_seed" if domain.domain_kind == "catalog_correlated" else "untrusted_seed"
                 return _blocked(code, "seed has no source declaration",
                                 (domain.name,), domain.seed_evidence_ref)
