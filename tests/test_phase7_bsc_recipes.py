@@ -98,7 +98,7 @@ class TestExtractBscRecipeProposals:
                 "source_files": "not-a-list",
             }])
 
-    def test_authored_inputs_no_duplicates(self, tmp_path):
+    def test_authored_input_occurrences_preserved(self, tmp_path):
         recipe = {
             "recipe_id": "dup-test",
             "tool": "bsc",
@@ -106,7 +106,21 @@ class TestExtractBscRecipeProposals:
         }
         (tmp_path / "a.bsv").write_text("x\n")
         result = extract_bsc_recipe_proposals([recipe], repo_root=tmp_path)
-        assert result.proposals[0].authored_inputs == ("a.bsv",)
+        assert result.proposals[0].authored_inputs == ("a.bsv", "a.bsv")
+
+    def test_source_path_escape_rejected(self, tmp_path):
+        with pytest.raises(ValueError, match="escapes"):
+            extract_bsc_recipe_proposals([{
+                "recipe_id": "escape", "tool": "bsc",
+                "source_files": ["../outside.bsv"],
+            }], repo_root=tmp_path)
+
+    def test_declared_argv_repeats_preserved(self):
+        result = extract_bsc_recipe_proposals([{
+            "recipe_id": "repeat", "tool": "bsc",
+            "argv": ["bsc", "-p", "one", "-p", "two"],
+        }])
+        assert result.proposals[0].declared_argv == ("bsc", "-p", "one", "-p", "two")
 
     def test_build_tool_not_invented(self, tmp_path):
         recipe = {
@@ -352,8 +366,9 @@ class TestBuildBscRecipeFromInvocation:
         assert result is not None
         assert result.tool == "bsc"
         assert result.actual_argv == ("bsc", "-verilog", "-g", "Top")
-        assert result.declared_argv == ("bsc", "-verilog", "-g", "Top")
-        assert result.authored_inputs == ("core.bsv",)
+        assert result.declared_argv == ()
+        assert result.authored_inputs == ()
+        assert result.observed_inputs == ("core.bsv",)
 
     def test_non_bsc_command_returns_none(self):
         result = build_bsc_recipe_from_invocation(

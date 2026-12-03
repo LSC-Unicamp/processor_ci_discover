@@ -82,6 +82,7 @@ class BscRecipeProposal:
     disposition: str = "unreviewed"
     review_reference: Optional[str] = None
     unresolved: tuple[str, ...] = ()
+    observed_inputs: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -119,39 +120,28 @@ def _validate_source_files(
     source_files: Sequence[str],
     root: Optional[Path],
 ) -> tuple[str, ...]:
-    """Normalise source files: relative paths inside *root*, no duplicates."""
-    seen: set[str] = set()
+    """Retain authored occurrences and reject paths escaping *root*."""
     result: list[str] = []
     for f in source_files:
         if not isinstance(f, str) or not f:
-            continue
+            raise ValueError("source_files entries must be non-empty strings")
         if root is not None:
-            try:
-                p = Path(f)
-                if p.is_absolute():
-                    p = p.relative_to(root)
-                rel = p.as_posix()
-            except ValueError:
-                rel = f
+            root_path = root.resolve()
+            resolved = (root_path / f).resolve()
+            if not resolved.is_relative_to(root_path):
+                raise ValueError("source_files path escapes repository root")
+            rel = resolved.relative_to(root_path).as_posix()
         else:
             rel = f
-        if rel not in seen:
-            seen.add(rel)
-            result.append(rel)
+        result.append(rel)
     return tuple(result)
 
 
 def _validate_argv(argv: Sequence[str]) -> tuple[str, ...]:
-    """Normalise argv: ordered, unique, string-only."""
-    seen: set[str] = set()
-    result: list[str] = []
-    for a in argv:
-        if not isinstance(a, str):
-            continue
-        if a not in seen:
-            seen.add(a)
-            result.append(a)
-    return tuple(result)
+    """Preserve exact argv order and repeated switches or values."""
+    if not isinstance(argv, (list, tuple)) or any(not isinstance(a, str) for a in argv):
+        raise ValueError("argv must be a sequence of strings")
+    return tuple(argv)
 
 
 # ---------------------------------------------------------------------------
@@ -190,7 +180,7 @@ def extract_bsc_recipe_proposals(
 
     proposals: list[BscRecipeProposal] = []
     for recipe in reviewed_recipes:
-        if not isinstance(recipe, dict):
+        if not isinstance(recipe, Mapping):
             raise ValueError("each recipe must be a mapping")
 
         recipe_id = recipe.get("recipe_id")
@@ -220,7 +210,7 @@ def extract_bsc_recipe_proposals(
             try:
                 source_ref = _digest_strings(
                     (
-                        _digest_file(repo_root / f)
+                        f + ":" + _digest_file(repo_root / f)
                         for f in authored_inputs
                     )
                 )
@@ -309,9 +299,9 @@ def attach_actual_argv(
             if not isinstance(inv_argv, list):
                 continue
 
-            # Match: invocation files must contain all authored inputs
-            inv_files_set = set(str(f) for f in inv_files)
-            if not set(prop.authored_inputs).issubset(inv_files_set):
+            # Preserve occurrence count and order; a set match would attach
+            # an unrelated invocation to a recipe with repeated inputs.
+            if tuple(inv_files) != prop.authored_inputs:
                 continue
 
             # Match: declared argv must be a prefix of actual argv
@@ -445,8 +435,8 @@ def build_bsc_recipe_from_invocation(
         tool="bsc",
         target=None,
         preset=None,
-        authored_inputs=_validate_source_files(input_files, None),
-        declared_argv=_validate_argv(argv),
+        authored_inputs=(),
+        declared_argv=(),
         actual_argv=_validate_argv(argv),
         source_ref=None,
         build_tool=None,
@@ -454,5 +444,6 @@ def build_bsc_recipe_from_invocation(
         tool_environment={},
         disposition="reviewed" if review_reference else "unreviewed",
         review_reference=review_reference,
-        unresolved=("target", "preset", "source_ref"),
+        unresolved=("target", "preset", "source_ref", "authored_inputs"),
+        observed_inputs=_validate_source_files(input_files, None),
     )
