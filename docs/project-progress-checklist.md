@@ -135,4 +135,15 @@ Frozen implementation and finite acceptance: [cross-tool implementation plan](cr
 - [ ] Phase 6 `D6-A–E`: agent-neutral repair protocol, isolated patch workspace, repeatable revalidation, safeguards and measured repair quality.
 
 **Post-roadmap output decision (2026-12-01):** The user superseded the prior flat-2.0 default-output policy. A successful ordinary Discover run now writes a schema-validated neutral `core-config/v1` document at the canonical `<core>.json` path. The flat 2.0 producer snapshot remains in reports and candidate evidence; consumers have not been switched. The exact [field mapping](neutral-v1-default-output.md) records what is emitted, conditional, and still report-only. This is a new output-format decision, not a reopening of completed Phase 5 or a claim that global CFG-02 is closed.
-- [ ] Phase 7 `D7-A–D`: multiple CPU implementations, bounded parameter/target sweeps, optional Wrapper-facing port clues and a digest-safe build cache. Optional P3 scope; no current completion claim.
+## Phase 7 — expanded Discover-owned field coverage (scope frozen)
+
+The [Phase 7 plan](phase7-implementation-plan.md) fixes eight independently closable functional subphases and checks 7A.1–7H.5. It covers the original D7-A–D plus the user-authorized missing Discover-owned field dispositions. The fixed static audit ledger contains 247 rows; missing values may remain honestly proposed, explicit-required, unsupported or unknown. No 7A–7H acceptance is claimed yet.
+
+- [ ] **7A — Multiple CPU identities and publication** (`D7-A`): checks 7A.1–7A.4.
+- [ ] **7B — Target and stage source discovery**: checks 7B.1–7B.4.
+- [ ] **7C — Generator recipes and environments**: checks 7C.1–7C.4.
+- [ ] **7D — Parameter declarations, presets and bounded sweeps** (`D7-B`): checks 7D.1–7D.4.
+- [ ] **7E — Effective compilation inputs**: checks 7E.1–7E.4.
+- [ ] **7F — Metadata, provenance and remaining-field disposition**: checks 7F.1–7F.5.
+- [ ] **7G — Optional interface clues** (`D7-C`): checks 7G.1–7G.4.
+- [ ] **7H — Digest-safe cache and phase checkpoint** (`D7-D`): checks 7H.1–7H.5.
