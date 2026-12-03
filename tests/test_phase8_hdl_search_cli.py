@@ -191,6 +191,26 @@ def test_duplicate_inferred_domain_names_are_rejected(tmp_path, monkeypatch):
         phase8_hdl_search._source_domains(tmp_path, request, 1)
 
 
+def test_malformed_requested_application_is_input_error_before_job(tmp_path, monkeypatch):
+    from processor_discover.core import phase8_hdl_search
+
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    (repo / 'Cpu.sv').write_text('module Cpu #(parameter int WIDTH = 8)(); endmodule\n')
+    args = SimpleNamespace(max_variants=1, run_timeout=30, local_repo=str(repo),
+                           config_path=str(tmp_path / 'out'))
+    raw = {'schema_version': '1.0', 'search': {
+        'family': 'cpu', 'catalog': {'parameters': [{
+            'name': 'WIDTH', 'type': 'int', 'application': None}]},
+        'top_module': 'Cpu', 'parameter_names': ['WIDTH']}}
+    monkeypatch.setattr(phase8_hdl_search, 'generate_processor_config',
+                        lambda *args, **kwargs: pytest.fail('malformed input launched a job'))
+    with pytest.raises(phase8_hdl_search.SearchInputError,
+                       match='application must be an object'):
+        phase8_hdl_search.run_local_hdl_search(args, raw)
+    assert not (tmp_path / 'out').exists()
+
+
 @pytest.mark.skipif(not shutil.which('verilator') or not NEUTRAL.exists(),
                     reason='Verilator or neutral contract unavailable')
 def test_reviewed_stage_macro_search_has_exact_effective_inputs(tmp_path):

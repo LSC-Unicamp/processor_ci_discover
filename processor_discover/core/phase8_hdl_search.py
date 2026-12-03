@@ -145,6 +145,9 @@ def run_local_hdl_search(args: Any, raw: dict) -> tuple[int, dict]:
     catalog_rows = {row["name"]: row for row in request.catalog["parameters"]}
     if len(catalog_rows) != len(request.catalog["parameters"]):
         raise SearchInputError("duplicate catalog parameter name")
+    if any(not isinstance(catalog_rows[name].get("application"), dict)
+           for name in request.parameter_names):
+        raise SearchInputError("requested parameter application must be an object")
     generator_mode = any(catalog_rows[name].get("application", {}).get("kind") == "private_recipe"
                          for name in request.parameter_names)
     reviewed_chisel_sbt = None
