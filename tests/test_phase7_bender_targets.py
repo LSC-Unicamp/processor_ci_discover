@@ -359,6 +359,7 @@ sources:
     assert manifest_proposal.duplicate_paths == ("rtl/top.sv",)
 
     target_proposal = build_from_manifest_proposal(manifest_proposal)
+    assert target_proposal.unusable is True
     stage = target_proposal.stage_proposals["normal"]
     # manifest_proposals preserves duplicates in source_files
     assert len(stage.source_files) == 2
@@ -397,7 +398,46 @@ sources:
     include_dirs: [rtl/inc, rtl/inc2]
 """
     root = _make_repo(tmp_path, manifest, ["rtl/sim.sv"])
+    (root / "rtl/inc").mkdir()
+    (root / "rtl/inc2").mkdir()
     proposal = build_bender_target_proposals(str(root), "Bender.yml", target_name="sim")
 
     normal = proposal.stage_proposals["normal"]
     assert normal.include_dirs == ("rtl/inc", "rtl/inc2")
+
+
+def test_missing_include_directory_is_not_usable(tmp_path: Path) -> None:
+    manifest = """package:
+  name: missing_include
+sources:
+  - files: [rtl/top.sv]
+    include_dirs: [rtl/missing]
+"""
+    root = _make_repo(tmp_path, manifest, ["rtl/top.sv"])
+    with pytest.raises(ValueError, match="include directory does not exist"):
+        build_bender_target_proposals(str(root), "Bender.yml")
+
+
+def test_unsupported_target_expression_fails_closed(tmp_path: Path) -> None:
+    manifest = """package:
+  name: expression
+sources:
+  - target: "sim | synthesis"
+    files: [rtl/top.sv]
+"""
+    root = _make_repo(tmp_path, manifest, ["rtl/top.sv"])
+    with pytest.raises(ValueError, match="unsupported Bender target expression"):
+        build_bender_target_proposals(str(root), "Bender.yml")
+
+
+def test_target_without_selected_sources_is_unusable(tmp_path: Path) -> None:
+    manifest = """package:
+  name: no_default
+sources:
+  - target: sim
+    files: [rtl/top.sv]
+"""
+    root = _make_repo(tmp_path, manifest, ["rtl/top.sv"])
+    proposal = build_bender_target_proposals(str(root), "Bender.yml")
+    assert proposal.unusable is True
+    assert proposal.stage_proposals == {}

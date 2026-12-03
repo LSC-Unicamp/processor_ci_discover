@@ -124,6 +124,10 @@ def _defines_list(value: object) -> list[str]:
     if value is None:
         return []
     if isinstance(value, dict):
+        if not all(isinstance(k, str) and k and
+                   (v is None or isinstance(v, (str, int, bool)))
+                   for k, v in value.items()):
+            raise ValueError("defines contains unsupported key or value")
         return [
             k if v is None else f"{k}={v}"
             for k, v in value.items()
@@ -212,8 +216,9 @@ def build_bender_target_proposals(
     for group in sources_list:
         if isinstance(group, dict) and "target" in group:
             expression = group["target"]
-            if isinstance(expression, str) and expression.isidentifier():
-                named_targets.add(expression)
+            if not isinstance(expression, str) or not expression.isidentifier():
+                raise ValueError(f"unsupported Bender target expression: {expression!r}")
+            named_targets.add(expression)
 
     # Determine which target to use.
     effective_target = target_name or "default"
@@ -270,7 +275,10 @@ def build_bender_target_proposals(
 
             # Include directories
             for idir in _strings_list(group.get("include_dirs")):
-                entry["includes"].append(_safe_path(root, manifest_full.parent, idir))
+                include = _safe_path(root, manifest_full.parent, idir)
+                if not (root / include).is_dir():
+                    raise ValueError(f"include directory does not exist: {include!r}")
+                entry["includes"].append(include)
 
             # Defines
             entry["defines"].extend(_defines_list(group.get("defines")))
@@ -319,7 +327,7 @@ def build_bender_target_proposals(
 
     # Compute target-level unusable: any missing or unsupported source makes
     # the selected source set unusable.
-    is_unusable = False
+    is_unusable = not all_sources
     for sd in stage_data.values():
         for src in sd["sources"]:
             if not (root / src).is_file():
@@ -405,4 +413,6 @@ def build_from_manifest_proposal(
         manifest_path=proposal.manifest_path,
         target_name=proposal.target_id or "default",
         stage_proposals={"normal": stage_proposal},
+        unusable=(proposal.status != "supported" or bool(proposal.duplicate_paths)
+                  or bool(proposal.unsupported_features) or not proposal.source_files),
     )
