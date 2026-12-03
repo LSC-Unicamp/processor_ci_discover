@@ -39,8 +39,14 @@ def _source_domains(repo: Path, request: Any, cap: int):
             raise SearchInputError("top_file must select a source inside the local repository")
         files = [selected]
     else:
-        files = [p for p in root.rglob("*") if p.is_file() and
-                 p.suffix.lower() in {".v", ".sv", ".vhd", ".vhdl"}]
+        files = []
+        for path in root.rglob("*"):
+            if path.suffix.lower() not in {".v", ".sv", ".vhd", ".vhdl"}:
+                continue
+            if not path.resolve().is_relative_to(root):
+                raise SearchInputError("HDL source must be inside the local repository")
+            if path.is_file():
+                files.append(path)
     matches: list[tuple[str, Path]] = []
     for name, path in extract_modules([str(p) for p in files]):
         source = Path(path).resolve()
@@ -62,6 +68,8 @@ def _source_domains(repo: Path, request: Any, cap: int):
                                                 candidate_cap=cap)
         domains = tuple(item.evidence for item in proposal.proposals)
     by_name = {domain.name: domain for domain in domains}
+    if len(by_name) != len(domains):
+        raise SearchInputError("selected top has duplicate parameter domain names")
     if any(name not in by_name for name in request.parameter_names):
         raise SearchInputError("requested parameter is absent from the selected top source")
     selected = tuple(by_name[name] for name in request.parameter_names)
@@ -91,6 +99,7 @@ def run_local_hdl_search(args: Any, raw: dict) -> tuple[int, dict]:
     output_root = Path(args.config_path).resolve()
     entries: dict[str, dict] = {}
     reports: dict[str, tuple[RunContext, Any]] = {}
+    pending: dict[str, tuple[dict, dict, Any, Any]] = {}
 
     def execute(values, remaining):
         choice = {"family": request.family, "catalog": request.catalog,
@@ -132,13 +141,8 @@ def run_local_hdl_search(args: Any, raw: dict) -> tuple[int, dict]:
             flat.update(top_module=selected.top_module, sim_files=list(selected.files),
                         include_dirs=list(selected.include_dirs))
             revision = report.get("source_revision")
-            publication = publish_variant(
-                output_root, args.processor_url, choice, flat, validated=True,
-                source_revision=revision if revision and revision != "unavailable" else None,
-                vhdl=_validated_vhdl_libraries(selected, str(context.repo_root)),
-                tool_options=_validated_tool_options(selected))
-            entry.update(status="validated", config_path=str(publication.path),
-                         candidate_id=selected.candidate_id)
+            pending[ident] = (choice, flat, selected, revision)
+            entry.update(status="validated", candidate_id=selected.candidate_id)
         elif report and report.get("final_status") == "blocked":
             entry["status"] = "blocked"
         entries[ident] = entry
@@ -163,10 +167,17 @@ def run_local_hdl_search(args: Any, raw: dict) -> tuple[int, dict]:
                for choice in result.budgeted_out if choice.selected_values is not None]
     for attempt in result.attempts:
         pair = reports.get(attempt.variant_id)
+        if attempt.outcome == "validated" and (
+            pair is None or attempt.variant_id not in pending or
+            entries[attempt.variant_id]["invocation_ids"] != list(attempt.invocation_ids)
+        ):
+            raise ValueError("validated attempt is missing matching HDL execution evidence")
         if pair is None:
             continue
         context, report_object = pair
         if report_object is None or context.report_path is None:
+            if attempt.outcome == "validated":
+                raise ValueError("validated attempt is missing its discovery report")
             continue
         report_object.parameter_search = {
             "request_id": request_id,
@@ -174,7 +185,16 @@ def run_local_hdl_search(args: Any, raw: dict) -> tuple[int, dict]:
             "attempt": attempt.to_dict(),
         }
         report_dir = Path(context.report_path).parent
-        save_discovery_report(report_object, str(report_dir), report_dir.name)
+        saved_path = save_discovery_report(report_object, str(report_dir), report_dir.name)
+        if attempt.outcome == "validated":
+            choice, flat, selected, revision = pending[attempt.variant_id]
+            publication = publish_variant(
+                output_root, args.processor_url, choice, flat, validated=True,
+                source_revision=revision if revision and revision != "unavailable" else None,
+                vhdl=_validated_vhdl_libraries(selected, str(context.repo_root)),
+                tool_options=_validated_tool_options(selected))
+            entries[attempt.variant_id]["config_path"] = str(publication.path)
+            entries[attempt.variant_id]["report_path"] = saved_path
     rows = []
     for attempt in result.attempts:
         row = entries.get(attempt.variant_id, {"variant_id": attempt.variant_id,

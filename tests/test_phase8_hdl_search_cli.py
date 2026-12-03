@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
@@ -115,3 +116,76 @@ def test_duplicate_top_requires_source_selection(tmp_path):
     assert run.returncode == 2
     assert json.loads(run.stdout)['status'] == 'input_error'
     assert not (tmp_path / 'output').exists()
+
+
+@pytest.mark.skipif(not shutil.which('verilator') or not NEUTRAL.exists(),
+                    reason='Verilator or neutral contract unavailable')
+def test_final_report_save_failure_does_not_publish_neutral_config(tmp_path, monkeypatch):
+    from processor_discover.core import phase8_hdl_search
+
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    (repo / 'Cpu.sv').write_text(
+        'module Cpu #(parameter int WIDTH = 8)(); logic [WIDTH-1:0] data; endmodule\n')
+    raw = {'schema_version': '1.0', 'search': {
+        'family': 'cpu', 'catalog': {'parameters': [{
+            'name': 'WIDTH', 'type': 'int', 'default': 8,
+            'application': {'kind': 'verilog_top_param', 'target': 'WIDTH'}}]},
+        'top_module': 'Cpu', 'parameter_names': ['WIDTH']}}
+    args = SimpleNamespace(max_variants=1, run_timeout=30, local_repo=str(repo),
+                           config_path=str(tmp_path / 'output'), max_candidates=3,
+                           processor_url='https://example.invalid/cpu', plot_graph=False,
+                           core_name='cpu', define_mode='legacy', define=[])
+    saved_attempts = []
+
+    def fail_final_save(report, output_dir, repo_name):
+        saved_attempts.append(report.parameter_search['attempt'])
+        raise ValueError('forced final report save failure')
+
+    monkeypatch.setattr(phase8_hdl_search, 'save_discovery_report', fail_final_save)
+    with pytest.raises(ValueError, match='forced final report save failure'):
+        phase8_hdl_search.run_local_hdl_search(args, raw)
+    assert len(saved_attempts) == 1
+    assert saved_attempts[0]['outcome'] == 'validated'
+    assert saved_attempts[0]['invocation_ids']
+    assert not list((tmp_path / 'output' / 'variants').rglob('*.json'))
+
+
+def test_outside_repo_hdl_symlink_is_rejected_before_job(tmp_path):
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    outside = tmp_path / 'outside.sv'
+    outside.write_text('module Cpu #(parameter int WIDTH = 8)(); endmodule\n')
+    (repo / 'Cpu.sv').symlink_to(outside)
+    request = {'schema_version': '1.0', 'search': {
+        'family': 'cpu', 'catalog': {'parameters': [{
+            'name': 'WIDTH', 'type': 'int', 'default': 8,
+            'application': {'kind': 'verilog_top_param', 'target': 'WIDTH'}}]},
+        'top_module': 'Cpu', 'parameter_names': ['WIDTH']}}
+    path = tmp_path / 'request.json'
+    path.write_text(json.dumps(request))
+    env = os.environ.copy()
+    env['PYTHONPATH'] = f'{NEUTRAL}{os.pathsep}{ROOT}'
+    run = subprocess.run([sys.executable, '-m', 'processor_discover.cli', '-u',
+                          'https://example.invalid/cpu', '-l', str(repo), '-p',
+                          str(tmp_path / 'output'), '--variant-request', str(path),
+                          '--max-variants', '1', '--run-timeout', '30',
+                          '--output-mode', 'json'], cwd=ROOT, env=env,
+                         capture_output=True, text=True)
+    assert run.returncode == 2
+    assert json.loads(run.stdout)['status'] == 'input_error'
+    assert not (tmp_path / 'output').exists()
+
+
+def test_duplicate_inferred_domain_names_are_rejected(tmp_path, monkeypatch):
+    from processor_discover.core import phase8_hdl_search
+
+    (tmp_path / 'Cpu.sv').write_text('module Cpu(); endmodule\n')
+    domain = SimpleNamespace(name='WIDTH')
+    monkeypatch.setattr(phase8_hdl_search, 'infer_sv_domain_evidence',
+                        lambda *args, **kwargs: SimpleNamespace(evidence=(domain, domain)))
+    request = SimpleNamespace(top_file=None, top_module='Cpu', family='cpu',
+                              parameter_names=('WIDTH',))
+    with pytest.raises(phase8_hdl_search.SearchInputError,
+                       match='duplicate parameter domain names'):
+        phase8_hdl_search._source_domains(tmp_path, request, 1)
