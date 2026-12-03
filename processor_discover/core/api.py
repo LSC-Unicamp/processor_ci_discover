@@ -703,7 +703,10 @@ class DiscoveryReport:
             "source_pin_reusable": bool(
                 self.provenance.get("repository_dirty") is False
                 and re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", self.provenance.get("repository_revision") or "")
-                and all(digest != "unavailable" for digest in self.provenance.get("source_digests", {}).values())
+                and isinstance(self.provenance.get("source_digests"), dict)
+                and self.provenance["source_digests"]
+                and all(isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)
+                        for digest in self.provenance["source_digests"].values())
             ),
             "core_input_digest": self.core_input_digest,
             "tool_versions": self.provenance.get("tool_versions", {"verilator": "unavailable", "ghdl": "unavailable"}),

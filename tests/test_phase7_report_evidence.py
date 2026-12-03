@@ -23,6 +23,7 @@ def test_saved_success_links_exact_canonical_bytes_and_preserves_identity(tmp_pa
     canonical = tmp_path / "tiny.json"
     canonical.write_bytes(b'{"kind":"core-config","schema_version":"1.0.0"}\n')
     report = _report(dirty=False)
+    report.provenance["source_digests"] = {"rtl/top.sv": "b" * 64}
     report.canonical_config_path = str(canonical)
     report.field_evidence = [
         {"legacy_path": "top_module", "status": "emitted", "neutral_path": "/elaboration/top",
@@ -51,6 +52,7 @@ def test_failed_report_has_null_artifact_and_dirty_revision_is_not_reusable(tmp_
     report.provenance["repository_dirty"] = None
     assert report.to_dict()["source_pin_reusable"] is False
     report.provenance["repository_dirty"] = False
+    assert report.to_dict()["source_pin_reusable"] is False
     report.provenance["source_digests"] = {"rtl/missing.sv": "unavailable"}
     assert report.to_dict()["source_pin_reusable"] is False
 

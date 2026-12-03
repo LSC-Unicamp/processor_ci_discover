@@ -21,7 +21,7 @@
     "final_status": {"enum": ["success", "no_success", "blocked"]},
     "source_revision": {"type": "string"},
     "source_dirty": {"type": ["boolean", "null"]},
-    "source_pin_reusable": {"type": "boolean", "description": "True only when a clean Git checkout supplies an immutable revision."},
+    "source_pin_reusable": {"type": "boolean", "description": "Clean Git revision and available source digests; cache reuse must also verify complete effective-job inputs."},
     "canonical_config_artifact": {
       "oneOf": [
         {"type": "null"},
