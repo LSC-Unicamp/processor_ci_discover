@@ -62,7 +62,7 @@ def _make_vexriscv_static_recipe(tmp_repo):
             "import spinalhdl.core._\n"
             "object VexRiscvCachedWishboneForSim {\n"
             "  def main(args: Array[String]): Unit = {\n"
-            "    // branch_prediction = STATIC\n"
+            "    val prediction = STATIC\n"
             "  }\n"
             "}\n"
         )
@@ -306,11 +306,12 @@ class TestScalaRecipeToCandidates:
         assert candidates[0].evidence.disposition == "searchable"
 
     def test_scala_recipe_without_repo_root(self):
-        """Recipe without repo_root still produces candidates (no source SHA)."""
+        """Recipe without repo_root cannot verify the pinned source."""
         recipe, expected_sha = _make_vexriscv_static_recipe(None)
         candidates = scala_recipe_to_candidates(recipe, repo_root=None, expected_sha256=expected_sha)
         assert len(candidates) == 1
         assert candidates[0].evidence.source_sha256 is None
+        assert candidates[0].evidence.disposition == "unknown"
 
     def test_catalog_rows_add_unknown_for_non_static_params(self, tmp_repo):
         """Catalog rows for non-branch_prediction params are marked unknown."""
@@ -351,13 +352,10 @@ class TestBscRecipeToCandidates:
         c = candidates[0]
         assert c.source_kind == "bsc"
         assert c.review_state == "reviewed"
-        assert c.evidence.name == "bsc_invocation"
-        assert c.evidence.disposition == "searchable"
-        assert c.evidence.candidates == ("bsc", "-verilog", "-g", "Top")
-        assert c.evidence.binding == {
-            "kind": "private_recipe",
-            "recipe": "bluespec-reviewed-bsc-v1",
-        }
+        assert c.evidence.name == "generator_candidate"
+        assert c.evidence.disposition == "unknown"
+        assert c.evidence.candidates == ()
+        assert c.evidence.binding is None
 
     def test_unreviewed_bsc_produces_unknown(self):
         """Unreviewed BSC recipe produces an unknown candidate."""
@@ -433,8 +431,8 @@ class TestCatalogRowToCandidates:
         assert len(candidates) == 1
         c = candidates[0]
         assert c.evidence.name == "cache_size"
-        assert c.evidence.disposition == "searchable"
-        assert c.evidence.candidates == (1024,)
+        assert c.evidence.disposition == "unknown"
+        assert c.evidence.candidates == ()
         assert c.evidence.binding == {"kind": "verilog_top_param", "target": "ICacheSize"}
 
     def test_catalog_row_unbound_produces_unknown(self):
@@ -651,7 +649,7 @@ class TestTypeAndOrderPreservation:
         candidates = bsc_recipe_to_candidates(recipe, repo_root=tmp_repo)
         c = candidates[0]
 
-        assert c.evidence.candidates == ("bsc", "-verilog", "-g", "Top")
+        assert c.evidence.candidates == ()
 
     def test_int_candidate_type_preserved(self):
         """Integer catalog default preserves int type."""
@@ -668,8 +666,8 @@ class TestTypeAndOrderPreservation:
             source_kind="catalog", review_state="reviewed",
         )
         c = candidates[0]
-        assert c.evidence.candidates == (2048,)
-        assert type(c.evidence.candidates[0]) is int
+        assert c.evidence.candidates == ()
+        assert c.evidence.disposition == "unknown"
 
     def test_bool_candidate_type_preserved(self):
         """Bool catalog default preserves bool type."""
@@ -686,8 +684,8 @@ class TestTypeAndOrderPreservation:
             source_kind="catalog", review_state="reviewed",
         )
         c = candidates[0]
-        assert c.evidence.candidates == (False,)
-        assert type(c.evidence.candidates[0]) is bool
+        assert c.evidence.candidates == ()
+        assert c.evidence.disposition == "unknown"
 
 
 # ---------------------------------------------------------------------------
@@ -842,3 +840,64 @@ class TestNoExecutionGuarantee:
         assert c.evidence.value_type == "enum"
         # The binding is still a recipe binding, not an invocation record
         assert c.evidence.binding["kind"] == "private_recipe"
+
+# Direct probes for generator-domain evidence boundaries.
+def test_reviewed_scala_name_and_catalog_default_without_source_stay_unknown():
+    recipe, _ = _make_vexriscv_static_recipe(None)
+    candidate = scala_recipe_to_candidates(recipe, [_make_catalog_row()], repo_root=None)[0]
+    assert candidate.evidence.disposition == "unknown"
+    assert candidate.evidence.candidates == ()
+    candidate.evidence.to_dict()
+
+
+def test_catalog_default_cannot_override_verified_source(tmp_repo):
+    recipe, sha = _make_vexriscv_static_recipe(tmp_repo)
+    row = _make_catalog_row(catalog_default="DYNAMIC")
+    candidate = scala_recipe_to_candidates(
+        recipe, [row], repo_root=tmp_repo, expected_sha256=sha,
+    )[0]
+    assert candidate.evidence.disposition == "unknown"
+    assert "conflicts" in candidate.reason
+    candidate.evidence.to_dict()
+
+
+def test_catalog_non_scalar_default_is_not_stringified_or_selected():
+    row = _make_catalog_row(catalog_default={"unexpected": "value"})
+    candidate = catalog_row_to_candidates(
+        row, family="vexriscv", recipe_id="vexriscv-recipe",
+        source_kind="catalog", review_state="reviewed",
+    )[0]
+    assert candidate.evidence.candidates == ()
+    assert candidate.evidence.disposition == "unknown"
+    assert "non-scalar" in candidate.reason
+    candidate.evidence.to_dict()
+
+
+def test_reviewed_bsc_argv_is_not_a_parameter_domain(tmp_repo):
+    recipe = _make_bsc_reviewed_recipe(tmp_repo).proposals[0]
+    candidate = bsc_recipe_to_candidates(recipe, [_make_catalog_row()], repo_root=tmp_repo)[0]
+    assert recipe.declared_argv == ("bsc", "-verilog", "-g", "Top")
+    assert candidate.evidence.candidates == ()
+    assert candidate.evidence.disposition == "unknown"
+    candidate.evidence.to_dict()
+
+
+def test_authored_digest_links_to_unknown_without_promoting_it(tmp_repo):
+    recipe = _make_unreviewed_scala_recipe()
+    source = tmp_repo / "src" / "Top.scala"
+    source.write_text("object Top\n")
+    candidate = build_generator_candidates(
+        scala_recipe=recipe, repo_root=tmp_repo, authored_sources=("src/Top.scala",),
+    )[0]
+    assert candidate.evidence.disposition == "unknown"
+    assert f"src/Top.scala:{hashlib.sha256(source.read_bytes()).hexdigest()}" in candidate.evidence.evidence_refs
+    candidate.evidence.to_dict()
+
+
+def test_authored_digest_rejects_path_escape(tmp_repo, tmp_path):
+    recipe = _make_unreviewed_scala_recipe()
+    with pytest.raises(ValueError, match="escapes repository root"):
+        build_generator_candidates(
+            scala_recipe=recipe, repo_root=tmp_repo,
+            authored_sources=("../outside.scala",),
+        )

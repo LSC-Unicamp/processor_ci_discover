@@ -12,9 +12,8 @@ Key constraints
   only when a real invocation record is provided.
 * Unreviewed or unresolved recipe values produce ``disposition="unknown"``
   with an explicit reason.
-* Only values explicitly enumerated by the recipe or catalog are offered as
-  ``candidates``.  A source name or default that merely *exists* is not
-  enough to label a value searchable.
+* Only a value supported by a pinned reviewed source and private recipe
+  binding is offered as a candidate. Catalog defaults remain proposals.
 * The only accepted reviewed generator value so far is the VexRiscv
   ``branch_prediction=STATIC`` private recipe.
 * Tool/preset and actual invocation are kept separate evidence; the adapter
@@ -25,13 +24,14 @@ Key constraints
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass, field
+import re
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any, Mapping, Sequence
 
 from processor_discover.core.phase7_bsc_recipes import BscRecipeProposal
 from processor_discover.core.phase7_scala_recipes import ScalaGeneratorRecipe
-from processor_discover.core.phase8_domain import DomainEvidence, Scalar
+from processor_discover.core.phase8_domain import DomainEvidence
 
 
 # ---------------------------------------------------------------------------
@@ -83,9 +83,15 @@ def _file_sha256(path: Path) -> str | None:
         return None
 
 
-def _string_sha256(text: str) -> str:
-    """Stable SHA-256 of a string."""
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+def _contained_file(root: Path, authored_path: str) -> Path:
+    """Resolve an authored path without allowing absolute paths or root escape."""
+    if not isinstance(authored_path, str) or not authored_path or Path(authored_path).is_absolute():
+        raise ValueError("authored source path must be relative to repository root")
+    base = root.resolve()
+    path = (base / authored_path).resolve()
+    if not path.is_relative_to(base):
+        raise ValueError("authored source path escapes repository root")
+    return path
 
 
 # ---------------------------------------------------------------------------
@@ -154,7 +160,10 @@ def scala_recipe_to_candidates(
             _make_unknown_candidate(
                 recipe=resolved_recipe,
                 source_kind="scala",
-                reason="recipe is unreviewed; no selectable values can be proposed",
+                reason=("reviewed Scala recipe lacks matching pinned source digest or binding"
+                        if recipe.review_state == "reviewed" else
+                        "recipe is unreviewed; no selectable values can be proposed"),
+                review_state="unreviewed",
             )
         )
 
@@ -227,15 +236,24 @@ def _check_vexriscv_reviewed(
 
     # Check source SHA-256
     check_sha = expected_sha256 or _REVIEWED_VEXRISCV_SHA256
-    if repo_root is not None:
-        source_path = repo_root / _REVIEWED_VEXRISCV_SOURCE
-        actual_sha = _file_sha256(source_path)
-        if actual_sha != check_sha:
+    if repo_root is None:
+        return "unreviewed"
+    source_path = _contained_file(repo_root, _REVIEWED_VEXRISCV_SOURCE)
+    if _file_sha256(source_path) != check_sha:
+        return "unreviewed"
+    if expected_sha256 is not None:
+        # Synthetic pins must still demonstrate the reviewed source value.
+        try:
+            source_text = source_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            return "unreviewed"
+        if not re.search(r"(?m)^\s*(?:val\s+)?prediction\s*=\s*STATIC\b", source_text):
             return "unreviewed"
 
-    # Check that declared argv references the correct main class
-    argv_str = " ".join(recipe.declared_argv) if recipe.declared_argv else ""
-    if "VexRiscvCachedWishboneForSim" not in argv_str:
+    # Check the exact reviewed declaration, without conflating actual argv.
+    if recipe.declared_argv != (
+        "sbt", "runMain", "vexriscv.demo.VexRiscvCachedWishboneForSim"
+    ) or recipe.tool != "sbt":
         return "unreviewed"
 
     return "reviewed"
@@ -304,41 +322,19 @@ def _find_branch_prediction_candidate(
                 bp_catalog = row
                 break
 
-    # Determine the value
-    value: str | None = None
-
-    # 1. Catalog default takes priority
-    if bp_catalog:
-        catalog_default = bp_catalog.get("catalog_default")
-        if catalog_default == "STATIC":
-            value = "STATIC"
-
-    # 2. Check recipe's declared argv for the value
-    if value is None:
-        argv_str = " ".join(recipe.declared_argv) if recipe.declared_argv else ""
-        if "STATIC" in argv_str:
-            value = "STATIC"
-
-    # 3. VexRiscv STATIC recipe has a fixed value — recognized by source file
-    #    and main class, even when the value isn't in the argv.
-    if value is None and recipe.review_state == "reviewed":
-        if (_REVIEWED_VEXRISCV_SOURCE in recipe.authored_inputs
-                and "VexRiscvCachedWishboneForSim" in argv_str):
-            value = "STATIC"
-
-    if value is None:
-        return None
+    # The pinned source digest identifies the reviewed STATIC assignment.
+    # A catalog default or an argv token is never proof of a source value.
+    if bp_catalog and bp_catalog.get("catalog_default") not in (None, "STATIC"):
+        return _make_unknown_candidate(
+            recipe=recipe, source_kind="scala", parameter_name="branch_prediction",
+            review_state="unreviewed", reason="branch_prediction catalog conflicts with pinned source",
+        )
 
     # Build evidence ref
     evidence_refs: list[str] = []
-    source_sha: str | None = None
-
-    if repo_root is not None:
-        source_path = repo_root / _REVIEWED_VEXRISCV_SOURCE
-        actual_sha = _file_sha256(source_path)
-        if actual_sha:
-            source_sha = actual_sha
-            evidence_refs.append(f"{_REVIEWED_VEXRISCV_SOURCE}:{actual_sha[:16]}")
+    source_path = _contained_file(repo_root, _REVIEWED_VEXRISCV_SOURCE)
+    source_sha = _file_sha256(source_path)
+    evidence_refs.append(f"{_REVIEWED_VEXRISCV_SOURCE}:{source_sha}")
     if recipe.source_ref:
         evidence_refs.append(recipe.source_ref)
 
@@ -355,7 +351,7 @@ def _find_branch_prediction_candidate(
             domain_kind="declared",
             disposition="searchable",
             evidence_refs=tuple(evidence_refs) if evidence_refs else (recipe.recipe_id,),
-            candidates=(value,),
+            candidates=("STATIC",),
             source_sha256=source_sha,
             binding=binding,
         ),
@@ -435,26 +431,18 @@ def _extract_bsc_candidates_reviewed(
 ) -> tuple[GeneratorDomainCandidate, ...]:
     """Extract DomainEvidence candidates from a reviewed BSC recipe.
 
-    BSC recipes typically declare compiler flags and targets rather than
-    generator parameters, so we produce evidence for the declared argv
-    and source files but mark parameter values as unknown unless a catalog
-    row explicitly maps them.
+    A reviewed compiler command is a recipe declaration, not a parameter
+    domain. Catalog rows cannot supply a selected value on their own.
     """
     candidates: list[GeneratorDomainCandidate] = []
 
     # Build evidence for the BSC declaration itself
     evidence_refs: list[str] = []
-    source_sha: str | None = recipe.source_ref
-
     if recipe.authored_inputs and repo_root is not None:
-        digests: list[str] = []
-        for f in recipe.authored_inputs:
-            fpath = repo_root / f
-            sha = _file_sha256(fpath)
+        for authored in recipe.authored_inputs:
+            sha = _file_sha256(_contained_file(repo_root, authored))
             if sha:
-                digests.append(f"{f}:{sha[:16]}")
-        if digests:
-            evidence_refs.append(_string_sha256("\n".join(digests)))
+                evidence_refs.append(f"{authored}:{sha}")
 
     if recipe.review_reference:
         evidence_refs.append(f"review:{recipe.review_reference}")
@@ -462,27 +450,25 @@ def _extract_bsc_candidates_reviewed(
     if recipe.source_ref:
         evidence_refs.append(recipe.source_ref)
 
-    # The BSC recipe declares its own argv — this is the candidate value
-    # for the compiler invocation, not a generator parameter.
     candidates.append(
         GeneratorDomainCandidate(
             evidence=DomainEvidence(
                 family=recipe.recipe_id.split("-")[0] if recipe.recipe_id else "bluespec",
-                name="bsc_invocation",
-                value_type="enum",
-                domain_kind="declared",
-                disposition="searchable",
+                name="generator_candidate",
+                value_type="unknown",
+                domain_kind="unknown",
+                disposition="unknown",
                 evidence_refs=tuple(evidence_refs) if evidence_refs else (recipe.recipe_id,),
-                candidates=recipe.declared_argv,
-                source_sha256=source_sha,
-                binding={
-                    "kind": "private_recipe",
-                    "recipe": recipe.recipe_id,
-                },
+                source_sha256=(recipe.source_ref if recipe.source_ref and
+                               len(recipe.source_ref) == 64 and
+                               all(ch in "0123456789abcdef" for ch in recipe.source_ref)
+                               else None),
+                reason="reviewed BSC command has no approved generator parameter mapping",
             ),
             source_recipe=recipe.recipe_id,
             source_kind="bsc",
             review_state="reviewed",
+            reason="reviewed BSC command has no approved generator parameter mapping",
         )
     )
 
@@ -571,14 +557,11 @@ def catalog_row_to_candidates(
     elif binding_kind in ("verilog_top_param", "vhdl_generic", "top_module"):
         binding = {"kind": binding_kind, "target": binding_target}
 
-    # Determine candidates from catalog default
-    candidates: tuple[Scalar, ...] = ()
-    if catalog_default is not None:
-        if isinstance(catalog_default, (bool, int, str)):
-            candidates = (catalog_default,)
-        else:
-            # Non-scalar default — still record it if it's a valid scalar type
-            candidates = (str(catalog_default),)
+    # A catalog default is a proposal, even when the owning recipe is reviewed.
+    # No source/preset selection is available to this standalone row adapter.
+    reason = (f"parameter {parameter!r} has non-scalar catalog default"
+              if catalog_default is not None and type(catalog_default) not in (bool, int, str)
+              else f"parameter {parameter!r} has catalog default only; no reviewed selected value")
 
     # Check for integer range
     range_min: int | None = None
@@ -592,7 +575,7 @@ def catalog_row_to_candidates(
 
     source_sha: str | None = None
     if repo_root is not None and source_ref:
-        source_sha = _file_sha256(repo_root / source_ref)
+        source_sha = _file_sha256(_contained_file(repo_root, source_ref))
 
     return (GeneratorDomainCandidate(
         evidence=DomainEvidence(
@@ -600,20 +583,20 @@ def catalog_row_to_candidates(
             name=parameter,
             value_type=catalog_type,
             domain_kind="catalog_correlated",
-            disposition="searchable" if binding else "unknown",
+            disposition="unknown",
             evidence_refs=tuple(evidence_refs) if evidence_refs else (recipe_id,),
-            candidates=candidates,
+            candidates=(),
             source_sha256=source_sha,
             binding=binding,
             range_min=range_min,
             range_max=range_max,
             range_step=range_step,
-            reason=None if binding else f"parameter {parameter!r} has no binding",
+            reason=reason,
         ),
         source_recipe=recipe_id,
         source_kind=source_kind,
         review_state=review_state,
-        reason=None if binding else f"parameter {parameter!r} has no binding",
+        reason=reason,
     ),)
 
 
@@ -742,14 +725,17 @@ def build_generator_candidates(
             )
         )
 
-    # Attach authored source digests when repo_root is available
+    # Link verified authored files to the proposal without changing its
+    # disposition or presenting an unrelated digest as the parameter source.
     if authored_sources and repo_root is not None:
+        refs: list[str] = []
         for src in authored_sources:
-            sha = _file_sha256(repo_root / src)
+            sha = _file_sha256(_contained_file(repo_root, src))
             if sha:
-                for c in candidates:
-                    if c.evidence.source_sha256 is None:
-                        c.evidence  # read-only; candidates are frozen
+                refs.append(f"{src}:{sha}")
+        candidates = [replace(c, evidence=replace(
+            c.evidence, evidence_refs=tuple(dict.fromkeys((*c.evidence.evidence_refs, *refs)))
+        )) for c in candidates]
 
     return tuple(candidates)
 
