@@ -152,6 +152,22 @@ def test_bool_and_int_are_distinct_exact_vectors():
     assert result.jobs_used == 3
 
 
+def test_stage_define_tokens_change_attempt_identity():
+    request, domains = fixture(candidates=())
+    ordinary = run_coordinate_search(
+        request, domains, max_attempts=1, total_runtime_seconds=10,
+        execute=lambda values, remaining: ExecutionResult("validated", ("job",)),
+    )
+    defined = run_coordinate_search(
+        request, domains, max_attempts=1, total_runtime_seconds=10,
+        execute=lambda values, remaining: ExecutionResult(
+            "validated", ("job",), ("FEATURE=1",)
+        ),
+    )
+    assert ordinary.attempts[0].variant_id != defined.attempts[0].variant_id
+    assert defined.attempts[0].stage_defines == ("FEATURE=1",)
+
+
 def test_callback_failure_and_missing_invocation_cannot_validate_anchor():
     request, domains = fixture()
     def explode(values, remaining):

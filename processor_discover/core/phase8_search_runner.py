@@ -11,6 +11,8 @@ search because the runner cannot know whether a tool job was launched.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
 from time import monotonic
 from typing import Callable, Mapping, Sequence
@@ -43,14 +45,21 @@ class SearchRun:
     stop_reason: str | None = None
 
 
-def _identity(request: SearchRequest, values: Mapping[str, Scalar]) -> str:
+def _identity(request: SearchRequest, values: Mapping[str, Scalar],
+              stage_defines: tuple[str, ...] = ()) -> str:
     choice = {"family": request.family, "catalog": request.catalog,
               "top_module": request.top_module, "selected_values": dict(values)}
     if request.top_file is not None:
         choice["top_file"] = request.top_file
     if request.dependency_target is not None:
         choice["dependency_target"] = request.dependency_target
-    return variant_id(choice)
+    base_id = variant_id(choice)
+    if not stage_defines:
+        return base_id
+    payload = json.dumps({"variant_id": base_id, "stage_defines": list(stage_defines)},
+                         sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                         allow_nan=False).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
 
 
 def run_coordinate_search(
@@ -149,7 +158,8 @@ def run_coordinate_search(
             jobs_used += bool(reported_ids)
             return SearchRun(seed, tuple(attempts), (), jobs_used, "invalid_callback_evidence")
         attempts.append(SearchAttemptEvidence(
-            len(attempts), values, result.stage_defines, result.outcome, ident,
+            len(attempts), values, result.stage_defines, result.outcome,
+            _identity(request, values, result.stage_defines),
             result.invocation_ids, result.reason))
         jobs_used += 1
         if len(attempts) == 1 and result.outcome != "validated":
