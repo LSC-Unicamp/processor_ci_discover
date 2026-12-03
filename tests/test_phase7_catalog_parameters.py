@@ -11,9 +11,7 @@ Tests cover:
 """
 
 import json
-import tempfile
 from pathlib import Path
-from unittest import mock
 
 import pytest
 
@@ -238,10 +236,10 @@ def test_unbound_have_no_binding_target():
 # ---------------------------------------------------------------------------
 
 def test_all_defaults_are_proposals():
-    """Every catalog default must be a proposal (never auto-selected)."""
+    """Known catalog defaults are proposals; unknown null is not a value."""
     ledger = adapt_ledger()
     proposals = filter_proposal_defaults(ledger)
-    assert len(proposals) == 179
+    assert len(proposals) == 175
     for p in proposals:
         assert p.is_proposal_default is True
 
@@ -267,102 +265,104 @@ def test_project_with_no_selected_values():
     assert result["selected"] == {}
 
 
-def test_project_with_selected_values_neutral_unavailable(monkeypatch):
-    """When the neutral package is absent, projections report unavailable."""
-    entries = [_param_entry(1, "ibex", "RV32E", "explicit_required",
-                            "bool", False, "known_catalog_value",
-                            "verilog_top_param", "RV32E")]
-    ledger_json = _make_ledger_json(entries)
-    ledger_file = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
-            f.write(json.dumps(ledger_json))
-            ledger_file = Path(f.name)
-        test_ledger = adapt_ledger(ledger_file)
-        # Remove the neutral package from sys.modules to simulate absence.
-        import sys
-        original = sys.modules.pop("processor_ci_configuration_contracts", None)
-        try:
-            result = project_catalog_parameters(test_ledger, selected_values={"RV32E": True})
-            assert "RV32E" in result["selected"]
-            assert result["selected"]["RV32E"]["status"] == "unavailable"
-            assert "neutral_contract_unavailable" in result["selected"]["RV32E"]["reason"]
-        finally:
-            if original is not None:
-                sys.modules["processor_ci_configuration_contracts"] = original
-    finally:
-        if ledger_file is not None:
-            ledger_file.unlink()
+def _exact_catalog(*parameters):
+    return {"parameters": list(parameters)}
 
 
-def test_project_with_selected_values_neutral_available(monkeypatch):
-    """When the neutral package is available, projections succeed."""
-    entries = [_param_entry(1, "ibex", "RV32E", "explicit_required",
-                            "bool", False, "known_catalog_value",
-                            "verilog_top_param", "RV32E")]
-    ledger_json = _make_ledger_json(entries)
-    ledger_file = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
-            f.write(json.dumps(ledger_json))
-            ledger_file = Path(f.name)
-        test_ledger = adapt_ledger(ledger_file)
-        mock_projection = {"verilog_params": {"RV32E": "1"}}
-
-        def mock_project_selected_values(**kw):
-            return mock_projection
-
-        # The function does a local import, so we need to inject the mock
-        # into sys.modules before the import happens inside the function.
-        import sys
-        import types
-
-        fake_mod = types.ModuleType("processor_ci_configuration_contracts")
-        fake_mod.project_selected_values = mock_project_selected_values
-        original = sys.modules.get("processor_ci_configuration_contracts")
-        try:
-            sys.modules["processor_ci_configuration_contracts"] = fake_mod
-            result = project_catalog_parameters(test_ledger, selected_values={"RV32E": True})
-            assert "RV32E" in result["selected"]
-            assert result["selected"]["RV32E"]["status"] == "projected"
-            assert result["selected"]["RV32E"]["requested_value"] is True
-            assert result["selected"]["RV32E"]["catalog_default"] is False
-        finally:
-            if original is not None:
-                sys.modules["processor_ci_configuration_contracts"] = original
-            else:
-                sys.modules.pop("processor_ci_configuration_contracts", None)
-    finally:
-        if ledger_file is not None:
-            ledger_file.unlink()
+def test_real_rs5_enum_selection():
+    pytest.importorskip("processor_ci_configuration_contracts")
+    ledger = adapt_ledger()
+    catalog = _exact_catalog({
+        "name": "AMOEXT", "type": "enum",
+        "values": ["AMO_OFF", "AMO_ZALRSC", "AMO_ZAAMO", "AMO_A"],
+        "default": "AMO_A",
+        "application": {"kind": "verilog_top_param", "target": "AMOEXT",
+                        "encoding": {"AMO_OFF": 0, "AMO_ZALRSC": 1,
+                                     "AMO_ZAAMO": 2, "AMO_A": 3}},
+    })
+    result = project_catalog_parameters(
+        ledger, {"AMOEXT": "AMO_A"}, family="RS5", catalog=catalog,
+        original_top="rs5_top")
+    assert result["selected"]["AMOEXT"]["projection"]["verilog_params"] == {"AMOEXT": "3"}
+    assert result["selected"]["AMOEXT"]["projection"]["top_module"] == "rs5_top"
+    assert len(result["declarations"]) == 179
 
 
-def test_unbound_parameter_skipped_in_projection():
-    """Unbound parameters must not be projected even if selected."""
-    entries = [
-        _param_entry(1, "test", "BOUND", "explicit_required",
-                     "bool", True, "known_catalog_value",
-                     "verilog_top_param", "BOUND"),
-        _param_entry(2, "test", "UNBOUND", "proposed",
-                     "bool", False, "known_catalog_value",
-                     "unbound", ""),
-    ]
-    ledger_json = _make_ledger_json(entries)
-    ledger_file = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
-            f.write(json.dumps(ledger_json))
-            ledger_file = Path(f.name)
-        test_ledger = adapt_ledger(ledger_file)
-        result = project_catalog_parameters(test_ledger, selected_values={
-            "BOUND": True,
-            "UNBOUND": False,
-        })
-        assert "BOUND" in result["selected"]
-        assert "UNBOUND" not in result["selected"]
-    finally:
-        if ledger_file is not None:
-            ledger_file.unlink()
+def test_typed_ibex_selection_and_invalid_type():
+    pytest.importorskip("processor_ci_configuration_contracts")
+    catalog = _exact_catalog({"name": "RV32E", "type": "bool", "default": False,
+                              "application": {"kind": "verilog_top_param", "target": "RV32E"}})
+    ledger = adapt_ledger()
+    result = project_catalog_parameters(
+        ledger, {"RV32E": True}, family="ibex", catalog=catalog,
+        original_top="ibex_top")
+    assert result["selected"]["RV32E"]["projection"]["verilog_params"] == {"RV32E": "1"}
+    with pytest.raises(ValueError, match="invalid_value"):
+        project_catalog_parameters(ledger, {"RV32E": 1}, family="ibex",
+                                   catalog=catalog, original_top="ibex_top")
+    with pytest.raises(ValueError, match="missing_binding"):
+        project_catalog_parameters(ledger, {"RV32E": True}, family="ibex",
+                                   catalog=_exact_catalog({"name": "RV32E", "type": "bool"}),
+                                   original_top="ibex_top")
+
+
+def test_unknown_and_unbound_rejected_before_projection():
+    ledger = adapt_ledger()
+    with pytest.raises(ValueError, match="unknown_parameter"):
+        project_catalog_parameters(ledger, {"RV32E": True}, family="RS5",
+                                   catalog=_exact_catalog(), original_top="RS5")
+    with pytest.raises(ValueError, match="unbound_parameter"):
+        project_catalog_parameters(ledger, {"LockstepOffset": 1}, family="ibex",
+                                   catalog=_exact_catalog(), original_top="ibex_top")
+    with pytest.raises(ValueError, match="exact catalog"):
+        project_catalog_parameters(ledger, {"RV32E": True}, family="ibex")
+
+
+def test_absent_neutral_package_reported(monkeypatch):
+    import builtins
+    real_import = builtins.__import__
+
+    def missing_contract(name, *args, **kwargs):
+        if name == "processor_ci_configuration_contracts":
+            raise ModuleNotFoundError("No module named 'processor_ci_configuration_contracts'",
+                                      name=name)
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", missing_contract)
+    result = project_catalog_parameters(
+        adapt_ledger(), {"RV32E": True}, family="ibex",
+        catalog=_exact_catalog({"name": "RV32E", "type": "bool",
+                                "application": {"kind": "verilog_top_param", "target": "RV32E"}}),
+        original_top="ibex_top")
+    assert result["selected"]["RV32E"]["status"] == "unavailable"
+    assert result["selected"]["RV32E"]["reason"] == "neutral_contract_unavailable"
+
+
+def test_unknown_null_is_not_concrete_proposal_and_recipe_shape():
+    ledger = adapt_ledger()
+    unknown = filter_unknown_defaults(ledger)
+    assert len(unknown) == 4
+    assert all(not p.is_proposal_default for p in unknown)
+    proposals = build_declaration_proposals(ledger)
+    recipe = next(p for p in proposals if p.binding and p.binding["kind"] == "private_recipe")
+    assert recipe.binding == {"kind": "private_recipe", "recipe": recipe.family}
+    assert "target" not in recipe.binding
+    assert all(p.default is None for p in proposals if p.family == "vexriscv"
+               and p.name in {row.parameter for row in unknown})
+
+
+def test_private_recipe_selection_only_projects_generator_input():
+    pytest.importorskip("processor_ci_configuration_contracts")
+    ledger = adapt_ledger()
+    result = project_catalog_parameters(
+        ledger, {"BTB_Num_Sets": 4}, family="flute",
+        catalog=_exact_catalog({"name": "BTB_Num_Sets", "type": "int",
+                                "application": {"kind": "private_recipe", "recipe": "flute"}}),
+        original_top="mkCPU")
+    projection = result["selected"]["BTB_Num_Sets"]["projection"]
+    assert projection["generator_inputs"] == {"BTB_Num_Sets": 4}
+    assert projection["verilog_params"] == {}
+    assert projection["top_module"] == "mkCPU"
 
 
 # ---------------------------------------------------------------------------
@@ -408,10 +408,10 @@ def test_filter_unbound():
 
 
 def test_filter_proposal_defaults():
-    """filter_proposal_defaults must return all entries (all are proposals)."""
+    """filter_proposal_defaults excludes unknown null entries."""
     ledger = adapt_ledger()
     proposals = filter_proposal_defaults(ledger)
-    assert len(proposals) == 179
+    assert len(proposals) == 175
 
 
 # ---------------------------------------------------------------------------
@@ -485,7 +485,18 @@ def test_catalog_ledger_to_dict():
     assert "summary" in d
     assert d["denominator"] == 179
     assert len(d["parameters"]) == 179
+    assert d["basis"] == "Frozen Phase 7F.1/7F.5 static audit-row dispositions, not per-run values"
+    assert next(i for i in d["source_inventories"] if i["kind"] == "parameter")["data_rows"] == 179
     json.dumps(d)
+
+
+def test_exact_ledger_references_preserved_without_revision_claim():
+    ledger = adapt_ledger()
+    rs5 = next(p for p in ledger.parameters if p.family == "RS5" and p.parameter == "AMOEXT")
+    assert rs5.catalog_source_ref == "rtl/RS5.sv:36; rtl/RS5_pkg.sv:39-44; rtl/decode.sv:228-231"
+    assert rs5.audit_evidence_references == "config/cores/RS5_min.json;config/cores/params/RS5.params.json"
+    assert rs5.disposition_evidence[0] == "discover-parameter-matrix-2026-12-01.csv:2"
+    assert "source_revision" not in rs5.to_dict()
 
 
 # ---------------------------------------------------------------------------
