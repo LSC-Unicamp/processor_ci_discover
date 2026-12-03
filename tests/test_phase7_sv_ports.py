@@ -214,14 +214,12 @@ def test_two_modules_same_port_not_globally_deduplicated():
 
 
 def test_two_modules_preserve_module_identity():
-    """Each port clue from a two-module file must carry its module context.
-    module_name is an internal field; the public API strips it but the
-    dedup key uses it so both ports survive."""
+    """Each public port clue carries its module identity."""
     result = extract_port_clues("test.sv", _TWO_MODULES_SAME_NAME, _REV)
     clk_ports = [p for p in result.ports if p.port_name == "clk"]
     assert len(clk_ports) == 2
-    # Both ports exist with same name but different source locations
-    # (different lines in the file).
+    assert {p.module_name for p in clk_ports} == {"mod_a", "mod_b"}
+    # Both ports also have distinct source locations.
     locations = {p.source_location for p in clk_ports}
     assert len(locations) == 2  # different lines = different locations
 
@@ -367,9 +365,9 @@ def test_ambiguous_width_expressions():
     # Expression-width ports still get width_text.
     assert by_name["wide_in"].width_text == "[N-1:0]"
     assert by_name["wide_out"].width_text == "[M:0]"
-    # But they are marked ambiguous because the value is not a plain integer.
-    assert by_name["wide_in"].ambiguous is False  # width text is present
-    assert by_name["wide_out"].ambiguous is False  # width text is present
+    # Their symbolic bounds are explicit but not statically resolved.
+    assert by_name["wide_in"].ambiguous is True
+    assert by_name["wide_out"].ambiguous is True
     # Narrow port has no width at all.
     assert by_name["narrow"].width_text is None
     assert by_name["narrow"].ambiguous is True
@@ -464,3 +462,70 @@ def test_no_protocol_inference():
         assert not hasattr(p, "protocol")
         assert not hasattr(p, "connection")
         assert not hasattr(p, "topology")
+
+
+# Real Verilog-2001 and inline source shapes that must not leak body tokens.
+def test_inline_header_stops_at_semicolon():
+    result = extract_port_clues(
+        "top.sv", "module top(input clk, output valid); wire x; endmodule", _REV
+    )
+    assert [(p.module_name, p.port_name, p.direction) for p in result.ports] == [
+        ("top", "clk", "input"), ("top", "valid", "output")
+    ]
+    assert all(p.source_location == "top.sv:1" for p in result.ports)
+
+
+def test_legacy_header_uses_body_declarations_only_for_header_names():
+    source = "module top(a,b); input a; output [3:0] b; wire x; endmodule"
+    result = extract_port_clues("top.v", source, _REV)
+    assert [(p.port_name, p.direction, p.width_text) for p in result.ports] == [
+        ("a", "input", None), ("b", "output", "[3:0]")
+    ]
+    assert [p.ambiguous for p in result.ports] == [True, False]
+    assert all(p.source_location == "top.v:1" for p in result.ports)
+
+
+def test_two_inline_modules_do_not_leak_bodies():
+    source = ("module one(input clk); wire x; endmodule\n"
+              "module two(output clk); wire y; endmodule")
+    result = extract_port_clues("pair.sv", source, _REV)
+    assert [(p.module_name, p.port_name, p.direction, p.source_location)
+            for p in result.ports] == [
+        ("one", "clk", "input", "pair.sv:1"),
+        ("two", "clk", "output", "pair.sv:2"),
+    ]
+
+
+def test_multiple_declarations_on_one_line_and_ansi_continuation():
+    source = ("module legacy(a,b,c); input [7:0] a,b; output c; endmodule\n"
+              "module modern(input [3:0] x,y, output logic z); endmodule")
+    result = extract_port_clues("both.sv", source, _REV)
+    assert [(p.module_name, p.port_name, p.direction, p.width_text)
+            for p in result.ports] == [
+        ("legacy", "a", "input", "[7:0]"),
+        ("legacy", "b", "input", "[7:0]"),
+        ("legacy", "c", "output", None),
+        ("modern", "x", "input", "[3:0]"),
+        ("modern", "y", "input", "[3:0]"),
+        ("modern", "z", "output", None),
+    ]
+
+
+def test_unknown_body_direction_remains_unknown_and_junk_is_ignored():
+    source = "module top(a,b); input a; wire b; assign b = a; endmodule"
+    result = extract_port_clues("top.v", source, _REV)
+    assert [(p.port_name, p.direction, p.ambiguous) for p in result.ports] == [
+        ("a", "input", True), ("b", "", True)
+    ]
+
+
+def test_malformed_header_has_diagnostic_and_no_guessed_ports():
+    result = extract_port_clues("bad.sv", "module bad(input a, output b; wire x; endmodule", _REV)
+    assert result.ports == ()
+    assert any("malformed port header" in message for message in result.diagnostics)
+
+
+def test_comments_do_not_create_modules_or_ports():
+    source = "// module fake(input ghost); endmodule\nmodule real(input a /*, output ghost */); endmodule"
+    result = extract_port_clues("comments.sv", source, _REV)
+    assert [(p.module_name, p.port_name) for p in result.ports] == [("real", "a")]
