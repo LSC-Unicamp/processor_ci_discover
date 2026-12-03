@@ -176,9 +176,162 @@ def _pin(report: dict, root: Path, proposal) -> None:
         raise RepairInputError("config digest mismatch")
 
 
+def _attempt_marker(state: Path, proposal_digest: str) -> Path:
+    """Return the path for the atomic attempt marker."""
+    return state / (proposal_digest + ".attempt")
+
+
+def _try_acquire_attempt(state: Path, proposal_digest: str) -> bool:
+    """Atomically create the attempt marker via O_EXCL. Returns True on success."""
+    marker = _attempt_marker(state, proposal_digest)
+    try:
+        fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        os.close(fd)
+        return True
+    except FileExistsError:
+        return False
+
+
+def _read_saved_report(state: Path, proposal_digest: str) -> dict | None:
+    """Read a saved revalidation report from state_dir, or None."""
+    path = state / (proposal_digest + "-revalidation.json")
+    if path.is_file():
+        try:
+            return _bounded_json(path, MAX_REPORT)
+        except (RepairInputError, OSError, json.JSONDecodeError):
+            return None
+    return None
+
+
+def _write_revalidation_result(state: Path, proposal_digest: str, report: dict) -> dict:
+    """Write the revalidation report to state_dir and return the structured reply."""
+    output_path = state / (proposal_digest + "-revalidation.json")
+    output_path.write_text(
+        json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return {
+        "status": "validated",
+        "proposal_digest": proposal_digest,
+        "outcome": _visible(report.get("repair_result", {}).get("outcome")),
+        "report_id": _visible(report.get("report_id")),
+        "invocation_id": _visible(report.get("stable_invocation_id")),
+        "report_path": str(output_path),
+    }
+
+
+def _ensure_proposal_submitted(state: Path, proposal_digest: str) -> None:
+    """Verify the canonical proposal file exists and matches its digest."""
+    target = state / (proposal_digest + ".json")
+    if not target.is_file():
+        raise RepairInputError("proposal has not been submitted")
+    # Verify stored bytes match digest: read canonical file, compute SHA-256.
+    stored_bytes = target.read_bytes()
+    if len(stored_bytes) > MAX_PROPOSAL:
+        raise RepairInputError("stored proposal exceeds byte limit")
+    actual_digest = hashlib.sha256(stored_bytes).hexdigest()
+    if actual_digest != proposal_digest:
+        raise RepairInputError("stored proposal bytes do not match digest")
+
+
+def _handle_validate(args, root, report, proposal, state, proposal_path: Path) -> int:
+    """Handle the validate operation with bounded revalidation."""
+    # Non-patch actions retain explicit pending_runner_integration (no marker).
+    if proposal.action_type != "patch":
+        _reply({"status": "valid", "proposal_digest": proposal.proposal_digest,
+                "execution": "pending_runner_integration"})
+        return 0
+
+    marker = _attempt_marker(state, proposal.proposal_digest)
+
+    # If marker already exists, check for saved report
+    if marker.exists():
+        saved = _read_saved_report(state, proposal.proposal_digest)
+        if saved is not None:
+            _reply(_write_revalidation_result(state, proposal.proposal_digest, saved))
+            return 0
+        _reply({"status": "blocked", "proposal_digest": proposal.proposal_digest,
+                "reason": "validation attempt already in progress"})
+        return 0
+
+    # Try to acquire the marker atomically
+    if not _try_acquire_attempt(state, proposal.proposal_digest):
+        saved = _read_saved_report(state, proposal.proposal_digest)
+        if saved is not None:
+            _reply(_write_revalidation_result(state, proposal.proposal_digest, saved))
+            return 0
+        _reply({"status": "blocked", "proposal_digest": proposal.proposal_digest,
+                "reason": "validation attempt already in progress"})
+        return 0
+
+    # Patch actions: require scratch root and execute bounded revalidation
+    if not args.scratch_root:
+        _reply({"status": "input_error", "error": "scratch root required"})
+        return 2
+    scratch_arg = Path(args.scratch_root)
+    if scratch_arg.is_symlink():
+        _reply({"status": "input_error", "error": "invalid scratch root"})
+        return 2
+    scratch = scratch_arg.resolve(strict=True)
+    if not scratch.is_dir():
+        _reply({"status": "input_error", "error": "invalid scratch root"})
+        return 2
+    if scratch == root or root in scratch.parents:
+        _reply({"status": "input_error", "error": "invalid scratch root"})
+        return 2
+    if state == root or root in state.parents:
+        _reply({"status": "input_error", "error": "invalid state directory"})
+        return 2
+    if scratch == state or state in scratch.parents or scratch in state.parents:
+        _reply({"status": "input_error", "error": "invalid scratch root"})
+        return 2
+
+    # Run the bounded revalidation
+    from processor_discover.core.phase6_revalidation import revalidate_patch
+    try:
+        result = revalidate_patch(
+            report_path=Path(args.report),
+            proposal_path=proposal_path,
+            source_root=root,
+            scratch_root=scratch,
+            output_path=state / (proposal.proposal_digest + "-revalidation.json"),
+        )
+        _reply(_write_revalidation_result(state, proposal.proposal_digest, result))
+        return 0
+    except Exception as exc:
+        _reply({"status": "input_error", "error": str(exc)[:512]})
+        return 2
+
+
+def _handle_result(args, root, report, proposal, state) -> int:
+    """Handle the result operation."""
+    if state is None or not (state / (proposal.proposal_digest + ".json")).is_file():
+        _reply({"status": "input_error", "error": "proposal has not been submitted"})
+        return 2
+
+    # Non-patch actions always return pending_runner_integration
+    if proposal.action_type != "patch":
+        _reply({"status": "pending_runner_integration", "proposal_digest": proposal.proposal_digest})
+        return 0
+
+    # Patch actions: read the saved bounded result without executing.
+    marker = _attempt_marker(state, proposal.proposal_digest)
+    if marker.exists():
+        saved = _read_saved_report(state, proposal.proposal_digest)
+        if saved is not None:
+            _reply(_write_revalidation_result(state, proposal.proposal_digest, saved))
+            return 0
+        _reply({"status": "blocked", "proposal_digest": proposal.proposal_digest,
+                "reason": "validation attempt in progress without report"})
+        return 0
+
+    _reply({"status": "pending", "proposal_digest": proposal.proposal_digest})
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="discover repair")
-    parser.add_argument("operation", choices=("report", "candidate", "invocation", "source", "propose", "validate", "result"))
+    parser.add_argument("operation",
+                        choices=("report", "candidate", "invocation", "source",
+                                 "propose", "validate", "result"))
     parser.add_argument("--report", required=True)
     parser.add_argument("--source-root", required=True)
     parser.add_argument("--candidate-id")
@@ -186,6 +339,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--path")
     parser.add_argument("--proposal")
     parser.add_argument("--state-dir")
+    parser.add_argument("--scratch-root")
     args = parser.parse_args(argv)
     try:
         source_arg = Path(args.source_root)
@@ -196,13 +350,21 @@ def main(argv: list[str] | None = None) -> int:
             raise RepairInputError("invalid source root")
         report = _report(Path(args.report))
         if args.operation == "report":
-            _reply(_project(report, REPORT_KEYS) | {"candidate_ids": _visible([c.get("candidate_id") for c in report["candidates"][:32] if isinstance(c, dict)])})
+            _reply(_project(report, REPORT_KEYS) |
+                   {"candidate_ids": _visible([c.get("candidate_id")
+                                               for c in report["candidates"][:32]
+                                               if isinstance(c, dict)])})
         elif args.operation == "candidate":
             candidate = _candidate(report, args.candidate_id or "")
-            _reply(_project(candidate, CANDIDATE_KEYS) | {"invocation_ids": _visible([i.get("invocation_id") for i in candidate.get("invocations", [])[:32] if isinstance(i, dict)])})
+            _reply(_project(candidate, CANDIDATE_KEYS) |
+                   {"invocation_ids": _visible([i.get("invocation_id")
+                                                for i in candidate.get("invocations", [])[:32]
+                                                if isinstance(i, dict)])})
         elif args.operation == "invocation":
             candidate = _candidate(report, args.candidate_id or "")
-            invocations = [i for i in candidate.get("invocations", []) if isinstance(i, dict) and i.get("invocation_id") == args.invocation_id]
+            invocations = [i for i in candidate.get("invocations", [])
+                           if isinstance(i, dict)
+                           and i.get("invocation_id") == args.invocation_id]
             if len(invocations) != 1:
                 raise RepairInputError("invocation not found or ambiguous")
             _reply(_project(invocations[0], INVOCATION_KEYS))
@@ -214,7 +376,6 @@ def main(argv: list[str] | None = None) -> int:
             data = _source_bytes(root, path)
             digest = hashlib.sha256(data).hexdigest()
             expected = report.get("provenance", {}).get("source_digests", {}).get(path)
-            # Other repository files may be inspected, but only inside the pinned checkout.
             if expected is not None and digest != expected:
                 raise RepairInputError("source file changed since report")
             source_text = data.decode("utf-8")
@@ -235,24 +396,44 @@ def main(argv: list[str] | None = None) -> int:
                 if not state.is_dir() or state == root or root in state.parents:
                     raise RepairInputError("invalid state directory")
             from processor_ci_configuration_contracts import load_repair_proposal
-            proposal = load_repair_proposal(_bounded_json(Path(args.proposal), MAX_PROPOSAL))
+            proposal = load_repair_proposal(
+                _bounded_json(Path(args.proposal), MAX_PROPOSAL))
             _pin(report, root, proposal)
             if args.operation == "propose":
                 target = state / (proposal.proposal_digest + ".json")
-                payload = json.dumps(proposal.raw, sort_keys=True, separators=(",", ":")).encode("utf-8")
-                fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+                payload = json.dumps(
+                    proposal.raw, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                fd = os.open(target,
+                             os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
                 with os.fdopen(fd, "wb") as stream:
                     stream.write(payload)
-                _reply({"status": "accepted", "proposal_digest": proposal.proposal_digest})
+                _reply({"status": "accepted",
+                        "proposal_digest": proposal.proposal_digest})
             elif args.operation == "validate":
-                _reply({"status": "valid", "proposal_digest": proposal.proposal_digest,
-                        "execution": "pending_runner_integration"})
+                if not args.state_dir:
+                    raise RepairInputError("state directory required")
+                state_arg = Path(args.state_dir)
+                if state_arg.is_symlink():
+                    raise RepairInputError("invalid state directory")
+                state = state_arg.resolve(strict=True)
+                if not state.is_dir() or state == root or root in state.parents:
+                    raise RepairInputError("invalid state directory")
+                return _handle_validate(
+                    args, root, report, proposal, state,
+                    Path(args.proposal))
             else:
-                state = Path(args.state_dir).resolve(strict=True) if args.state_dir else None
-                if state is None or not (state / (proposal.proposal_digest + ".json")).is_file():
-                    raise RepairInputError("proposal has not been submitted")
-                _reply({"status": "pending_runner_integration", "proposal_digest": proposal.proposal_digest})
+                # result operation
+                if not args.state_dir:
+                    raise RepairInputError("state directory required")
+                state_arg = Path(args.state_dir)
+                if state_arg.is_symlink():
+                    raise RepairInputError("invalid state directory")
+                state = state_arg.resolve(strict=True)
+                if not state.is_dir() or state == root or root in state.parents:
+                    raise RepairInputError("invalid state directory")
+                return _handle_result(args, root, report, proposal, state)
         return 0
-    except (RepairInputError, OSError, ValueError, UnicodeError, subprocess.SubprocessError, ImportError) as exc:
+    except (RepairInputError, OSError, ValueError, UnicodeError,
+            subprocess.SubprocessError, ImportError) as exc:
         _reply({"status": "input_error", "error": str(exc)[:512]})
         return 2

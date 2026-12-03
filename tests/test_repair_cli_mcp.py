@@ -65,6 +65,16 @@ def _call(case, operation, capsys, *extra):
     return code, json.loads(capsys.readouterr().out)
 
 
+def _call_with_scratch(root, report, state, scratch, proposal, operation, capsys):
+    """Run repair_cli.main with scratch-root for patch validation tests."""
+    code = repair_cli.main([operation, "--report", str(report),
+                            "--source-root", str(root),
+                            "--state-dir", str(state),
+                            "--scratch-root", str(scratch),
+                            "--proposal", str(proposal)])
+    return code, json.loads(capsys.readouterr().out)
+
+
 def test_reads_and_submission(case, capsys):
     *_, proposal = case
     assert _call(case, "report", capsys)[1]["candidate_ids"] == [CANDIDATE_ID]
@@ -224,3 +234,233 @@ def test_real_cli_process_smoke(case):
     command.extend(("--proposal", str(proposal)))
     result = subprocess.run(command, capture_output=True, text=True, timeout=10, check=True)
     assert json.loads(result.stdout)["execution"] == "pending_runner_integration"
+
+
+# ---------------------------------------------------------------------------
+# Phase 6A/6D: patch validate -> result bounded revalidation
+# ---------------------------------------------------------------------------
+
+_verilator = pytest.importorskip("shutil")
+_verilator_bin = _verilator.which("verilator")
+_verilator_unavailable = pytest.mark.skipif(_verilator_bin is None,
+                                            reason="Verilator unavailable")
+
+
+def _git(*argv, cwd):
+    return subprocess.run(["git", *argv], cwd=cwd, capture_output=True, text=True,
+                          check=True).stdout.strip()
+
+
+def _make_verilator_case(tmp_path):
+    """Create a real pinned repo with a Verilator failed lint invocation."""
+    root = tmp_path / "core"
+    (root / "rtl").mkdir(parents=True)
+    # Include a missing header so Verilator lint fails.
+    (root / "rtl/top.sv").write_text(
+        '`include "defs.svh"\nmodule top; wire x = `VALUE; endmodule\n')
+    _git("init", "-q", cwd=root)
+    _git("add", ".", cwd=root)
+    _git("-c", "user.name=Test", "-c", "user.email=test@example.org",
+         "commit", "-qm", "pin", cwd=root)
+    revision = _git("rev-parse", "HEAD", cwd=root)
+    # Run Verilator to capture the exact failing argv.
+    argv = ["verilator", "--lint-only", "--no-timing", "-Wno-fatal",
+            "--top-module", "top", "-Irtl", "rtl/top.sv"]
+    parent = subprocess.run(argv, cwd=root, capture_output=True, text=True)
+    assert parent.returncode != 0 and "defs.svh" in parent.stderr
+    source_digests = {"rtl/top.sv": hashlib.sha256(
+        (root / "rtl/top.sv").read_bytes()).hexdigest()}
+    report_id = hashlib.sha256(b"pinned failed report").hexdigest()
+    report = {
+        "report_id": report_id,
+        "report_schema_version": "1.0",
+        "final_status": "no_success",
+        "source_revision": revision,
+        "source_pin_reusable": True,
+        "core_input_digest": None,
+        "repo_name": "core",
+        "tool_versions": {
+            "verilator": subprocess.run(
+                ["verilator", "--version"], capture_output=True,
+                text=True, check=True).stdout.strip(),
+        },
+        "provenance": {"source_digests": source_digests},
+        "candidates": [{
+            "candidate_id": CANDIDATE_ID,
+            "status": "failure",
+            "top_module": "top",
+            "invocations": [{
+                "invocation_id": INVOCATION_ID,
+                "command": "verilator",
+                "argv": argv,
+                "source_files": ["rtl/top.sv"],
+                "outcome": "failure",
+                "exit_code": parent.returncode,
+                "raw_log": parent.stderr,
+            }],
+        }],
+    }
+    report_path = tmp_path / "report.json"
+    report_path.write_text(json.dumps(report))
+    state = tmp_path / "state"
+    state.mkdir()
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    # Patch proposal that adds the missing header.
+    diff = ("diff --git a/rtl/defs.svh b/rtl/defs.svh\n"
+            "new file mode 100644\n--- /dev/null\n+++ b/rtl/defs.svh\n"
+            "@@ -0,0 +1 @@\n+" + "`define VALUE 1'b1\n")
+    proposal = contracts.make_repair_proposal(
+        report_id=report_id, candidate_id=CANDIDATE_ID,
+        source_revision=revision,
+        source_input_digest=contracts.compute_input_digest(source_digests),
+        gate_stage="verilator_lint",
+        action={"type": "patch", "diff": diff, "allowed_paths": ["rtl/defs.svh"]})
+    proposal_path = tmp_path / "proposal.json"
+    proposal_path.write_text(json.dumps(proposal.raw))
+    return root, report_path, state, scratch, proposal_path
+
+
+@_verilator_unavailable
+def test_patch_validate_result_full_flow(tmp_path, capsys):
+    """propose -> validate -> result: a real Verilator fix that passes."""
+    root, report, state, scratch, proposal = _make_verilator_case(tmp_path)
+    # 1. propose stores the canonical proposal.
+    code, resp = _call_with_scratch(
+        root, report, state, scratch, proposal, "propose", capsys)
+    assert code == 0 and resp["status"] == "accepted"
+    digest = resp["proposal_digest"]
+    # 2. validate executes the bounded revalidation.
+    code, resp = _call_with_scratch(
+        root, report, state, scratch, proposal, "validate", capsys)
+    assert code == 0 and resp["status"] == "validated"
+    assert resp["outcome"] == "validated"
+    assert "report_id" in resp
+    assert "invocation_id" in resp
+    assert "report_path" in resp
+    # 3. result reads the saved bounded result without executing.
+    code, resp = _call_with_scratch(
+        root, report, state, scratch, proposal, "result", capsys)
+    assert code == 0 and resp["status"] == "validated"
+    assert resp["outcome"] == "validated"
+    # Verify the saved report exists and matches.
+    report_path = Path(resp["report_path"])
+    assert report_path.is_file()
+    saved = json.loads(report_path.read_text())
+    assert saved["report_id"] == resp["report_id"]
+
+
+@_verilator_unavailable
+def test_repeated_validate_no_rerun(tmp_path, capsys):
+    """Second validate returns the saved result, never reruns."""
+    root, report, state, scratch, proposal = _make_verilator_case(tmp_path)
+    _call_with_scratch(root, report, state, scratch, proposal, "propose", capsys)
+    code1, resp1 = _call_with_scratch(
+        root, report, state, scratch, proposal, "validate", capsys)
+    assert code1 == 0 and resp1["status"] == "validated"
+    report_id_1 = resp1["report_id"]
+    invocation_id_1 = resp1["invocation_id"]
+    report_path_1 = resp1["report_path"]
+    # Second validate returns the saved result.
+    code2, resp2 = _call_with_scratch(
+        root, report, state, scratch, proposal, "validate", capsys)
+    assert code2 == 0 and resp2["status"] == "validated"
+    assert resp2["report_id"] == report_id_1
+    assert resp2["invocation_id"] == invocation_id_1
+    assert resp2["report_path"] == report_path_1
+    # result also returns the saved result.
+    code3, resp3 = _call_with_scratch(
+        root, report, state, scratch, proposal, "result", capsys)
+    assert code3 == 0 and resp3["status"] == "validated"
+    assert resp3["report_id"] == report_id_1
+
+
+@_verilator_unavailable
+def test_patch_validate_bad_fix(tmp_path, capsys):
+    """A bad patch that still fails Verilator returns rejected."""
+    root, report, state, scratch, proposal = _make_verilator_case(tmp_path)
+    # Create a bad diff that does NOT fix the include.
+    bad_diff = ("diff --git a/rtl/defs.svh b/rtl/defs.svh\n"
+                "new file mode 100644\n--- /dev/null\n+++ b/rtl/defs.svh\n"
+                "@@ -0,0 +1 @@\n+" + "`define VALUE missing_symbol\n")
+    bad_proposal = contracts.make_repair_proposal(
+        report_id=report.read_text().split('"report_id": "')[1].split('"')[0],
+        candidate_id=CANDIDATE_ID,
+        source_revision=_git("rev-parse", "HEAD", cwd=root),
+        source_input_digest=contracts.compute_input_digest(
+            {"rtl/top.sv": hashlib.sha256(
+                (root / "rtl/top.sv").read_bytes()).hexdigest()}),
+        gate_stage="verilator_lint",
+        action={"type": "patch", "diff": bad_diff,
+                "allowed_paths": ["rtl/defs.svh"]})
+    bad_path = tmp_path / "bad_proposal.json"
+    bad_path.write_text(json.dumps(bad_proposal.raw))
+    _call_with_scratch(root, report, state, scratch, bad_path, "propose", capsys)
+    code, resp = _call_with_scratch(
+        root, report, state, scratch, bad_path, "validate", capsys)
+    assert code == 0 and resp["status"] == "validated"
+    assert resp["outcome"] == "rejected"
+
+
+@_verilator_unavailable
+def test_in_source_state_rejected(tmp_path, capsys):
+    """state_dir inside source_root must be rejected before any write."""
+    root, report, state, scratch, proposal = _make_verilator_case(tmp_path)
+    nested = root / "state"
+    nested.mkdir()
+    code, resp = _call_with_scratch(
+        root, report, nested, scratch, proposal, "propose", capsys)
+    assert code == 2 and resp["status"] == "input_error"
+    assert list(nested.iterdir()) == []
+
+
+@_verilator_unavailable
+def test_in_source_scratch_rejected(tmp_path, capsys):
+    """scratch_root inside source_root must be rejected."""
+    root, report, state, scratch, proposal = _make_verilator_case(tmp_path)
+    nested = root / "scratch"
+    nested.mkdir()
+    code, resp = _call_with_scratch(
+        root, report, state, nested, proposal, "validate", capsys)
+    assert code == 2 and resp["status"] == "input_error"
+
+
+@_verilator_unavailable
+def test_scratch_inside_state_rejected(tmp_path, capsys):
+    """scratch_root inside state_dir must be rejected."""
+    root, report, state, scratch, proposal = _make_verilator_case(tmp_path)
+    nested = state / "scratch"
+    nested.mkdir()
+    code, resp = _call_with_scratch(
+        root, report, state, nested, proposal, "validate", capsys)
+    assert code == 2 and resp["status"] == "input_error"
+
+
+@_verilator_unavailable
+def test_result_pending_before_validate(tmp_path, capsys):
+    """result returns pending if proposal submitted but validate never called."""
+    root, report, state, scratch, proposal = _make_verilator_case(tmp_path)
+    _call_with_scratch(root, report, state, scratch, proposal, "propose", capsys)
+    code, resp = _call_with_scratch(
+        root, report, state, scratch, proposal, "result", capsys)
+    assert code == 0 and resp["status"] == "pending"
+
+
+@_verilator_unavailable
+def test_result_unsubmitted_digest(tmp_path, capsys):
+    """result rejects an arbitrary proposal digest not submitted to state_dir."""
+    root, report, state, scratch, _ = _make_verilator_case(tmp_path)
+    fake_digest = hashlib.sha256(b"fake").hexdigest()
+    fake_proposal = tmp_path / "fake.json"
+    fake_proposal.write_text(json.dumps({
+        "kind": "repair-proposal", "schema_version": "1.0.0",
+        "report_id": report.read_text().split('"report_id": "')[1].split('"')[0],
+        "candidate_id": CANDIDATE_ID,
+        "source_revision": _git("rev-parse", "HEAD", cwd=root),
+        "input_digests": {"source_input": "d" * 64},
+        "gate": {"stage": "lint"},
+        "action": {"type": "patch", "diff": "", "allowed_paths": []},
+    }))
+    code, resp = _call_with_scratch(
+        root, report, state, scratch, fake_proposal, "result", capsys)
+    assert code == 2 and resp["status"] == "input_error"
