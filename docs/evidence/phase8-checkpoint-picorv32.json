@@ -1,0 +1,67 @@
+{
+  "checkpoint": "Phase 8F.3 pinned SV selection",
+  "source_profile": "Exact pinned picorv32.v bytes copied into a disposable one-file local checkout; no FuseSoC manifest or additional source was selected",
+  "source_repository": "RV-Bench/cores/picorv32",
+  "source_revision": "87c89acc18994c8cf9a2311e871818e87d304568",
+  "source_file": "picorv32.v",
+  "source_sha256": "0836050971b3c6cdd28ac3b1e5719a67fb645161912bef1e472e63995ceb0622",
+  "tool_versions": {
+    "verilator": "Verilator 5.054 2026-11-01 rev v5.054",
+    "ghdl": "GHDL 6.0.0 (tarball) [Dunoon edition]"
+  },
+  "family": "picorv32",
+  "top_module": "picorv32",
+  "selected_values": {
+    "ENABLE_COUNTERS": 1
+  },
+  "status": "validated",
+  "jobs_used": 1,
+  "report_id": "08579f26f46299a8c3ab75aa09642c126f8f28c3dc4c245d0eabc755e5a9dc3d",
+  "variant_id": "cd6756c42899755bc8f63dc78b0d35963c7859bc4c1ce035b28e4fdfa3c924bc",
+  "invocation_ids": [
+    "b5cc0064971db34ed1c520171784f65558df654ed70b92d5c1ddd49c49695934"
+  ],
+  "effective_argv": [
+    [
+      "verilator",
+      "--lint-only",
+      "-Wall",
+      "-Wno-fatal",
+      "--no-timing",
+      "-Wno-PROCASSWIRE",
+      "--relative-includes",
+      "-DEN_EXCEPT",
+      "-DEN_RVZICSR",
+      "--language",
+      "1800-2023",
+      "--sv",
+      "--top-module",
+      "picorv32",
+      "-Wno-lint",
+      "-Wno-fatal",
+      "-Wno-style",
+      "-Wno-UNOPTFLAT",
+      "-Wno-UNDRIVEN",
+      "-Wno-UNUSED",
+      "-Wno-TIMESCALEMOD",
+      "-Wno-PROTECTED",
+      "-Wno-MODDUP",
+      "-Wno-REDEFMACRO",
+      "-Wno-BLKANDNBLK",
+      "-Wno-SYMRSVDWORD",
+      "-Wno-STMTDLY",
+      "-Wno-SELRANGE",
+      "-GENABLE_COUNTERS=1",
+      "picorv32.v"
+    ]
+  ],
+  "report_sha256": "ec6a4640a034824c0c56bf5cfa804d57fb9fb3b7e2124a1dffb8774b8dc58395",
+  "neutral_sha256": "8fbfe75a8274329ac16313032098a2d2a2ee56e8e11aca6eecaeb832ace883bc",
+  "neutral_selected_values": {
+    "ENABLE_COUNTERS": 1
+  },
+  "limitations": [
+    "The full RV-Bench checkout separately triggered a FuseSoC preparation failure; this checkpoint validates the exact pinned one-file RTL profile only.",
+    "Verilator lint establishes compilation input and outcome, not behavior."
+  ]
+}
