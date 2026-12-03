@@ -201,7 +201,8 @@ def publish_variant(config_path: str | Path, source: str, choice: Mapping[str, A
                     flat: dict[str, Any], *, validated: bool, ambiguous: bool = False,
                     source_revision: str | None = None,
                     vhdl: dict[str, Any] | None = None,
-                    tool_options: dict[str, Any] | None = None) -> VariantPublication:
+                    tool_options: dict[str, Any] | None = None,
+                    identity: str | None = None) -> VariantPublication:
     """Atomically publish one validated neutral v1 document at its own path.
 
     A failed/ambiguous sibling raises before any filesystem mutation. Existing
@@ -211,6 +212,11 @@ def publish_variant(config_path: str | Path, source: str, choice: Mapping[str, A
         raise ValueError("variant publication requires one unambiguous validated candidate")
     repo = repository_key(source)
     ident = variant_id(choice)
+    if identity is not None:
+        if (not isinstance(identity, str) or len(identity) != 64
+                or any(character not in "0123456789abcdef" for character in identity)):
+            raise ValueError("identity must be a lowercase SHA-256 hex digest")
+        ident = identity
     key = f"{repo}-{ident[:16]}"
     document = project_neutral_core(flat, config_key=key,
                                     family=choice.get("family"),

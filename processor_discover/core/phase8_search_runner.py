@@ -68,6 +68,7 @@ def run_coordinate_search(
     execute: Callable[[Mapping[str, Scalar], float], ExecutionResult],
     incompatible_combinations: Sequence[IncompatibleCombination] = (),
     clock: Callable[[], float] = monotonic,
+    preflight: Callable[..., SeedPreflight] = preflight_seed,
 ) -> SearchRun:
     """Run seed and ordered one-coordinate proposals within both budgets.
 
@@ -90,7 +91,7 @@ def run_coordinate_search(
             request.seed.preset_id, request.seed.selected_values, request.seed.evidence_ref)}
     else:
         seed_args = {}
-    seed = preflight_seed(domains, family=request.family, catalog=request.catalog,
+    seed = preflight(domains, family=request.family, catalog=request.catalog,
                           original_top=request.top_module,
                           incompatible_combinations=incompatible_combinations, **seed_args)
     if seed.status != "ready":
@@ -119,7 +120,7 @@ def run_coordinate_search(
 
         values = dict(choice.selected_values)
         ident = _identity(request, values)
-        checked = preflight_seed(
+        checked = preflight(
             domains, family=request.family, catalog=request.catalog,
             original_top=request.top_module, explicit_selected_values=values,
             incompatible_combinations=incompatible_combinations)

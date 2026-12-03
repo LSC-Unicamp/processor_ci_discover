@@ -15,8 +15,13 @@ from .config_generator import (
 from .output import save_discovery_report
 from .file_manager import extract_modules
 from .phase7_variants import publish_variant, select_variant_candidate, variant_id
+from .phase7_catalog_parameters import adapt_ledger
+from .phase8_bindings import classify_unbound
+from .phase8_domain import DomainEvidence
 from .phase8_search_request import parse_search_request
-from .phase8_search_runner import ExecutionResult, run_coordinate_search
+from .phase8_search_runner import ExecutionResult, run_coordinate_search, _identity
+from .phase8_seed_preflight import SeedBlock, SeedPreflight, preflight_seed
+from .phase8_stage_defines import project_stage_defines
 from .phase8_sv_domains import infer_sv_domain_evidence
 from .phase8_vhdl_domains import build_vhdl_domain_proposals
 
@@ -88,26 +93,125 @@ def run_local_hdl_search(args: Any, raw: dict) -> tuple[int, dict]:
     if not args.local_repo:
         raise SearchInputError("search requires --local-repo")
     catalog_rows = {row["name"]: row for row in request.catalog["parameters"]}
+    if len(catalog_rows) != len(request.catalog["parameters"]):
+        raise SearchInputError("duplicate catalog parameter name")
+    stage_names = tuple(name for name in request.parameter_names
+                        if catalog_rows[name].get("application", {}).get("kind") == "stage_define")
+    hdl_names = tuple(name for name in request.parameter_names if name not in stage_names)
     if any(catalog_rows[name].get("application", {}).get("kind") not in
-           {"verilog_top_param", "vhdl_generic"} for name in request.parameter_names):
-        raise SearchBlockedError("stage-define and generator-backed search awaits reviewed binding integration")
-    top_file, domains = _source_domains(Path(args.local_repo), request, args.max_variants)
+           {"verilog_top_param", "vhdl_generic", "stage_define"}
+           for name in request.parameter_names):
+        raise SearchBlockedError("requested binding is unsupported by local HDL search")
+    reviewed = None
+    if stage_names:
+        if args.define_mode != "strict":
+            raise SearchInputError("stage macro search requires strict define mode")
+        ledger = adapt_ledger()
+        reviewed = {row.name: row for row in classify_unbound(ledger).rows
+                    if row.family == request.family}
+        declarations = {row.parameter: row for row in ledger.parameters
+                        if row.family == request.family}
+        for name in stage_names:
+            row, declaration = reviewed.get(name), declarations.get(name)
+            caller = catalog_rows[name]
+            if (row is None or declaration is None or row.status != "searchable"
+                    or row.input_class != "stage_macro"
+                    or caller.get("id") != row.catalog_id
+                    or caller.get("type") != declaration.catalog_type
+                    or caller.get("application") != row.binding
+                    or set(caller) - {"id", "name", "type", "application"}):
+                raise SearchInputError(f"unapproved or mismatched stage macro binding: {name}")
+        # The reviewed projector checks exact IDs, scalar types and targets.
+        project_stage_defines(family=request.family,
+                              selected_values={name: False if declarations[name].catalog_type == "bool" else 0
+                                               for name in stage_names},
+                              catalog_parameters=ledger.parameters,
+                              binding_rows=tuple(reviewed.values()))
+    from dataclasses import replace
+    top_file, hdl_domains = _source_domains(
+        Path(args.local_repo), replace(request, parameter_names=hdl_names), args.max_variants)
+    stage_domains = tuple(DomainEvidence(
+        request.family, name, declarations[name].catalog_type, "unknown", "searchable",
+        tuple(ref for ref in reviewed[name].evidence_refs if ref),
+        candidates=(False, True) if declarations[name].catalog_type == "bool" else (),
+        catalog_id=reviewed[name].catalog_id, binding=reviewed[name].binding)
+        for name in stage_names)
+    domain_by_name = {domain.name: domain for domain in (*hdl_domains, *stage_domains)}
+    domains = tuple(domain_by_name[name] for name in request.parameter_names)
+    neutral_catalog = {**request.catalog, "parameters": [row for row in request.catalog["parameters"]
+                                                     if row["name"] not in stage_names]}
+
+    def stage_preflight(all_domains, *, family, catalog, original_top,
+                        explicit_selected_values=None, reviewed_preset=None,
+                        incompatible_combinations=()):
+        if explicit_selected_values is None and reviewed_preset is None:
+            return SeedPreflight("blocked", None, {}, blocked=SeedBlock(
+                "missing_seed", "stage macro needs an explicit typed seed or reviewed preset", stage_names))
+        supplied = (explicit_selected_values if explicit_selected_values is not None
+                    else reviewed_preset.selected_values)
+        if any(name not in supplied for name in stage_names):
+            return SeedPreflight("blocked", None, {}, blocked=SeedBlock(
+                "missing_seed", "stage macro is absent from the authored seed", stage_names))
+        try:
+            project_stage_defines(family=family,
+                                  selected_values={name: supplied[name] for name in stage_names},
+                                  catalog_parameters=ledger.parameters,
+                                  binding_rows=tuple(reviewed.values()))
+        except ValueError as exc:
+            return SeedPreflight("blocked", None, {}, blocked=SeedBlock(
+                "invalid_stage_define", str(exc), stage_names))
+        hdl_values = {name: value for name, value in supplied.items() if name not in stage_names}
+        source_provenance = {}
+        if any(name not in hdl_values for name in hdl_names):
+            source_seed = preflight_seed(hdl_domains, family=family, catalog=neutral_catalog,
+                                         original_top=original_top,
+                                         incompatible_combinations=incompatible_combinations)
+            if source_seed.status != "ready":
+                return source_seed
+            source_provenance = source_seed.provenance
+            hdl_values = {**source_seed.selected_values, **hdl_values}
+        if hdl_values:
+            hdl_seed = preflight_seed(hdl_domains, family=family, catalog=neutral_catalog,
+                                      original_top=original_top,
+                                      explicit_selected_values=hdl_values,
+                                      incompatible_combinations=incompatible_combinations)
+        else:
+            hdl_seed = SeedPreflight("ready", {}, {}, "source_declared")
+        if hdl_seed.status != "ready":
+            return hdl_seed
+        values = {**hdl_seed.selected_values, **{name: supplied[name] for name in stage_names}}
+        origin = "explicit" if explicit_selected_values is not None else "reviewed_preset"
+        ref = "explicit_request" if explicit_selected_values is not None else reviewed_preset.evidence_ref
+        return SeedPreflight("ready", values,
+                             {**hdl_seed.provenance,
+                              **{name: source_provenance[name] for name in source_provenance
+                                 if name not in supplied},
+                              **{name: ref for name in stage_names}}, origin)
     # The selected source is part of the execution identity even if the caller
     # omitted top_file after an unambiguous resolution.
-    from dataclasses import replace
     request = replace(request, top_file=top_file)
     output_root = Path(args.config_path).resolve()
     entries: dict[str, dict] = {}
     reports: dict[str, tuple[RunContext, Any]] = {}
     pending: dict[str, tuple[dict, dict, Any, Any]] = {}
 
+    def split_values(values):
+        stage_values = {name: values[name] for name in stage_names}
+        neutral_values = {name: value for name, value in values.items() if name not in stage_names}
+        tokens = (project_stage_defines(family=request.family, selected_values=stage_values,
+                                        catalog_parameters=ledger.parameters,
+                                        binding_rows=tuple(reviewed.values())).explicit_defines
+                  if stage_names else ())
+        return neutral_values, stage_values, tokens
+
     def execute(values, remaining):
-        choice = {"family": request.family, "catalog": request.catalog,
+        neutral_values, stage_values, tokens = split_values(values)
+        choice = {"family": request.family, "catalog": neutral_catalog,
                   "top_module": request.top_module, "top_file": top_file,
-                  "selected_values": dict(values)}
+                  "selected_values": neutral_values}
         if request.dependency_target:
             choice["dependency_target"] = request.dependency_target
-        ident = variant_id(choice)
+        ident = _identity(request, values, tokens) if stage_names else variant_id(choice)
         staging = output_root / "discovery" / "variants" / ident
         context = RunContext(repo_root=Path("."), max_candidates=args.max_candidates,
                              run_timeout=remaining)
@@ -120,8 +224,9 @@ def run_local_hdl_search(args: Any, raw: dict) -> tuple[int, dict]:
                 dependency_target=request.dependency_target,
                 max_candidates=args.max_candidates, run_timeout=remaining,
                 define_mode=args.define_mode, explicit_defines=args.define,
-                selected_values=dict(values), selection_family=request.family,
-                selection_catalog=request.catalog,
+                selected_values=neutral_values, selection_family=request.family,
+                selection_catalog=neutral_catalog,
+                stage_define_values=stage_values if stage_names else None,
             )
         report = context.report_data
         invocation_ids = tuple(dict.fromkeys(
@@ -149,19 +254,22 @@ def run_local_hdl_search(args: Any, raw: dict) -> tuple[int, dict]:
         reports[ident] = (context, context.cache.get("phase8_report_object"))
         failure = next((str(error) for candidate in (report or {}).get("candidates", [])
                         for error in candidate.get("errors", []) if error), None)
-        return ExecutionResult(entry["status"], invocation_ids,
+        return ExecutionResult(entry["status"], invocation_ids, tokens,
                                reason=None if entry["status"] == "validated" else
                                failure or "HDL validation failed")
 
     result = run_coordinate_search(request, domains, max_attempts=args.max_variants,
-                                   total_runtime_seconds=args.run_timeout, execute=execute)
+                                   total_runtime_seconds=args.run_timeout, execute=execute,
+                                   **({"preflight": stage_preflight} if stage_names else {}))
     attempts = [attempt.to_dict() for attempt in result.attempts]
-    untried = [{"variant_id": variant_id({"family": request.family,
+    untried = [{"variant_id": (_identity(request, choice.selected_values,
+                                          split_values(choice.selected_values)[2])
+                               if stage_names else variant_id({"family": request.family,
                                            "top_module": request.top_module,
                                            "top_file": top_file,
                                            **({"dependency_target": request.dependency_target}
                                               if request.dependency_target else {}),
-                                           "selected_values": dict(choice.selected_values)}),
+                                           "selected_values": dict(choice.selected_values)})),
                 "selected_values": dict(choice.selected_values), "status": "untried",
                 "reason": choice.reason, "config_path": None, "report_path": None}
                for choice in result.budgeted_out if choice.selected_values is not None]
@@ -192,7 +300,8 @@ def run_local_hdl_search(args: Any, raw: dict) -> tuple[int, dict]:
                 output_root, args.processor_url, choice, flat, validated=True,
                 source_revision=revision if revision and revision != "unavailable" else None,
                 vhdl=_validated_vhdl_libraries(selected, str(context.repo_root)),
-                tool_options=_validated_tool_options(selected))
+                tool_options=_validated_tool_options(selected),
+                identity=attempt.variant_id if stage_names else None)
             entries[attempt.variant_id]["config_path"] = str(publication.path)
             entries[attempt.variant_id]["report_path"] = saved_path
     rows = []
