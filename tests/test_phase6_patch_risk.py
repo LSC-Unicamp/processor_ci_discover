@@ -32,6 +32,7 @@ def _make_diff(path: str, added: list[str], removed: list[str] | None = None) ->
     lines = [f"diff --git a/{path} b/{path}"]
     lines.append(f"--- a/{path}")
     lines.append(f"+++ b/{path}")
+    lines.append(f"@@ -1,{len(removed)} +1,{len(added)} @@")
     for line in removed:
         lines.append(f"-{line}")
     for line in added:
@@ -739,6 +740,18 @@ def test_no_hunk_no_changed_lines_rejected():
     report = _make_report(["Makefile"])
     with pytest.raises(ValueError, match="no @@ hunk or changed lines"):
         classify_patch_risk(diff, _allowed(["Makefile"]), report)
+
+
+def test_changed_lines_without_hunk_rejected():
+    diff = "diff --git a/Makefile b/Makefile\n--- a/Makefile\n+++ b/Makefile\n-old\n+new\n"
+    with pytest.raises(ValueError, match="diff metadata"):
+        classify_patch_risk(diff, {"Makefile"}, _make_report(["Makefile"]))
+
+
+def test_malformed_hunk_header_rejected():
+    diff = "diff --git a/Makefile b/Makefile\n--- a/Makefile\n+++ b/Makefile\n@@ nonsense @@\n-old\n+new\n"
+    with pytest.raises(ValueError, match="hunk header"):
+        classify_patch_risk(diff, {"Makefile"}, _make_report(["Makefile"]))
 
 
 def test_path_traversal_rejected():

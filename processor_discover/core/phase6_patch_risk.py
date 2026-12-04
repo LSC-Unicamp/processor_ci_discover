@@ -296,6 +296,7 @@ def _extract_changed_lines_by_path(diff: str) -> dict[str, list[str]]:
     result: dict[str, list[str]] = {}
     current_path: str | None = None
     stage: str = "start"
+    hunk_header = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@(?: .*)?$")
 
     for line in lines:
         content = line.rstrip("\r\n")
@@ -315,20 +316,20 @@ def _extract_changed_lines_by_path(diff: str) -> dict[str, list[str]]:
             if content in ("new file mode 100644", "deleted file mode 100644"):
                 continue
             if content.startswith("--- ") or content.startswith("+++ "):
-                stage = "hunk"
                 continue
             if content.startswith("@@ "):
+                if not hunk_header.fullmatch(content):
+                    raise ValueError("malformed diff hunk header")
                 stage = "hunk"
                 continue
-            continue
+            raise ValueError("malformed diff metadata")
 
         if stage == "hunk":
             if content.startswith("@@ "):
+                if not hunk_header.fullmatch(content):
+                    raise ValueError("malformed diff hunk header")
                 continue
             if content.startswith((" ", "+", "-")):
-                # Skip file-header lines that start with +++
-                if content.startswith("+++ "):
-                    continue
                 if content.startswith("+"):
                     result.setdefault(current_path, []).append(content[1:])
                 elif content.startswith("-"):
@@ -341,7 +342,7 @@ def _extract_changed_lines_by_path(diff: str) -> dict[str, list[str]]:
                 continue
             if content == "":
                 continue
-            break
+            raise ValueError("malformed diff hunk")
 
     return result
 
