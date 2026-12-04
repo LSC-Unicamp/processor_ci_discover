@@ -145,7 +145,8 @@ class ToolCompatibilityResult:
     status_counts : dict[str, int]
         Count of rows per disposition value.
     blocked_rows : list[ToolCompatibilityRow]
-        Rows whose disposition is ``"missing"`` or ``"mismatched"``.
+        Rows whose disposition is ``"missing"``, ``"mismatched"``,
+        ``"conflict"``, or ``"unsupported"``.
     input_requirement_count : int
         Number of requirements in the input.
     input_report_invocation_id : str | None
@@ -196,7 +197,7 @@ def _compute_overall_status(
     """Derive the compact overall status from per-row disposition counts."""
     total = sum(status_counts.values())
     if total == 0:
-        return "matched"
+        return "unknown"
     if status_counts.get("matched", 0) > 0 and total == status_counts["matched"]:
         return "matched"
     if status_counts.get("missing", 0) > 0 or status_counts.get("mismatched", 0) > 0:
@@ -210,81 +211,39 @@ def _compute_overall_status(
 
 def _detect_conflicts(
     requirements: Sequence[object],
-) -> set[tuple[str, str]]:
-    """Return set of (tool_name, version_constraint) pairs that appear
-    more than once — i.e. distinct precise requirements for the same tool.
+) -> set[str]:
+    """Return set of tool names that have more than one distinct precise
+    version across the requirements.
 
-    Returns a set of (tool_name, version_constraint) tuples where the
-    *version_constraint* is the same value but the provenance differs
-    (different source_path or invocation_id).
+    A conflict exists when a single tool is required with two or more
+    different version strings (e.g. sbt 1.6.0 AND sbt 1.9.6).  The set
+    contains tool_name strings; callers mark *all* rows for a conflicting
+    tool as conflict.
     """
-    from dataclasses import fields as _fields
-
-    # Group by tool_name, then find distinct provenance groups with the
-    # same version_constraint.
     from collections import defaultdict
-    tool_groups: dict[str, list] = defaultdict(list)
+    tool_versions: dict[str, set[str]] = defaultdict(set)
     for req in requirements:
-        if hasattr(req, "tool_name"):
-            tool_groups[req.tool_name].append(req)
+        if hasattr(req, "tool_name") and hasattr(req, "version_constraint"):
+            ver = req.version_constraint
+            if ver is not None:
+                tool_versions[req.tool_name].add(ver)
 
-    conflict_keys: set[tuple[str, str]] = set()
-    for tool_name, reqs in tool_groups.items():
-        # Group by version_constraint
-        ver_groups: dict[Optional[str], list] = defaultdict(list)
-        for r in reqs:
-            ver_groups[r.version_constraint].append(r)
-        for ver, group in ver_groups.items():
-            if ver is not None and len(group) > 1:
-                # Distinct provenance with the same precise version
-                conflict_keys.add((tool_name, ver))
-    return conflict_keys
+    return {
+        tool_name
+        for tool_name, versions in tool_versions.items()
+        if len(versions) > 1
+    }
 
 
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 
-def _disposition_for_row(
-    row: ToolCompatibilityRow,
-    conflict_keys: set[tuple[str, str]],
-) -> str:
-    """Compute the disposition for a single row."""
-    # Unsupported takes priority
-    if row.version_constraint is None and row.source_path == "" and row.invocation_id is not None:
-        # Check if the original requirement was marked unsupported
-        pass  # We'll check via the reason field from the extractor
-
-    tool_key = (row.tool_name, row.version_constraint) if row.version_constraint else (row.tool_name, None)
-
-    # Check for conflict
-    if tool_key in conflict_keys:
-        return "conflict"
-
-    # Check if the original requirement was unsupported
-    # (We detect this by checking if the reason contains "unsupported"
-    #  or if the version_constraint is None and source is oversized)
-    if row.version_constraint is None and "unsupported" in row.reason.lower():
-        return "unsupported"
-
-    # No version constraint — version_unknown
-    if row.version_constraint is None:
-        return "version_unknown"
-
-    # Has a version constraint — check installed
-    if row.installed_version is None:
-        return "missing"
-
-    if row.installed_version == row.version_constraint:
-        return "matched"
-
-    return "mismatched"
-
-
 def _disposition_for_row_v2(
     req: object,
     installed_version: Optional[str],
-    conflict_keys: set[tuple[str, str]],
+    conflict_tools: set[str],
+    tool_present: bool,
 ) -> tuple[str, str]:
     """Compute disposition and reason for a single requirement.
 
@@ -302,13 +261,13 @@ def _disposition_for_row_v2(
             _bounded_reason(f"Extractor marked {tool_name} unsupported (reason: {reason_text})"),
         )
 
-    # 2. Conflict — distinct provenance with the same precise version
-    if ver is not None and (tool_name, ver) in conflict_keys:
+    # 2. Conflict — tool has more than one distinct precise version
+    if tool_name in conflict_tools:
         return (
             "conflict",
             _bounded_reason(
-                f"Multiple distinct requirements for {tool_name} "
-                f"with version {ver} (source: {source_path})"
+                f"Multiple distinct versions for {tool_name} "
+                f"(source: {source_path or 'invocation'})"
             ),
         )
 
@@ -323,11 +282,22 @@ def _disposition_for_row_v2(
         )
 
     # 4. Has version — check installed
-    if installed_version is None:
+    if not tool_present:
+        # Key absent from installed mapping → tool is absent entirely
         return (
             "missing",
             _bounded_reason(
                 f"{tool_name} required (version {ver}) but not installed "
+                f"(source: {source_path or 'invocation'})"
+            ),
+        )
+
+    # installed_version is None when the tool is known but has no version
+    if installed_version is None:
+        return (
+            "version_unknown",
+            _bounded_reason(
+                f"{tool_name} installed but version unknown "
                 f"(source: {source_path or 'invocation'})"
             ),
         )
@@ -402,6 +372,12 @@ def propose_tool_compatibility(
     if not isinstance(requirements.requirements, list):
         raise ValueError("requirements.requirements must be a list")
 
+    if len(requirements.requirements) > _MAX_ROWS:
+        raise ValueError(
+            f"Input has {len(requirements.requirements)} requirements, "
+            f"exceeds maximum of {_MAX_ROWS}"
+        )
+
     for i, req in enumerate(requirements.requirements):
         if not isinstance(req, object):
             raise ValueError(f"requirement[{i}] is not a valid object")
@@ -424,21 +400,17 @@ def propose_tool_compatibility(
     blocked_rows: List[ToolCompatibilityRow] = []
 
     for idx, req in enumerate(requirements.requirements):
-        if idx >= _MAX_ROWS:
-            break
-
-        # Look up installed version
+        # Look up installed version — distinguish absent key from None value
         tool_name = req.tool_name
-        installed_ver = None
+        installed_ver: Optional[str] = None
+        tool_present = False
         if isinstance(installed_tools, dict):
             if tool_name in installed_tools:
+                tool_present = True
                 installed_ver = installed_tools[tool_name]
-                # If the value is None, the tool is known but has no version
-                # (still counts as "present" for missing detection)
-            # else: key not present → tool is absent
 
         disposition, reason = _disposition_for_row_v2(
-            req, installed_ver, conflict_keys
+            req, installed_ver, conflict_keys, tool_present
         )
 
         row = ToolCompatibilityRow(
@@ -457,7 +429,7 @@ def propose_tool_compatibility(
 
         status_counts[disposition] = status_counts.get(disposition, 0) + 1
 
-        if disposition in ("missing", "mismatched"):
+        if disposition in ("missing", "mismatched", "conflict", "unsupported"):
             blocked_rows.append(row)
 
     # --- Overall status ---

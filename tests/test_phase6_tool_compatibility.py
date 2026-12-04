@@ -197,15 +197,15 @@ class TestMissing:
         assert result.overall_status == "blocked"
         assert result.rows[0].disposition == "missing"
 
-    def test_none_value_means_no_version(self):
-        """installed_tools maps tool to None → known but no version."""
+    def test_none_value_means_version_unknown(self):
+        """installed_tools maps tool to None → known but no version → version_unknown."""
         reqs = ToolRequirementsResult(
             requirements=[_make_req("java", "17")]
         )
         result = propose_tool_compatibility(reqs, {"java": None})
         java_row = [r for r in result.rows if r.tool_name == "java"][0]
-        # None value means tool is known but has no version → still missing
-        assert java_row.disposition == "missing"
+        # None value means tool is known but has no version → version_unknown
+        assert java_row.disposition == "version_unknown"
 
     def test_missing_in_blocked_rows(self):
         reqs = ToolRequirementsResult(
@@ -337,35 +337,9 @@ class TestVersionUnknown:
 
 
 class TestConflict:
-    def test_sbt_source_and_invocation_conflict(self, tmp_path):
-        """build.sbt says sbt 1.6.0, invocation also says sbt 1.6.0 but
-        from a different provenance → conflict."""
-        _write_file(
-            tmp_path,
-            "build.sbt",
-            'scalaVersion := "2.13.8"\nsbt.version="1.6.0"\n',
-        )
-        invocation = {
-            "command": "sbt",
-            "argv": ["sbt", "run"],
-            "raw_log": "[info] sbt 1.6.0\n[error] compilation failed\n",
-            "exit_code": 1,
-            "outcome": "failure",
-            "invocation_id": "inv-sbt-conflict",
-        }
-        merged = propose_tool_requirements(
-            str(tmp_path),
-            [str(tmp_path / "build.sbt")],
-            [invocation],
-            report_invocation_id="report-001",
-        )
-        compat = propose_tool_compatibility(merged, {"sbt": "1.6.0"})
-        sbt_rows = [r for r in compat.rows if r.tool_name == "sbt"]
-        # Both source-based and invocation-based sbt with same version → conflict
-        assert any(r.disposition == "conflict" for r in sbt_rows)
-
-    def test_conflict_with_different_provenance_same_version(self):
-        """Two requirements with same version but different source_path."""
+    def test_same_version_not_conflict(self):
+        """Two requirements with the same version and different provenance
+        are consistent — no conflict."""
         reqs = ToolRequirementsResult(
             requirements=[
                 _make_req("sbt", "1.6.0", source_path="a/build.sbt"),
@@ -373,11 +347,12 @@ class TestConflict:
             ]
         )
         result = propose_tool_compatibility(reqs, {"sbt": "1.6.0"})
-        assert result.overall_status == "blocked"
-        assert any(r.disposition == "conflict" for r in result.rows)
+        assert result.overall_status == "matched"
+        assert all(r.disposition == "matched" for r in result.rows)
+        assert result.blocked_rows == []
 
-    def test_no_conflict_different_versions(self):
-        """Different versions → no conflict, just mismatched/unknown."""
+    def test_different_versions_is_conflict(self):
+        """Two requirements with different versions for the same tool → conflict."""
         reqs = ToolRequirementsResult(
             requirements=[
                 _make_req("sbt", "1.6.0", source_path="a/build.sbt"),
@@ -385,9 +360,22 @@ class TestConflict:
             ]
         )
         result = propose_tool_compatibility(reqs, {"sbt": "1.6.0"})
-        # Different versions: one matched, one mismatched — no conflict
-        dispositions = {r.disposition for r in result.rows}
-        assert "conflict" not in dispositions
+        assert result.overall_status == "blocked"
+        assert all(r.disposition == "conflict" for r in result.rows)
+        # Both rows are blocked
+        assert len(result.blocked_rows) == 2
+
+    def test_conflict_in_blocked_rows(self):
+        """Conflict rows appear in blocked_rows."""
+        reqs = ToolRequirementsResult(
+            requirements=[
+                _make_req("sbt", "1.6.0", source_path="a/build.sbt"),
+                _make_req("sbt", "1.9.6", source_path="b/build.sbt"),
+            ]
+        )
+        result = propose_tool_compatibility(reqs, {"sbt": "1.6.0"})
+        assert all(r.disposition == "conflict" for r in result.blocked_rows)
+        assert len(result.blocked_rows) == 2
 
 
 # ---------------------------------------------------------------------------
@@ -429,21 +417,22 @@ class TestUnsupported:
 
 class TestEmptyInput:
     def test_empty_requirements(self):
+        """Empty requirements → unknown, not matched."""
         reqs = ToolRequirementsResult(requirements=[])
         result = propose_tool_compatibility(reqs, {"sbt": "1.6.0"})
-        assert result.overall_status == "matched"
+        assert result.overall_status == "unknown"
         assert len(result.rows) == 0
         assert result.status_counts == {}
 
     def test_empty_with_none_installed(self):
         reqs = ToolRequirementsResult(requirements=[])
         result = propose_tool_compatibility(reqs, None)
-        assert result.overall_status == "matched"
+        assert result.overall_status == "unknown"
 
     def test_empty_propose_tool_requirements(self, tmp_path):
         result = analyse_source_declarations(str(tmp_path), [])
         compat = propose_tool_compatibility(result, {})
-        assert compat.overall_status == "matched"
+        assert compat.overall_status == "unknown"
 
 
 # ---------------------------------------------------------------------------
@@ -472,10 +461,11 @@ class TestValidation:
             propose_tool_compatibility(reqs, {"sbt": ">=1.0"})
 
     def test_invalid_version_none_value_allowed(self):
-        """None value in installed_tools is allowed (tool known, no version)."""
+        """None value in installed_tools is allowed (tool known, no version).
+        Empty result with no rows → unknown overall status."""
         reqs = ToolRequirementsResult(requirements=[])
         result = propose_tool_compatibility(reqs, {"sbt": None})
-        assert result.overall_status == "matched"
+        assert result.overall_status == "unknown"
 
     def test_unknown_tool_name(self):
         reqs = ToolRequirementsResult(
@@ -667,14 +657,16 @@ class TestOverallStatus:
         assert result.overall_status == "unknown"
 
     def test_conflict_is_blocked(self):
+        """Different versions for same tool → conflict → blocked."""
         reqs = ToolRequirementsResult(
             requirements=[
                 _make_req("sbt", "1.6.0", source_path="a/build.sbt"),
-                _make_req("sbt", "1.6.0", source_path="b/build.sbt"),
+                _make_req("sbt", "1.9.6", source_path="b/build.sbt"),
             ]
         )
         result = propose_tool_compatibility(reqs, {"sbt": "1.6.0"})
         assert result.overall_status == "blocked"
+        assert result.status_counts.get("conflict", 0) == 2
 
     def test_unsupported_is_blocked(self):
         reqs = ToolRequirementsResult(
@@ -803,12 +795,19 @@ class TestIntegration:
 
 
 class TestBounds:
-    def test_max_rows_enforced(self):
-        """Row count is bounded; extra requirements are silently dropped."""
-        reqs_list = [_make_req("sbt", "1.6.0", source_path=f"build{i}.sbt") for i in range(500)]
+    def test_4097_rows_raises_valueerror(self):
+        """4,097-row input raises ValueError before forming any result."""
+        reqs_list = [_make_req("sbt", "1.6.0", source_path=f"build{i}.sbt") for i in range(4097)]
+        reqs = ToolRequirementsResult(requirements=reqs_list)
+        with pytest.raises(ValueError, match="exceeds maximum"):
+            propose_tool_compatibility(reqs, {"sbt": "1.6.0"})
+
+    def test_4096_rows_succeeds(self):
+        """Exactly 4,096 rows is the maximum allowed."""
+        reqs_list = [_make_req("sbt", "1.6.0", source_path=f"build{i}.sbt") for i in range(4096)]
         reqs = ToolRequirementsResult(requirements=reqs_list)
         result = propose_tool_compatibility(reqs, {"sbt": "1.6.0"})
-        assert len(result.rows) <= 4096
+        assert len(result.rows) == 4096
 
     def test_input_requirement_count_reflects_all(self):
         reqs = ToolRequirementsResult(
