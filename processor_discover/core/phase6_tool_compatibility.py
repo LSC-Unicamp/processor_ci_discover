@@ -14,8 +14,8 @@ provenance, with status:
 * ``matched`` — exact evidenced version equals trusted installed value.
 * ``missing`` — tool absent from the installed mapping (no entry at all).
 * ``mismatched`` — exact evidenced version differs from installed value.
-* ``version_unknown`` — requirement has no evidenced precise version
-  (installed or not).
+* ``version_unknown`` — installed tool or requirement has no evidenced
+  precise version.
 * ``unsupported`` — input extractor marked unsupported.
 * ``conflict`` — two distinct precise requirements for the same tool in
   the same input.
@@ -23,7 +23,8 @@ provenance, with status:
 Overall status
 --------------
 * ``matched`` only when all rows are ``matched``.
-* ``blocked`` when any row is ``missing`` or ``mismatched``.
+* ``blocked`` when any row is ``missing``, ``mismatched``, ``conflict`` or
+  ``unsupported``.
 * ``unknown`` when no ``blocked`` rows but at least one is
   ``version_unknown``.
 
@@ -31,7 +32,7 @@ Validation
 ----------
 Canonical tool names are checked against a known set.  Row count and
 diagnostic text are bounded.  Mapping types and version format are
-validated conservatively; malformed input fails closed (empty result).
+validated conservatively; malformed input raises ``ValueError``.
 """
 
 from __future__ import annotations
@@ -42,6 +43,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from .phase6_tool_requirements import (
     MAX_DIAGNOSTIC_CHARS,
+    ToolRequirement,
     ToolRequirementsResult,
 )
 
@@ -271,23 +273,22 @@ def _disposition_for_row_v2(
             ),
         )
 
-    # 3. No version constraint — version_unknown
-    if ver is None:
+    # 3. A missing tool is blocked even when the required version is unknown.
+    if not tool_present:
         return (
-            "version_unknown",
+            "missing",
             _bounded_reason(
-                f"No precise version for {tool_name} "
+                f"{tool_name} required (version {ver or 'unknown'}) but not installed "
                 f"(source: {source_path or 'invocation'})"
             ),
         )
 
-    # 4. Has version — check installed
-    if not tool_present:
-        # Key absent from installed mapping → tool is absent entirely
+    # 4. Existing tool with no evidenced requirement version stays unknown.
+    if ver is None:
         return (
-            "missing",
+            "version_unknown",
             _bounded_reason(
-                f"{tool_name} required (version {ver}) but not installed "
+                f"No precise required version for {tool_name} "
                 f"(source: {source_path or 'invocation'})"
             ),
         )
@@ -359,10 +360,8 @@ def propose_tool_compatibility(
     # Validate mapping keys and values
     if isinstance(installed_tools, dict):
         for key, value in installed_tools.items():
-            if not isinstance(key, str):
-                raise ValueError(
-                    f"installed_tools keys must be strings, got {type(key).__name__}"
-                )
+            if not isinstance(key, str) or key not in KNOWN_TOOL_NAMES:
+                raise ValueError(f"installed_tools key {key!r} is not a canonical tool name")
             if value is not None and not _is_valid_version(value):
                 raise ValueError(
                     f"installed_tools value for '{key}' is not a valid version string: {value!r}"
@@ -379,17 +378,24 @@ def propose_tool_compatibility(
         )
 
     for i, req in enumerate(requirements.requirements):
-        if not isinstance(req, object):
-            raise ValueError(f"requirement[{i}] is not a valid object")
-        if not hasattr(req, "tool_name"):
-            raise ValueError(f"requirement[{i}] missing tool_name attribute")
-        if not isinstance(req.tool_name, str):
-            raise ValueError(f"requirement[{i}].tool_name must be a string")
+        if not isinstance(req, ToolRequirement):
+            raise ValueError(f"requirement[{i}] must be ToolRequirement evidence")
         # Validate tool_name is a known canonical name
         if req.tool_name not in KNOWN_TOOL_NAMES:
             raise ValueError(
                 f"requirement[{i}].tool_name '{req.tool_name}' is not a known canonical tool name"
             )
+        if req.status not in {"proposed", "unknown", "unsupported"}:
+            raise ValueError(f"requirement[{i}].status is not a known evidence status")
+        if req.version_constraint is not None and not _is_valid_version(req.version_constraint):
+            raise ValueError(f"requirement[{i}].version_constraint is not a literal version")
+        if req.status in {"unknown", "unsupported"} and req.version_constraint is not None:
+            raise ValueError(f"requirement[{i}] cannot have a precise version with {req.status} evidence")
+        if not isinstance(req.source_path, str) or not isinstance(req.reason, str):
+            raise ValueError(f"requirement[{i}] has malformed provenance")
+        if (req.invocation_id is not None and
+                (not isinstance(req.invocation_id, str) or not req.invocation_id)):
+            raise ValueError(f"requirement[{i}] has malformed invocation_id")
 
     # --- Detect conflicts ---
     conflict_keys = _detect_conflicts(requirements.requirements)

@@ -94,6 +94,23 @@ class TestVersionValidation:
             assert not _is_valid_version(v), f"Expected False for {v!r}"
 
 
+def test_unknown_required_version_still_blocks_when_tool_is_absent():
+    requirement = _make_req(tool_name="java", version_constraint=None, status="unknown")
+    result = propose_tool_compatibility(ToolRequirementsResult([requirement]), {})
+    assert result.overall_status == "blocked"
+    assert result.rows[0].disposition == "missing"
+
+
+@pytest.mark.parametrize("requirement", [
+    _make_req(tool_name="java", version_constraint="17", status="unknown"),
+    _make_req(tool_name="java", version_constraint=[], status="proposed"),
+    _make_req(tool_name="java", version_constraint="17", status="nonsense"),
+])
+def test_malformed_requirement_cannot_match(requirement):
+    with pytest.raises(ValueError):
+        propose_tool_compatibility(ToolRequirementsResult([requirement]), {"java": "17"})
+
+
 # ---------------------------------------------------------------------------
 # Known tool names
 # ---------------------------------------------------------------------------
@@ -322,11 +339,11 @@ class TestVersionUnknown:
         assert result.rows[0].disposition == "version_unknown"
 
     def test_version_unknown_not_blocked(self):
-        """version_unknown alone does NOT make overall blocked."""
+        """An installed tool with unknown required version stays unknown."""
         reqs = ToolRequirementsResult(
             requirements=[_make_req("scala", None)]
         )
-        result = propose_tool_compatibility(reqs, {})
+        result = propose_tool_compatibility(reqs, {"scala": "2.13.8"})
         assert result.overall_status == "unknown"
         assert result.blocked_rows == []
 
@@ -452,7 +469,7 @@ class TestValidation:
 
     def test_invalid_key_type_in_installed_tools(self):
         reqs = ToolRequirementsResult(requirements=[])
-        with pytest.raises(ValueError, match="keys must be strings"):
+        with pytest.raises(ValueError, match="not a canonical tool name"):
             propose_tool_compatibility(reqs, {123: "1.0"})
 
     def test_invalid_version_value(self):
@@ -472,6 +489,11 @@ class TestValidation:
             requirements=[_make_req("unknown_tool", "1.0")]
         )
         with pytest.raises(ValueError, match="not a known canonical tool name"):
+            propose_tool_compatibility(reqs, {})
+
+    def test_unknown_installed_tool_name(self):
+        reqs = ToolRequirementsResult(requirements=[])
+        with pytest.raises(ValueError, match="not a canonical tool name"):
             propose_tool_compatibility(reqs, {"unknown_tool": "1.0"})
 
     def test_non_string_tool_name(self):
