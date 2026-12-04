@@ -3765,15 +3765,18 @@ def generate_processor_config(
                        "missing_include_dir", "unreadable_source", "cycle_detected",
                        "ambiguous_package"}
         fatal = [item for item in source_plan.diagnostics if item.code in fatal_codes]
-        # A heuristic candidate with a missing include must fail, but an
-        # independent later top can still validate from its own closure.
-        # Explicit targets, single-file runs and all other fatal planning
-        # errors retain the pre-execution stop.
-        candidate_local_include = (
-            manifest_plan is None and len(source_plan.effective_files) > 1
-            and fatal and all(item.code == "missing_include" for item in fatal)
+        # Heuristic scanning sees alternatives and unrelated testbench sources
+        # before a top has been selected. Their package ambiguity or missing
+        # include belongs to the candidate closure, which the HDL runner checks.
+        # An authored selection and every other fatal planning error still stop.
+        candidate_local_diagnostics = (
+            manifest_plan is None
+            and run_context.cache.get("vhdl_source_contract") is None
+            and len(source_plan.effective_files) > 1
+            and fatal
+            and all(item.code in {"missing_include", "ambiguous_package"} for item in fatal)
         )
-        if fatal and not candidate_local_include:
+        if fatal and not candidate_local_diagnostics:
             _remove_stale_core_output(config_path, repo_name)
             report = build_discovery_report(
                 repo_name=repo_name, repository_url=url, candidates=[], output_json=None,

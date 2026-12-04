@@ -32,7 +32,8 @@ def _make_repo(tmp_path: Path, name: str, files: dict[str, str]) -> Path:
 
 
 def _run(tmp_path: Path, repo_name: str, files: dict[str, str],
-         dependency_target: str | None = None) -> tuple[dict, dict, Path]:
+         dependency_target: str | None = None,
+         top_module: str | None = None) -> tuple[dict, dict, Path]:
     """Run the generator and return (result, report_dict, out_path)."""
     root = _make_repo(tmp_path, repo_name, files)
     out = tmp_path / "out"
@@ -44,6 +45,7 @@ def _run(tmp_path: Path, repo_name: str, files: dict[str, str],
             str(out),
             local_repo=str(root),
             dependency_target=dependency_target,
+            top_module_override=top_module,
             max_candidates=1,
         )
     report_path = out / "discovery" / repo_name / "report.json"
@@ -156,6 +158,67 @@ def test_missing_include_diagnostic_appears_in_generator_report(tmp_path: Path):
     )
     assert result == {} and report["candidates"] == []
     assert not (out / "missing_inc.json").exists()
+
+
+def test_unrelated_missing_include_does_not_stop_heuristic_candidate(tmp_path: Path):
+    files = {
+        "rtl/core.sv": "module core(input logic clk); endmodule\n",
+        "rtl/unused.sv": '`include "absent.svh"\nmodule unused; endmodule\n',
+    }
+    result, report, _ = _run(tmp_path, "unrelated_inc", files, top_module="core")
+
+    assert "missing_include" in {d["code"] for d in report["source_plan"]["diagnostics"]}
+    assert report["candidates"], "the selected core must reach candidate validation"
+    assert report["candidates"][0]["top_module"] == "core"
+    assert report["candidates"][0]["invocations"], "candidate must execute HDL validation"
+    assert result, "the unrelated include must not invalidate the core"
+
+
+def test_alternative_package_does_not_stop_heuristic_candidate(tmp_path: Path):
+    files = {
+        "rtl/core.sv": "module core(input logic clk); endmodule\n",
+        "rtl/prim_generic.sv": "package prim_pkg; parameter int WIDTH = 32; endpackage\n",
+        "rtl/prim_xilinx.sv": "package prim_pkg; parameter int WIDTH = 32; endpackage\n",
+        "tb/consumer.sv": "import prim_pkg::*; module consumer; endmodule\n",
+    }
+    result, report, _ = _run(tmp_path, "alternative_pkg", files, top_module="core")
+
+    assert "ambiguous_package" in {d["code"] for d in report["source_plan"]["diagnostics"]}
+    assert report["candidates"], "the selected core must reach candidate validation"
+    assert report["candidates"][0]["top_module"] == "core"
+    assert report["candidates"][0]["invocations"], "candidate must execute HDL validation"
+    assert result, "unselected package alternatives must not invalidate the core"
+
+
+def test_selected_heuristic_candidate_still_checks_its_missing_include(tmp_path: Path):
+    files = {
+        "rtl/core.sv": '`include "absent.svh"\nmodule core; endmodule\n',
+        "rtl/unused.sv": "module unused; endmodule\n",
+    }
+    result, report, out = _run(tmp_path, "selected_heuristic_inc", files,
+                               top_module="core")
+
+    assert "missing_include" in {d["code"] for d in report["source_plan"]["diagnostics"]}
+    assert report["candidates"], "preflight should defer to candidate validation"
+    assert report["candidates"][0]["top_module"] == "core"
+    assert report["candidates"][0]["status"] == "failure"
+    assert report["candidates"][0]["invocations"], "the failure must have HDL evidence"
+    assert result["discovery"]["has_successful_candidate"] is False
+    assert not (out / "selected_heuristic_inc.json").exists()
+
+
+def test_selected_manifest_missing_include_stops_before_candidate(tmp_path: Path):
+    files = {
+        "Bender.yml": "package:\n  name: selected\n  authors: []\nsources:\n  - target: sim\n    files: [rtl/core.sv]\n",
+        "rtl/core.sv": '`include "absent.svh"\nmodule core; endmodule\n',
+    }
+    result, report, out = _run(tmp_path, "selected_inc", files, dependency_target="sim",
+                               top_module="core")
+
+    assert result == {}
+    assert report["candidates"] == []
+    assert report["manifest_selection"]["status"] == "invalid_source_plan"
+    assert not (out / "selected_inc.json").exists()
 
 
 # ---------------------------------------------------------------------------
