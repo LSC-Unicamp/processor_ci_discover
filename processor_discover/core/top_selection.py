@@ -131,11 +131,16 @@ def _is_fpga_path(path: str) -> bool:
         return False
 
 
-def _candidate_source_priority(path: str) -> tuple[int, str]:
+def _candidate_source_priority(path: str, repo_name: str | None = None) -> tuple[int, int, str]:
     normalized = str(path).replace("\\", "/")
     parts = {part.lower() for part in normalized.split("/")[:-1]}
     historical = {"attic", "archive", "archived", "obsolete", "tutorial", "tutorials", "testdrive"}
-    return (len(parts & historical), normalized)
+    variant = re.split(r"[-_]", (repo_name or "").lower(), maxsplit=1)
+    variant_token = variant[1] if len(variant) == 2 else ""
+    variant_match = (len(variant_token) >= 4
+                     and variant_token not in {"core", "cpu", "top", "rtl", "test", "sim"}
+                     and variant_token in os.path.splitext(os.path.basename(normalized))[0].lower())
+    return (len(parts & historical), 0 if variant_match else 1, normalized)
 
 
 def _analyze_instantiation_patterns(module_name: str, file_path: str) -> dict:
@@ -504,7 +509,7 @@ def rank_top_candidates(
              | {name for name, _ in (modules or [])})
     sorted_declarations = sorted(
         enumerate(modules or []),
-        key=lambda item: (*_candidate_source_priority(item[1][1]), item[0]),
+        key=lambda item: (*_candidate_source_priority(item[1][1], repo_name), item[0]),
     )
     declaration_order = [(order, declaration) for order, (_, declaration) in enumerate(sorted_declarations)]
     module_paths = {}

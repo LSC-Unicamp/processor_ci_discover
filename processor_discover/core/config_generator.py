@@ -2096,7 +2096,8 @@ def interactive_simulate_and_minimize(
     _pair_candidates: list[tuple[str, str]] = []
     _seen_pairs: set[tuple[str, str]] = set()
     for _name in candidates:
-        for _file in sorted(set(module_to_file.get(_name, [])), key=_candidate_source_priority):
+        for _file in sorted(set(module_to_file.get(_name, [])),
+                            key=lambda path: _candidate_source_priority(path, repo_name)):
             relative_file = os.path.relpath(_file, repo_root) if os.path.isabs(_file) else _file
             _pair = (_name, relative_file)
             if _pair not in _seen_pairs:
