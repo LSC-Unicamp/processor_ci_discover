@@ -95,6 +95,23 @@ def _project(value: dict, names: tuple[str, ...]) -> dict:
     return _visible({name: value.get(name) for name in names})
 
 
+def _reported_source_input_digest(report: dict) -> str | None:
+    """Expose the existing proposal pin without exposing the source manifest."""
+    provenance = report.get("provenance")
+    digests = provenance.get("source_digests") if isinstance(provenance, dict) else None
+    if not isinstance(digests, dict) or not digests:
+        return None
+    for path, digest in digests.items():
+        try:
+            _safe_relative(path)
+        except RepairInputError:
+            return None
+        if not isinstance(digest, str) or not _SHA.fullmatch(digest):
+            return None
+    from processor_ci_configuration_contracts import compute_input_digest
+    return compute_input_digest(digests)
+
+
 REPORT_KEYS = ("report_id", "report_schema_version", "final_status", "stop_reason",
                "source_revision", "source_pin_reusable", "core_input_digest", "repo_name")
 CANDIDATE_KEYS = ("candidate_id", "status", "top_module", "top_file", "errors",
@@ -460,6 +477,7 @@ def main(argv: list[str] | None = None) -> int:
         report = _report(Path(args.report))
         if args.operation == "report":
             _reply(_project(report, REPORT_KEYS) |
+                   {"source_input_digest": _reported_source_input_digest(report)} |
                    {"candidate_ids": _visible([c.get("candidate_id")
                                                for c in report["candidates"][:32]
                                                if isinstance(c, dict)])})

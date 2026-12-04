@@ -78,7 +78,10 @@ def _call_with_scratch(root, report, state, scratch, proposal, operation, capsys
 
 def test_reads_and_submission(case, capsys):
     *_, proposal = case
-    assert _call(case, "report", capsys)[1]["candidate_ids"] == [CANDIDATE_ID]
+    report_reply = _call(case, "report", capsys)[1]
+    assert report_reply["candidate_ids"] == [CANDIDATE_ID]
+    source_digests = json.loads(case[1].read_text())["provenance"]["source_digests"]
+    assert report_reply["source_input_digest"] == contracts.compute_input_digest(source_digests)
     assert _call(case, "candidate", capsys, "--candidate-id", CANDIDATE_ID)[1]["invocation_ids"] == [INVOCATION_ID]
     assert _call(case, "invocation", capsys, "--candidate-id", CANDIDATE_ID, "--invocation-id", INVOCATION_ID)[1]["outcome"] == "failure"
     assert "module top" in _call(case, "source", capsys, "--path", "rtl/top.sv")[1]["text"]
