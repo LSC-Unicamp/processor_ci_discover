@@ -55,7 +55,7 @@ and reuse of Phase 8 typed parameter preflight.
 - [ ] **6C.1** From a pinned VeeR repository alone, a client finds
   `configs/veer.config` and its README/Makefile usage, selects one core-specific
   recipe, and links generated RTL digests to a real HDL validation attempt.
-- [ ] **6C.2** A missing or mismatched tool version yields an evidenced
+- [x] **6C.2** A missing or mismatched tool version yields an evidenced
   requirement or blocked result without automatic installation or false success.
 - [ ] **6C.3** Unsupported parameter bindings stop before tools; supported
   choices reuse actual Phase 8 invocation and outcome evidence.
