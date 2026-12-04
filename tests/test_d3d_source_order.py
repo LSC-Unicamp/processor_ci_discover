@@ -117,6 +117,20 @@ def test_heuristic_include_uses_unique_parent_of_observed_header_dir(tmp_path: P
     assert any(d.code == "missing_include" for d in authored.diagnostics)
 
 
+def test_heuristic_include_does_not_choose_ambiguous_parent(tmp_path: Path) -> None:
+    for directory in ("x/headers", "y/headers", "x/a", "y/a", "rtl"):
+        (tmp_path / directory).mkdir(parents=True)
+    (tmp_path / "x/headers/def.v").write_text("`define WIDTH 8\n")
+    (tmp_path / "y/headers/def.v").write_text("`define WIDTH 16\n")
+    (tmp_path / "rtl/top.v").write_text(
+        '`include "headers/def.v"\nmodule top; endmodule\n'
+    )
+
+    plan = order_sources(str(tmp_path), ["rtl/top.v"], include_dirs=["x/a", "y/a"])
+    assert plan.ordered_include_dirs == ("x/a", "y/a")
+    assert any(d.code == "missing_include" for d in plan.diagnostics)
+
+
 # ---------------------------------------------------------------------------
 # Test 2 — SV and VHDL package-before-consumer order and edge evidence
 # ---------------------------------------------------------------------------
