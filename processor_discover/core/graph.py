@@ -66,24 +66,53 @@ def find_module_instances(content: str, module_list: list) -> list:
         the modules in `module_list`.
     """
     instances = []
+    known = set(module_list)
 
-    # Pattern for Verilog/SystemVerilog instances: module inst_name(...) or
-    # module #( ... ) inst_name(...)
-    verilog_instance_pattern = re.compile(
-        r"(\w+)\s*(?:#\s*\(.*?\)\s*)?\w+\s*\(.*?\)\s*;", re.DOTALL
-    )
+    # Scan identifiers once. The former DOTALL expression could backtrack
+    # across an entire large source file while looking for a terminating
+    # instance semicolon, before candidate validation had even started.
+    identifier = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*")
+    whitespace = re.compile(r"\s*")
+
+    def after_space(position: int) -> int:
+        return whitespace.match(content, position).end()
+
+    for match in identifier.finditer(content):
+        name = match.group()
+        if name not in known:
+            continue
+        position = after_space(match.end())
+        if position < len(content) and content[position] == "#":
+            position = after_space(position + 1)
+            if position >= len(content) or content[position] != "(":
+                continue
+            depth = 1
+            position += 1
+            parameter_start = position
+            while position < len(content) and depth and position - parameter_start < 65536:
+                if content[position] == ";":
+                    break
+                if content[position] == "(":
+                    depth += 1
+                elif content[position] == ")":
+                    depth -= 1
+                position += 1
+            if depth:
+                continue
+            position = after_space(position)
+        instance = identifier.match(content, position)
+        if instance is None:
+            continue
+        position = after_space(instance.end())
+        if position < len(content) and content[position] == "(":
+            instances.append(name)
 
     # Pattern for VHDL instances: component module_name is
     vhdl_instance_pattern = re.compile(r"component\s+(\w+)\s+is", re.IGNORECASE)
 
-    # Search for instances in Verilog/SystemVerilog
-    for match in verilog_instance_pattern.findall(content):
-        if match in module_list:
-            instances.append(match)
-
     # Search for instances in VHDL
     for match in vhdl_instance_pattern.findall(content):
-        if match in module_list:
+        if match in known:
             instances.append(match)
 
     return instances

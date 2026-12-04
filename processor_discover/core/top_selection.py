@@ -4,6 +4,7 @@ import os
 import re
 from typing import List
 
+from .graph import find_module_instances
 from .heuristics import (
     UTILITY_PATTERNS,
     ensure_mapping as _ensure_mapping,
@@ -50,15 +51,10 @@ def _structural_kind(name, path, known_modules, graph, inverse):
             r"\b(instr|mem|irq|csr|address|pc)\w*\b",
             entity.group(1), re.I)}) >= 2
         simulation = bool(re.search(r"\bwait\s+for\b|\bassert\b", body, re.I))
-    # Match actual instance syntax within this declaration. Graph edges alone can
-    # be attributed to the first module in a multi-declaration source file.
-    children = set()
-    for child in known_modules:
-        if child == name:
-            continue
-        pattern = r"\b" + re.escape(child) + r"\s*(?:#\s*\(.*?\)\s*)?\w+\s*\("
-        if re.search(pattern, body, re.S):
-            children.add(child)
+    # Match actual instances in this declaration with one bounded token pass.
+    # Compiling a separate DOTALL regex for every known module made large
+    # repositories spend their whole run budget in ranking alone.
+    children = set(find_module_instances(body, known_modules)) - {name}
     if not children and not match:
         children = set(graph.get(name, []))
     parents = set(inverse.get(name, []))
@@ -184,6 +180,8 @@ def _analyze_instantiation_patterns(module_name: str, file_path: str) -> dict:
         r"\b(external_mem|ext_mem|ddr|sdram)\b",
         r"\b(system_bus|main_bus|soc_bus)\b",
     ]
+    cpu_pattern = re.compile("|".join(f"(?:{pattern})" for pattern in cpu_patterns), re.I)
+    soc_pattern = re.compile("|".join(f"(?:{pattern})" for pattern in soc_patterns), re.I)
 
     instantiation_regex = r"^\s*(\w+)\s*(?:#\s*\([^)]*\))?\s*(\w+)\s*\("
 
@@ -202,15 +200,10 @@ def _analyze_instantiation_patterns(module_name: str, file_path: str) -> dict:
 
         combined_text = f"{module_type} {instance_name}"
 
-        for pattern in cpu_patterns:
-            if re.search(pattern, combined_text, re.IGNORECASE):
-                cpu_score += 1
-                break
-
-        for pattern in soc_patterns:
-            if re.search(pattern, combined_text, re.IGNORECASE):
-                soc_score += 1
-                break
+        if cpu_pattern.search(combined_text):
+            cpu_score += 1
+        if soc_pattern.search(combined_text):
+            soc_score += 1
 
     return {
         "cpu_score": cpu_score,
@@ -686,6 +679,7 @@ def rank_top_candidates(
     repo_normalized = repo_lower.replace("-", "").replace("_", "")
 
     components_by_name = {}
+    instantiation_analysis_by_file = {}
     for c in candidates:
         components = {}
         component_group = "connectivity"
@@ -1026,7 +1020,9 @@ def rank_top_candidates(
                     mod_file = mfile
                     break
             if mod_file and os.path.exists(mod_file):
-                patterns = _analyze_instantiation_patterns(c, mod_file)
+                if mod_file not in instantiation_analysis_by_file:
+                    instantiation_analysis_by_file[mod_file] = _analyze_instantiation_patterns(c, mod_file)
+                patterns = instantiation_analysis_by_file[mod_file]
                 insts = patterns.get("instantiated_modules", []) if patterns else []
                 subsys_hits = 0
                 text = " ".join(insts)
