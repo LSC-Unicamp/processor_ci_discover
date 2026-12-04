@@ -423,9 +423,8 @@ def test_out_of_scope_source_root_symlink(case, capsys, tmp_path):
 # 6A.3: FastMCP stdio client integration (when available)
 # ---------------------------------------------------------------------------
 
-_fastmcp = pytest.importorskip("fastmcp")
-
 try:
+    import fastmcp
     from fastmcp.client import Client
     from fastmcp.client.transports import StdioTransport
     _fastmcp_stdio_available = True
@@ -621,6 +620,30 @@ def test_cli_without_fastmcp_import(monkeypatch, case, capsys):
     code, resp = _call(case, "validate", capsys, "--proposal", str(proposal))
     assert code == 0
     assert resp["status"] == "valid"
+
+
+def test_cli_subprocess_when_fastmcp_import_is_blocked(case):
+    """The ordinary CLI starts and reads a report with FastMCP unavailable."""
+    root, report, state, _ = case
+    script = """
+import builtins
+import sys
+original_import = builtins.__import__
+def without_fastmcp(name, *args, **kwargs):
+    if name.split('.', 1)[0] == 'fastmcp':
+        raise ImportError('FastMCP is deliberately unavailable')
+    return original_import(name, *args, **kwargs)
+builtins.__import__ = without_fastmcp
+from processor_discover.repair_cli import main
+raise SystemExit(main(sys.argv[1:]))
+"""
+    completed = subprocess.run(
+        [sys.executable, "-c", script, "report", "--report", str(report),
+         "--source-root", str(root), "--state-dir", str(state)],
+        capture_output=True, text=True, timeout=10,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert json.loads(completed.stdout)["report_id"] == json.loads(report.read_text())["report_id"]
 
 
 def test_cli_propose_result_without_fastmcp(monkeypatch, case, capsys):

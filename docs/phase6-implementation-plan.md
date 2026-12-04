@@ -28,7 +28,7 @@ propose, validate, and result operations are fixed here before dependent work.
 
 - [x] **6A.1** Qwen and Nemotron OpenCode clients can use one proposal shape
   with no provider-specific Discover core code.
-- [ ] **6A.2** Invalid, stale, oversized, or out-of-scope proposals fail before
+- [x] **6A.2** Invalid, stale, oversized, or out-of-scope proposals fail before
   execution or publication.
 - [ ] **6A.3** Removing all RV-Bench data from the client view does not prevent
   repository-backed proposals; ordinary Discover runs without MCP installed.

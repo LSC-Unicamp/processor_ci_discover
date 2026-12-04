@@ -5,15 +5,17 @@
 This checkpoint exercises the **repository-backed proposal/read path** through the
 Discover repair assistance boundary.  It covers:
 
-- **Phase 6A.2** — Ordinary Discover use without FastMCP installed (CLI repair operations).
-- **Phase 6A.3** — Direct FastMCP stdio client integration when available.
+- **Phase 6A.2** — Invalid, stale, oversized, and out-of-scope input rejection.
+- **Phase 6A.3, partial** — Ordinary Discover CLI use without FastMCP and direct
+  repository read through FastMCP. A client-authored repository-backed recipe
+  proposal remains for the Phase 6C.1 checkpoint.
 
 It **does not** prove Qwen/Nemotron OpenCode model tool events (6A.1 / 6F.1 remain
 separate).
 
 ## What is tested
 
-### 6A.2 — Ordinary Discover CLI (no FastMCP)
+### 6A.2 — Input rejection and ordinary Discover CLI
 
 | Area | Test |
 |------|------|
@@ -29,7 +31,7 @@ separate).
 | Lifecycle | propose → validate → result cycle leaves source/config bytes unchanged |
 | VeeR pinned report | Saved report is source-only, no RV-Bench data |
 
-### 6A.3 — FastMCP stdio client
+### 6A.3 — FastMCP stdio client and repository reads
 
 | Area | Test |
 |------|------|
@@ -69,8 +71,9 @@ separate).
   When unavailable, those tests are skipped (not failed).
 - FastMCP stdio client tests require `fastmcp` installed.  When unavailable, those
   tests are skipped (not failed).
-- This checkpoint does not test the full proposal → patch → recipe → validation →
-  publication pipeline; only the repository-backed read and proposal submission path.
+- This checkpoint does not test a repository-backed preparation recipe proposal
+  from an MCP client. It covers bounded repository reads and proposal submission,
+  without claiming the complete recipe-to-publication path.
 
 ## Test file
 
