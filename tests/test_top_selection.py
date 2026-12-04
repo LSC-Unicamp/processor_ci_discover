@@ -34,6 +34,18 @@ class TopSelectionRegressionTests(unittest.TestCase):
         )
         self.assertEqual(ranked[0], "Project32")
 
+    def test_active_declaration_precedes_archived_same_name(self) -> None:
+        records = []
+        ranked, _ = rank_top_candidates(
+            {"top": []}, {"top": []}, repo_name="Project_electron",
+            modules=[("Project32", "Attic/Project32.v"),
+                     ("Project32", "rtl/Project32.v"), ("top", "boards/top.v")],
+            ranking_records=records,
+        )
+        self.assertIn("Project32", ranked)
+        project_files = [r["top_file"] for r in records if r["top_module"] == "Project32"]
+        self.assertEqual(project_files, ["rtl/Project32.v", "Attic/Project32.v"])
+
     def test_core_ranking_prefers_cpu_core_over_peripheral_wrapper(self) -> None:
         module_graph = {
             "SoC": ["CpuCore", "uart"],

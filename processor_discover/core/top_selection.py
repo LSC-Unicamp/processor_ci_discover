@@ -131,6 +131,13 @@ def _is_fpga_path(path: str) -> bool:
         return False
 
 
+def _candidate_source_priority(path: str) -> tuple[int, str]:
+    normalized = str(path).replace("\\", "/")
+    parts = {part.lower() for part in normalized.split("/")[:-1]}
+    historical = {"attic", "archive", "archived", "obsolete", "tutorial", "tutorials", "testdrive"}
+    return (len(parts & historical), normalized)
+
+
 def _analyze_instantiation_patterns(module_name: str, file_path: str) -> dict:
     """
     Analyze what types of components a module instantiates to classify it as CPU core vs SoC top.
@@ -497,7 +504,7 @@ def rank_top_candidates(
              | {name for name, _ in (modules or [])})
     sorted_declarations = sorted(
         enumerate(modules or []),
-        key=lambda item: (os.path.normpath(str(item[1][1])).replace("\\", "/"), item[0]),
+        key=lambda item: (*_candidate_source_priority(item[1][1]), item[0]),
     )
     declaration_order = [(order, declaration) for order, (_, declaration) in enumerate(sorted_declarations)]
     module_paths = {}
@@ -554,6 +561,7 @@ def rank_top_candidates(
 
     if repo_name and len(repo_name) > 2:
         repo_lower = repo_name.lower()
+        family = re.split(r"[-_]", repo_lower, maxsplit=1)[0]
         for module in valid_modules:
             module_lower = module.lower()
             # Enhanced repo matching - include exact matches regardless of parent count
@@ -561,6 +569,9 @@ def rank_top_candidates(
                 repo_lower == module_lower
                 or repo_lower in module_lower
                 or module_lower in repo_lower
+                or (len(family) >= 5
+                    and family not in {"riscv", "processor", "core", "cpu"}
+                    and family in module_lower.replace("_", ""))
             ):
                 repo_name_matches.append(module)
 
