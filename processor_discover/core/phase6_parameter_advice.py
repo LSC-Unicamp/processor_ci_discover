@@ -115,12 +115,18 @@ def parameter_advice(
     param_search = saved.get("parameter_search")
     if param_search is None:
         raise ValueError("saved report lacks parameter_search")
+    if not isinstance(param_search, Mapping):
+        raise ValueError("parameter_search must be a mapping")
 
     attempt = param_search.get("attempt")
     if attempt is None:
         raise ValueError("parameter_search lacks attempt")
+    if not isinstance(attempt, Mapping):
+        raise ValueError("attempt must be a mapping")
 
     report_values = attempt.get("selected_values", {})
+    if not isinstance(report_values, Mapping):
+        raise ValueError("selected_values must be a mapping")
     if dict(report_values) != dict(preflight.selected_values):
         raise ValueError(
             f"selected_values mismatch: report has {dict(report_values)!r}, "
@@ -134,23 +140,51 @@ def parameter_advice(
     if not attempt_invocation_ids:
         raise ValueError("invocation_ids must not be empty for a saved attempt")
 
-    candidate_invocation_ids: set[str] = set()
-    for candidate in saved.get("candidates") or []:
-        for invocation in candidate.get("invocations") or []:
+    candidates = saved.get("candidates")
+    if not isinstance(candidates, (list, tuple)):
+        raise ValueError("candidates must be a sequence")
+
+    successful_candidate = saved.get("successful_candidate")
+    if successful_candidate is None:
+        raise ValueError("saved report lacks successful_candidate")
+    if not isinstance(successful_candidate, Mapping):
+        raise ValueError("successful_candidate must be a mapping")
+
+    successful_candidate_id = successful_candidate.get("candidate_id")
+    if not isinstance(successful_candidate_id, str) or not successful_candidate_id:
+        raise ValueError("successful_candidate must have a candidate_id")
+
+    # Build a lookup of invocation outcome/exit_code keyed by invocation_id
+    # within the successful candidate only.
+    successful_invocations: dict[str, dict[str, Any]] = {}
+    for invocation in successful_candidate.get("invocations") or []:
+        if isinstance(invocation, Mapping):
             inv_id = invocation.get("invocation_id")
             if isinstance(inv_id, str) and inv_id:
-                candidate_invocation_ids.add(inv_id)
-
-    for inv_id in attempt_invocation_ids:
-        if inv_id not in candidate_invocation_ids:
-            raise ValueError(
-                f"invocation_id {inv_id!r} not found in report candidates"
-            )
+                successful_invocations[inv_id] = invocation
 
     outcome = attempt.get("outcome", "")
     final_status = saved.get("final_status", "")
 
     if outcome == "validated" and final_status == "success" and attempt_invocation_ids:
+        # Validate: every referenced invocation must appear in the successful
+        # candidate with outcome=success and exit_code=0.
+        for inv_id in attempt_invocation_ids:
+            actual = successful_invocations.get(inv_id)
+            if actual is None:
+                raise ValueError(
+                    f"invocation_id {inv_id!r} not found in successful_candidate invocations"
+                )
+            if actual.get("outcome") != "success":
+                raise ValueError(
+                    f"invocation_id {inv_id!r} has outcome {actual.get('outcome')!r}, "
+                    f"expected success"
+                )
+            if actual.get("exit_code") != 0:
+                raise ValueError(
+                    f"invocation_id {inv_id!r} has exit_code {actual.get('exit_code')!r}, "
+                    f"expected 0"
+                )
         return ParameterAdviceResult(
             status="validated",
             selected_values=dict(preflight.selected_values),
@@ -161,6 +195,18 @@ def parameter_advice(
         )
 
     if outcome == "rejected" and attempt_invocation_ids:
+        # Require at least one referenced invocation with non-success outcome.
+        has_non_success = any(
+            successful_invocations.get(inv_id, {}).get("outcome") != "success"
+            for inv_id in attempt_invocation_ids
+        )
+        if not has_non_success:
+            return _blocked(
+                "incomplete_attempt",
+                "all referenced invocations succeeded; cannot infer rejection",
+                selected=dict(preflight.selected_values),
+                provenance=dict(preflight.provenance),
+            )
         return ParameterAdviceResult(
             status="rejected",
             selected_values=dict(preflight.selected_values),

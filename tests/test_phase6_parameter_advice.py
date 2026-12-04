@@ -60,10 +60,21 @@ def _make_report(
     selected_values: dict | None = None,
     outcome: str = "validated",
     invocation_ids: tuple[str, ...] | None = None,
+    successful_candidate_invocations: list[dict] | None = None,
 ) -> dict:
     if invocation_ids is None:
         invocation_ids = ("inv-001",)
     values = selected_values or {"WIDTH": 8}
+    if successful_candidate_invocations is None:
+        successful_candidate_invocations = [
+            {
+                "command": "verilator",
+                "invocation_id": inv_id,
+                "exit_code": 0,
+                "outcome": "success",
+            }
+            for inv_id in invocation_ids
+        ]
     return {
         "report_id": report_id,
         "source_revision": source_revision,
@@ -86,11 +97,21 @@ def _make_report(
                 "candidate_id": "cand-0",
                 "status": "success" if final_status == "success" else "failure",
                 "invocations": [
-                    {"invocation_id": inv_id, "command": "verilator", "outcome": "success"}
+                    {
+                        "command": "verilator",
+                        "invocation_id": inv_id,
+                        "exit_code": 0,
+                        "outcome": "success",
+                    }
                     for inv_id in invocation_ids
                 ],
             }
         ],
+        "successful_candidate": {
+            "candidate_id": "cand-0",
+            "status": final_status,
+            "invocations": successful_candidate_invocations,
+        },
     }
 
 
@@ -183,6 +204,7 @@ def test_source_backed_seed_proposed():
     assert result.selected_values == {"WIDTH": 8}
     assert result.provenance == {"WIDTH": "rtl:WIDTH"}
     assert result.report_id is None
+    assert result.invocation_ids == ()
 
 
 def test_saved_report_empty_mapping_proposed():
@@ -223,8 +245,8 @@ def test_matching_saved_validated_attempt_with_invocation_ids():
     assert "validated" in (result.reason or "")
 
 
-def test_matching_saved_rejected_attempt():
-    """A rejected attempt with actual invocation IDs returns rejected."""
+def test_matching_saved_rejected_attempt_with_failed_invocation():
+    """A rejected attempt with at least one failed invocation returns rejected."""
     report = _make_report(
         source_revision="aaa" * 21,
         report_id="e" * 64,
@@ -232,6 +254,10 @@ def test_matching_saved_rejected_attempt():
         selected_values={"WIDTH": 4},
         outcome="rejected",
         invocation_ids=("inv-003",),
+        successful_candidate_invocations=[
+            {"command": "sbt", "invocation_id": "inv-003",
+             "exit_code": 1, "outcome": "failure"},
+        ],
     )
     result = _run(
         explicit_selected_values={"WIDTH": 4},
@@ -243,6 +269,32 @@ def test_matching_saved_rejected_attempt():
     assert result.report_id == "e" * 64
     assert result.invocation_ids == ("inv-003",)
     assert "rejected" in (result.reason or "")
+
+
+def test_rejected_all_success_invocations_blocks():
+    """All referenced invocations succeeded; rejection cannot be inferred."""
+    report = _make_report(
+        source_revision="aaa" * 21,
+        report_id="e2" * 32,
+        final_status="no_success",
+        selected_values={"WIDTH": 4},
+        outcome="rejected",
+        invocation_ids=("inv-003", "inv-004"),
+        successful_candidate_invocations=[
+            {"command": "sbt", "invocation_id": "inv-003",
+             "exit_code": 0, "outcome": "success"},
+            {"command": "verilator", "invocation_id": "inv-004",
+             "exit_code": 0, "outcome": "success"},
+        ],
+    )
+    result = _run(
+        explicit_selected_values={"WIDTH": 4},
+        report=report,
+        expected_source_revision="aaa" * 21,
+    )
+    assert result.status == "blocked"
+    assert result.selected_values == {"WIDTH": 4}
+    assert "all referenced invocations succeeded" in (result.reason or "")
 
 
 def test_empty_invocation_ids_raises_value_error():
@@ -264,7 +316,7 @@ def test_empty_invocation_ids_raises_value_error():
 
 
 def test_forged_invocation_ids_raises_value_error():
-    """Invocation ID not found in report candidates raises ValueError."""
+    """Invocation ID not found in successful_candidate invocations raises ValueError."""
     report = _make_report(
         source_revision="aaa" * 21,
         report_id="a0" * 32,
@@ -273,9 +325,10 @@ def test_forged_invocation_ids_raises_value_error():
         outcome="validated",
         invocation_ids=("inv-fake",),
     )
-    # Replace the candidate invocations with a different ID
-    report["candidates"][0]["invocations"] = [
-        {"invocation_id": "inv-real", "command": "verilator", "outcome": "success"}
+    # Replace the successful candidate invocations with a different ID
+    report["successful_candidate"]["invocations"] = [
+        {"invocation_id": "inv-real", "command": "verilator",
+         "exit_code": 0, "outcome": "success"}
     ]
     with pytest.raises(ValueError, match="invocation_id"):
         _run(
@@ -447,3 +500,245 @@ def test_validated_report_preserves_provenance_from_preflight():
     assert result.provenance == {"WIDTH": "explicit_request"}
     assert result.report_id == "a5" * 32
     assert result.status == "validated"
+
+
+# ---------------------------------------------------------------------------
+# Counterexample tests for false validated / rejected and malformed reports
+# ---------------------------------------------------------------------------
+
+def test_false_validated_invocations_not_in_successful_candidate():
+    """Invocations in attempt are not in successful_candidate; must not validate."""
+    report = _make_report(
+        source_revision="aaa" * 21,
+        report_id="b1" * 32,
+        final_status="success",
+        selected_values={"WIDTH": 4},
+        outcome="validated",
+        invocation_ids=("inv-other",),
+    )
+    # Successful candidate has different invocations
+    report["successful_candidate"]["invocations"] = [
+        {"command": "verilator", "invocation_id": "inv-real",
+         "exit_code": 0, "outcome": "success"},
+    ]
+    with pytest.raises(ValueError, match="invocation_id"):
+        _run(
+            explicit_selected_values={"WIDTH": 4},
+            report=report,
+            expected_source_revision="aaa" * 21,
+        )
+
+
+def test_false_validated_invocation_has_failure_outcome():
+    """Referenced invocation has outcome=failure; must not validate."""
+    report = _make_report(
+        source_revision="aaa" * 21,
+        report_id="b2" * 32,
+        final_status="success",
+        selected_values={"WIDTH": 4},
+        outcome="validated",
+        invocation_ids=("inv-001",),
+    )
+    report["successful_candidate"]["invocations"] = [
+        {"command": "verilator", "invocation_id": "inv-001",
+         "exit_code": 1, "outcome": "failure"},
+    ]
+    with pytest.raises(ValueError, match="outcome"):
+        _run(
+            explicit_selected_values={"WIDTH": 4},
+            report=report,
+            expected_source_revision="aaa" * 21,
+        )
+
+
+def test_unrelated_successful_candidate():
+    """A different candidate succeeded; attempt invocations not in successful_candidate."""
+    report = _make_report(
+        source_revision="aaa" * 21,
+        report_id="b3" * 32,
+        final_status="success",
+        selected_values={"WIDTH": 4},
+        outcome="validated",
+        invocation_ids=("inv-001",),
+    )
+    # Successful candidate references different invocations
+    report["successful_candidate"] = {
+        "candidate_id": "cand-other",
+        "status": "success",
+        "invocations": [
+            {"command": "verilator", "invocation_id": "inv-different",
+             "exit_code": 0, "outcome": "success"},
+        ],
+    }
+    with pytest.raises(ValueError, match="invocation_id"):
+        _run(
+            explicit_selected_values={"WIDTH": 4},
+            report=report,
+            expected_source_revision="aaa" * 21,
+        )
+
+
+def test_malformed_parameter_search_string():
+    """parameter_search as a string raises ValueError."""
+    report = _make_report(
+        source_revision="aaa" * 21,
+        report_id="a1" * 32,
+        final_status="success",
+        selected_values={"WIDTH": 4},
+        outcome="validated",
+    )
+    report["parameter_search"] = "not a mapping"
+    with pytest.raises(ValueError, match="parameter_search"):
+        _run(
+            explicit_selected_values={"WIDTH": 4},
+            report=report,
+            expected_source_revision="aaa" * 21,
+        )
+
+
+def test_malformed_attempt_string():
+    """attempt as a string raises ValueError."""
+    report = _make_report(
+        source_revision="aaa" * 21,
+        report_id="a2" * 32,
+        final_status="success",
+        selected_values={"WIDTH": 4},
+        outcome="validated",
+    )
+    report["parameter_search"]["attempt"] = "not a mapping"
+    with pytest.raises(ValueError, match="attempt"):
+        _run(
+            explicit_selected_values={"WIDTH": 4},
+            report=report,
+            expected_source_revision="aaa" * 21,
+        )
+
+
+def test_malformed_selected_values_string():
+    """selected_values as a string raises ValueError."""
+    report = _make_report(
+        source_revision="aaa" * 21,
+        report_id="a3" * 32,
+        final_status="success",
+        selected_values={"WIDTH": 4},
+        outcome="validated",
+    )
+    report["parameter_search"]["attempt"]["selected_values"] = "not a mapping"
+    with pytest.raises(ValueError, match="selected_values"):
+        _run(
+            explicit_selected_values={"WIDTH": 4},
+            report=report,
+            expected_source_revision="aaa" * 21,
+        )
+
+
+def test_malformed_candidates_not_sequence():
+    """candidates as a string raises ValueError."""
+    report = _make_report(
+        source_revision="aaa" * 21,
+        report_id="a4" * 32,
+        final_status="success",
+        selected_values={"WIDTH": 4},
+        outcome="validated",
+    )
+    report["candidates"] = "not a sequence"
+    with pytest.raises(ValueError, match="candidates"):
+        _run(
+            explicit_selected_values={"WIDTH": 4},
+            report=report,
+            expected_source_revision="aaa" * 21,
+        )
+
+
+def test_malformed_successful_candidate_missing():
+    """Missing successful_candidate raises ValueError."""
+    report = _make_report(
+        source_revision="aaa" * 21,
+        report_id="a5" * 32,
+        final_status="success",
+        selected_values={"WIDTH": 4},
+        outcome="validated",
+    )
+    del report["successful_candidate"]
+    with pytest.raises(ValueError, match="successful_candidate"):
+        _run(
+            explicit_selected_values={"WIDTH": 4},
+            report=report,
+            expected_source_revision="aaa" * 21,
+        )
+
+
+def test_malformed_successful_candidate_not_mapping():
+    """successful_candidate as a string raises ValueError."""
+    report = _make_report(
+        source_revision="aaa" * 21,
+        report_id="a6" * 32,
+        final_status="success",
+        selected_values={"WIDTH": 4},
+        outcome="validated",
+    )
+    report["successful_candidate"] = "not a mapping"
+    with pytest.raises(ValueError, match="successful_candidate"):
+        _run(
+            explicit_selected_values={"WIDTH": 4},
+            report=report,
+            expected_source_revision="aaa" * 21,
+        )
+
+
+def test_malformed_invocation_ids_not_sequence():
+    """invocation_ids as a string raises ValueError."""
+    report = _make_report(
+        source_revision="aaa" * 21,
+        report_id="a7" * 32,
+        final_status="success",
+        selected_values={"WIDTH": 4},
+        outcome="validated",
+    )
+    report["parameter_search"]["attempt"]["invocation_ids"] = "not a sequence"
+    with pytest.raises(ValueError, match="invocation_id"):
+        _run(
+            explicit_selected_values={"WIDTH": 4},
+            report=report,
+            expected_source_revision="aaa" * 21,
+        )
+
+
+def test_malformed_successful_candidate_no_candidate_id():
+    """successful_candidate without candidate_id raises ValueError."""
+    report = _make_report(
+        source_revision="aaa" * 21,
+        report_id="a8" * 32,
+        final_status="success",
+        selected_values={"WIDTH": 4},
+        outcome="validated",
+    )
+    report["successful_candidate"]["candidate_id"] = ""
+    with pytest.raises(ValueError, match="candidate_id"):
+        _run(
+            explicit_selected_values={"WIDTH": 4},
+            report=report,
+            expected_source_revision="aaa" * 21,
+        )
+
+
+def test_invocation_non_zero_exit_code_blocks_validation():
+    """Referenced invocation with non-zero exit_code raises ValueError."""
+    report = _make_report(
+        source_revision="aaa" * 21,
+        report_id="a9" * 32,
+        final_status="success",
+        selected_values={"WIDTH": 4},
+        outcome="validated",
+        invocation_ids=("inv-001",),
+    )
+    report["successful_candidate"]["invocations"] = [
+        {"command": "verilator", "invocation_id": "inv-001",
+         "exit_code": 2, "outcome": "success"},
+    ]
+    with pytest.raises(ValueError, match="exit_code"):
+        _run(
+            explicit_selected_values={"WIDTH": 4},
+            report=report,
+            expected_source_revision="aaa" * 21,
+        )
