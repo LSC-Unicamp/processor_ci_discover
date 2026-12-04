@@ -27,6 +27,28 @@ def test_three_role_export_preserves_full_attempt_history_separately(tmp_path):
     assert [json.loads(open(path, encoding="utf-8").read())["top_module"] for path in files] == [
         "Requested", "First", "Third",
     ]
+    archive = sorted((tmp_path / "discovery/demo/attempts").glob("*.json"))
+    assert len(archive) == len(attempts)
+    assert [json.loads(path.read_text())["discovery"]["candidate_id"] for path in archive] == [
+        attempt.candidate_id for attempt in attempts
+    ]
+    assert json.loads(archive[2].read_text())["discovery"]["candidate_status"] == "failure"
+
+
+def test_failed_reference_top_after_other_failure_is_preserved(tmp_path):
+    attempts = [
+        candidate("wrapper", "first_heuristic", "failure", ["wrapper.sv"]),
+        candidate("other", "fallback", "compilation_success", ["other.sv"]),
+        candidate("cpu", "fallback", "failure", ["cpu.sv"]),
+    ]
+    export_candidates(str(tmp_path), "demo", "url", "1800-2023", attempts)
+    assert not list((tmp_path / "discovery/demo/candidates").glob("*cpu*.json"))
+    archive = list((tmp_path / "discovery/demo/attempts").glob("*cpu*.json"))
+    assert len(archive) == 1
+    saved = json.loads(archive[0].read_text())
+    assert saved["top_module"] == "cpu"
+    assert saved["discovery"]["candidate_id"] == attempts[2].candidate_id
+    assert saved["discovery"]["validation_gate"]["passed"] is False
 
 
 def test_identity_includes_build_context_and_shared_roles_export_once(tmp_path):

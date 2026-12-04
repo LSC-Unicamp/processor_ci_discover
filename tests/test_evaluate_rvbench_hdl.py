@@ -110,8 +110,9 @@ def test_neutral_v11_comparison_is_partial_even_with_matching_top_and_sources():
     assert match["validation_level"] == "lint"
     assert match["equivalence_proven"] is False
     assert match["strict_reference_match"] is True
+    match["canonical_config_preserved"] = True
     assert evaluation.decide_evaluation({"native_top": "cpu", "runs": {
-        "autonomous": {"outcome": "validated", "assessment": match}}})[0] == "autonomous"
+        "autonomous": {"outcome": "validated", "assessment": match}}})[0] == "matching_top_validated"
 
 
 def test_ibex_simulation_files_are_reference_and_base_is_reported_separately():
@@ -185,13 +186,16 @@ def test_comparison_metrics_keep_unknown_evidence_visible():
 def test_valid_alternative_and_guided_are_separate_outcomes():
     alternative = {"assessment": "partial", "strict_reference_match": False,
                    "discovered_top": "wrapper", "native_top_candidate_statuses": [
-                       {"top": "cpu", "status": "compilation_success"}]}
+                       {"top": "cpu", "status": "compilation_success"}],
+                   "reference_candidate_artifacts": [
+                       {"top": "cpu", "status": "compilation_success",
+                        "saved_config": "/tmp/saved-cpu.json"}]}
     record = {"native_top": "cpu", "runs": {"autonomous": {
         "outcome": "validated", "assessment": alternative}}}
-    assert evaluation.decide_evaluation(record)[0] == "valid_alternative"
+    assert evaluation.decide_evaluation(record)[0] == "matching_top_alternative_validated"
     record["runs"]["autonomous"] = {"outcome": "no_success", "assessment": {"assessment": "no_success"}}
-    record["runs"]["guided"] = {"outcome": "validated", "assessment": {"strict_reference_match": True}}
-    assert evaluation.decide_evaluation(record)[0] == "guided"
+    record["runs"]["guided"] = {"outcome": "validated", "assessment": {"top_match": True}}
+    assert evaluation.decide_evaluation(record)[0] == "guided_matching_top"
 
 
 def test_all_candidates_and_native_top_alternative_are_recorded():
@@ -219,8 +223,35 @@ def test_unrelated_validated_module_does_not_hide_missing_generated_reference():
     record = {"native_top": "cpu", "generated_files": ["generated/cpu.sv"],
               "runs": {"autonomous": {"outcome": "validated", "assessment": {
                   "assessment": "partial", "discovered_top": "clock_gate",
-                  "native_top_candidate_statuses": [{"top": "cpu", "status": "failure"}]}}}}
-    assert evaluation.decide_evaluation(record)[0] == "preparation_dependent"
+                  "reference_candidate_artifacts": [{"top": "cpu", "status": "failure",
+                                                     "saved_config": None}]}}}}
+    assert evaluation.decide_evaluation(record)[0] == "matching_top_failure_unpreserved"
+
+
+def test_failed_reference_top_is_sufficient_only_when_its_config_is_saved():
+    record = {"native_top": "cpu", "runs": {"autonomous": {"outcome": "validated",
+              "assessment": {"top_match": False, "reference_candidate_artifacts": [
+                  {"top": "cpu", "status": "failure", "saved_config": "/tmp/cpu.json"}]}}}}
+    assert evaluation.decide_evaluation(record)[0] == "matching_top_failure_preserved"
+    record["runs"]["autonomous"]["assessment"]["reference_candidate_artifacts"][0]["saved_config"] = None
+    assert evaluation.decide_evaluation(record)[0] == "matching_top_failure_unpreserved"
+
+
+def test_reference_artifact_requires_matching_id_top_status_and_file(tmp_path):
+    run_dir = tmp_path / "case/autonomous"
+    folder = run_dir / "config/discovery/demo/attempts"
+    folder.mkdir(parents=True)
+    (folder / "cpu.json").write_text(json.dumps({"top_module": "cpu", "discovery": {
+        "candidate_id": "ref-1", "candidate_status": "failure", "top_file": "rtl/cpu.sv"}}))
+    report = {"candidates": [
+        {"candidate_id": "ref-1", "top_module": "cpu", "status": "failure", "top_file": "rtl/cpu.sv"},
+        {"candidate_id": "ref-2", "top_module": "cpu", "status": "failure", "top_file": "rtl/other.sv"},
+        {"candidate_id": "other", "top_module": "wrapper", "status": "compilation_success"}]}
+    evidence = evaluation.reference_candidate_artifacts(run_dir, "demo", "cpu", report)
+    assert evidence[0]["saved_config"] == str(folder / "cpu.json")
+    assert evidence[1]["saved_config"] is None
+    report["candidates"][0]["status"] = "compilation_success"
+    assert evaluation.reference_candidate_artifacts(run_dir, "demo", "cpu", report)[0]["saved_config"] is None
 
 
 def test_successful_run_preserves_neutral_config_and_removes_temporary_clone(tmp_path):
@@ -265,7 +296,7 @@ print(json.dumps({"status": "validated", "validation_level": "lint",
     run = record["runs"]["autonomous"]
     assert run["outcome"] == "validated"
     assert run["assessment"]["assessment"] == "partial"
-    assert record["evaluation_outcome"] == "autonomous"
+    assert record["evaluation_outcome"] == "matching_top_validated"
     assert record["not_proven"]
     assert run["assessment"]["top_match"] is True
     assert (output / "cases/cpu/autonomous/discovery-report.json").is_file()

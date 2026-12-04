@@ -1,4 +1,4 @@
-"""Select the three role-bearing candidate configurations from a full attempt history."""
+"""Export role-bearing candidates and preserve every attempted configuration."""
 
 import json
 import re
@@ -82,13 +82,22 @@ def select_validated_candidate(attempts: list[CandidateResult]) -> CandidateResu
 
 
 def export_candidates(config_path: str, repo_name: str, url: str, language_version: str, attempts: list[CandidateResult]) -> list[str]:
-    """Replace prior generated candidate files with the selected run's evidence."""
+    """Export selected roles and a separate config for each attempted candidate.
+
+    The role-bearing ``candidates`` directory keeps its existing selection
+    contract. ``attempts`` retains failed alternatives too, including two
+    declarations with the same top name in different files.
+    """
     output_dir = Path(config_path) / "discovery" / repo_name / "candidates"
+    attempt_dir = output_dir.parent / "attempts"
     output_dir.mkdir(parents=True, exist_ok=True)
+    attempt_dir.mkdir(parents=True, exist_ok=True)
     for old_file in output_dir.glob(f"{repo_name}_*.json"):
         old_file.unlink()
-    written = []
-    for index, candidate in enumerate(select_candidates(attempts), 1):
+    for old_file in attempt_dir.glob(f"{repo_name}_*.json"):
+        old_file.unlink()
+
+    def candidate_config(candidate: CandidateResult) -> dict:
         config = create_output_json(
             repo_name, url, candidate.files, candidate.include_dirs,
             candidate.top_module, language_version,
@@ -115,8 +124,20 @@ def export_candidates(config_path: str, repo_name: str, url: str, language_versi
             },
             "defaults": {"march": "default", "two_memory": "default"},
         }
+        return config
+
+    written = []
+    for index, candidate in enumerate(select_candidates(attempts), 1):
+        config = candidate_config(candidate)
         safe_top = re.sub(r"[^a-zA-Z0-9_]", "_", candidate.top_module or "unknown")
         filename = output_dir / f"{repo_name}_{safe_top}_{index}.json"
         filename.write_text(json.dumps(config, indent=2, default=str), encoding="utf-8")
         written.append(str(filename))
+
+    for index, candidate in enumerate(attempts, 1):
+        config = candidate_config(candidate)
+        config["discovery"]["attempt_index"] = index
+        safe_top = re.sub(r"[^a-zA-Z0-9_]", "_", candidate.top_module or "unknown")
+        filename = attempt_dir / f"{repo_name}_{index:03d}_{safe_top}_{candidate.candidate_id[:12]}.json"
+        filename.write_text(json.dumps(config, indent=2, default=str), encoding="utf-8")
     return written

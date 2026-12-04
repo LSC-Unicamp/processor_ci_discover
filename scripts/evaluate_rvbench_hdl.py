@@ -369,15 +369,62 @@ def compare(row: dict, result: dict | None, config: dict | None, report: dict | 
     }
 
 
+def reference_candidate_artifacts(run_dir: Path, key: str, native_top: str | None,
+                                  report: dict | None) -> list[dict]:
+    """Match saved standalone configs to exact reference-top report attempts."""
+    if not isinstance(native_top, str) or not native_top:
+        return []
+    report = report if isinstance(report, dict) else {}
+    root = run_dir / "config" / "discovery" / key
+    saved = {}
+    for folder in (root / "candidates", root / "attempts"):
+        for path in sorted(folder.glob("*.json")):
+            try:
+                data = json.loads(path.read_text())
+                evidence = data["discovery"]
+                identity = (evidence["candidate_id"], data["top_module"],
+                            evidence["candidate_status"], evidence.get("top_file"))
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            saved.setdefault(identity, str(path))
+    result = []
+    for candidate in report.get("candidates", []):
+        if not isinstance(candidate, dict) or candidate.get("top_module") != native_top:
+            continue
+        identity = (candidate.get("candidate_id"), candidate.get("top_module"),
+                    candidate.get("status"), candidate.get("top_file"))
+        result.append({"candidate_id": candidate.get("candidate_id"),
+                       "top": native_top, "status": candidate.get("status"),
+                       "top_file": candidate.get("top_file"),
+                       "saved_config": saved.get(identity)})
+    return result
+
+
 def decide_evaluation(record: dict) -> tuple[str, str]:
     auto = record["runs"].get("autonomous", {})
     guided = record["runs"].get("guided", {})
     evidence = auto.get("assessment") or {}
     guided_evidence = guided.get("assessment") or {}
-    if evidence.get("strict_reference_match"):
-        return "autonomous", "RV-Bench simulation and synthesis equivalence are not established"
-    if guided_evidence.get("strict_reference_match"):
-        return "guided", "reference top required a guided run; autonomous equivalence is not established"
+    reference = evidence.get("reference_candidate_artifacts") or []
+    passed = [candidate for candidate in reference
+              if candidate.get("status") in {"compilation_success", "validated", "success"}]
+    failed = [candidate for candidate in reference if candidate not in passed]
+    if auto.get("outcome") == "validated":
+        if evidence.get("top_match") is True:
+            if evidence.get("canonical_config_preserved"):
+                return "matching_top_validated", "reference top validated; functional equivalence was not tested"
+            return "matching_top_candidate_unpreserved", "reference top validated but its canonical config is missing"
+        if passed:
+            if any(candidate.get("saved_config") for candidate in passed):
+                return "matching_top_alternative_validated", "validated reference-top candidate is preserved as an alternative"
+            return "matching_top_candidate_unpreserved", "reference-top candidate validated but its standalone config is missing"
+        if failed:
+            if any(candidate.get("saved_config") for candidate in failed):
+                return "matching_top_failure_preserved", "failed reference-top config and diagnostics are preserved while another top validates"
+            return "matching_top_failure_unpreserved", "reference-top attempt failed but no standalone config was saved"
+        return "matching_top_untried", "another top validated without attempting the reference top"
+    if guided.get("outcome") == "validated" and guided_evidence.get("top_match") is True:
+        return "guided_matching_top", "reference top validated only after explicit guidance"
     if evidence.get("assessment") == "timeout":
         return "timeout", "autonomous run exceeded its wall-clock limit"
     if evidence.get("assessment") == "environment_limitation":
@@ -386,16 +433,10 @@ def decide_evaluation(record: dict) -> tuple[str, str]:
             c.get("status") in {"compilation_success", "validated", "success"}
             for c in evidence.get("native_top_candidate_statuses", [])):
         return "preparation_dependent", "reference RTL requires generated inputs absent from the pinned source tree"
-    if auto.get("outcome") == "validated" and evidence.get("discovered_top") != record.get("native_top"):
-        if any(c.get("status") in {"compilation_success", "validated", "success"}
-               for c in evidence.get("native_top_candidate_statuses", [])):
-            return "valid_alternative", "selected top differs from reference; native top compiled as another candidate"
     if not record.get("native_top"):
         return "reference_limitation", "reference top or authored source is unavailable at the pinned revision"
     if evidence.get("assessment") == "preparation_dependent":
         return "preparation_dependent", "reference RTL requires preparation absent from the pinned source tree"
-    if auto.get("outcome") == "validated":
-        return "partial", "validated candidate lacks strict top, ordered source, define, or parameter agreement"
     return "partial", f"autonomous discovery ended {auto.get('outcome', 'without a validated result')}"
 
 
@@ -464,6 +505,9 @@ def run_one(row: dict, output: Path, discover: Path, timeout: float,
                 config_data = json.loads(Path(config).read_text())
             report_data = json.loads((run_dir / "discovery-report.json").read_text()) if (run_dir / "discovery-report.json").is_file() else None
             assessment = compare(row, result, config_data, report_data, outcome)
+            assessment["canonical_config_preserved"] = bool(config and Path(config).is_file())
+            assessment["reference_candidate_artifacts"] = reference_candidate_artifacts(
+                run_dir, key, row["native_top"], report_data)
             record["runs"][mode] = {"outcome": outcome, "exit_code": code, "timed_out": timed_out,
                                     "result": result, "report_preserved": (run_dir / "discovery-report.json").is_file(),
                                     "assessment": assessment,
@@ -557,10 +601,21 @@ def main(argv: list[str] | None = None) -> int:
                           for case in manifest["cases"].values())
     evaluation_counts = Counter(case.get("evaluation_outcome", "runner_failure")
                                 for case in manifest["cases"].values())
-    strict_success_count = evaluation_counts.get("autonomous", 0)
+    strict_success_count = sum(
+        case["runs"]["autonomous"].get("assessment", {}).get("strict_reference_match") is True
+        for case in manifest["cases"].values())
+    interim_accepted = sum(evaluation_counts.get(status, 0) for status in (
+        "matching_top_validated", "matching_top_alternative_validated",
+        "matching_top_failure_preserved"))
     reference_top_validated_count = sum(
         case["runs"]["autonomous"].get("outcome") == "validated"
         and case["runs"]["autonomous"].get("assessment", {}).get("top_match") is True
+        for case in manifest["cases"].values())
+    reference_top_candidate_validated_count = sum(
+        case["runs"]["autonomous"].get("outcome") == "validated"
+        and any(candidate.get("status") in {"compilation_success", "validated", "success"}
+                for candidate in case["runs"]["autonomous"].get("assessment", {}).get(
+                    "reference_candidate_artifacts", []))
         for case in manifest["cases"].values())
     summary = {"schema": SCHEMA, "release_count": 202, "eligible_count": eligible_total,
                "selected_count": len(rows),
@@ -571,7 +626,11 @@ def main(argv: list[str] | None = None) -> int:
                "eligible_coverage": {"evaluated": len(manifest["cases"]), "denominator": eligible_total},
                "strict_success_among_eligible": {"success": strict_success_count,
                                                  "denominator": eligible_total},
+               "interim_acceptance": {"accepted": interim_accepted,
+                                      "denominator": len(rows),
+                                      "criterion": "validated reference top, or failed reference-top config preserved while another top validates"},
                "reference_top_validated_count": reference_top_validated_count,
+               "reference_top_candidate_validated_count": reference_top_candidate_validated_count,
                "autonomous_outcomes": dict(sorted(counts.items())),
                "evaluation_outcomes": dict(sorted(evaluation_counts.items())),
                "comparison_metrics": comparison_metrics(manifest["cases"]),
