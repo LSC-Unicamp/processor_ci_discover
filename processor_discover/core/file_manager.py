@@ -218,7 +218,9 @@ def find_essential_files_by_dependency(directory: str, top_modules: list) -> set
     return essential_files
 
 
-def should_exclude_file(file_path: str, base_directory: str = None) -> bool:
+def should_exclude_file(
+    file_path: str, base_directory: str = None, *, exclude_fpga: bool = True
+) -> bool:
     """Check if a file should be excluded based on its path and name.
 
     Args:
@@ -234,6 +236,12 @@ def should_exclude_file(file_path: str, base_directory: str = None) -> bool:
         rel_path = file_path
 
     file_name = os.path.basename(file_path)
+
+    # A Verilog-suffixed filelist is a source-selection script, not an RTL
+    # compilation unit. Its absolute `include paths must not block discovery
+    # of unrelated RTL in a heuristic scan.
+    if file_name.lower() in {"filelist.v", "filelist.sv"}:
+        return True
 
     # First, check for obvious verification/testbench patterns
     verification_patterns = [
@@ -275,6 +283,8 @@ def should_exclude_file(file_path: str, base_directory: str = None) -> bool:
         "tb",
         "test",
         "tests",
+        "isa-test",
+        "isa-compliance-test",
         "sim",
         "simulation",
         "uvm",
@@ -288,8 +298,10 @@ def should_exclude_file(file_path: str, base_directory: str = None) -> bool:
         "sequence",
         "boards",
         "board",
-        "fpga",  # FPGA board-specific directories
     ]
+
+    if exclude_fpga:
+        verification_dirs.append("fpga")
 
     path_components = {
         component.lower()

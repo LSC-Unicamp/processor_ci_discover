@@ -4561,7 +4561,7 @@ def _find_and_log_files(destination_path: str, fusesoc_digest: str | None = None
         )
         return scala_files, ".scala"
 
-    from .file_manager import find_files_with_extension
+    from .file_manager import find_files_with_extension, should_exclude_file
 
     files, extension = find_files_with_extension(
         destination_path, ["v", "sv", "vhdl", "vhd"]
@@ -4570,11 +4570,17 @@ def _find_and_log_files(destination_path: str, fusesoc_digest: str | None = None
         unfiltered_files, extension = find_files_with_extension(
             destination_path, ["v", "sv", "vhdl", "vhd"], exclude_filtered=False
         )
-        fpga_src_marker = f"{os.sep}fpga{os.sep}src{os.sep}"
-        files = [path for path in unfiltered_files if fpga_src_marker in path]
+        # Some projects keep their only synthesizable RTL at src/fpga rather
+        # than fpga/src. Recover either layout only when the ordinary scan is
+        # empty, while retaining all other verification/filelist exclusions.
+        files = [
+            path for path in unfiltered_files
+            if "fpga" in Path(path).relative_to(destination_path).parts[:-1]
+            and not should_exclude_file(path, destination_path, exclude_fpga=False)
+        ]
         if files:
             print_yellow(
-                f"[FILTER] Found {len(files)} synthesizable files under fpga/src"
+                f"[FILTER] Found {len(files)} synthesizable files under FPGA paths"
             )
     return files, extension
 

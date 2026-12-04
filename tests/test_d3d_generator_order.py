@@ -174,6 +174,31 @@ def test_unrelated_missing_include_does_not_stop_heuristic_candidate(tmp_path: P
     assert result, "the unrelated include must not invalidate the core"
 
 
+def test_fpga_only_rtl_is_discoverable_without_board_test_files(tmp_path: Path):
+    files = {
+        "src/fpga/pipeline.v": "module pipeline(input wire clk); endmodule\n",
+        "src/fpga/tests/pipeline_tb.v": "module pipeline_tb; endmodule\n",
+    }
+    result, report, _ = _run(tmp_path, "fpga_only", files, top_module="pipeline")
+
+    assert result["top_module"] == "pipeline"
+    assert report["source_plan"]["effective_files"] == ["src/fpga/pipeline.v"]
+    assert report["candidates"][0]["status"] == "compilation_success"
+
+
+def test_heuristic_scan_ignores_filelists_and_isa_test_trees(tmp_path: Path):
+    files = {
+        "src/core.v": "module core(input wire clk); endmodule\n",
+        "iverilog-project/filelist.v": '`include "/old/author/rtl/core.v"\n',
+        "isa-test/isa-compliance-test/case.sv": '`include "missing.svh"\nmodule case_tb; endmodule\n',
+    }
+    result, report, _ = _run(tmp_path, "scan_inputs", files, top_module="core")
+
+    assert result["top_module"] == "core"
+    assert report["source_plan"]["effective_files"] == ["src/core.v"]
+    assert not report["source_plan"]["diagnostics"]
+
+
 def test_alternative_package_does_not_stop_heuristic_candidate(tmp_path: Path):
     files = {
         "rtl/core.sv": "module core(input logic clk); endmodule\n",
