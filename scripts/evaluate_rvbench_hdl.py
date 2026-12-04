@@ -116,10 +116,14 @@ def cohort(bench: Path, requested: set[str] | None = None) -> list[dict]:
             raise FileNotFoundError(f"{key}: missing source checkout: {source}")
         tree = subprocess.run(["git", "-C", str(source), "rev-parse", "HEAD^{tree}"],
                               capture_output=True, text=True, check=True).stdout.strip()
+        origin = subprocess.run(["git", "-C", str(source), "remote", "get-url", "origin"],
+                                capture_output=True, text=True)
+        source_url = origin.stdout.strip() if origin.returncode == 0 and origin.stdout.strip() else source.as_uri()
         rows.append({"key": key, "native_config_sha256": sha256(path),
                      "source": str(source), "revision": git_revision(source),
                      "source_tree_digest": tree,
-                     "repository": native.get("repository"),
+                     "repository": source_url,
+                     "reference_repository": native.get("repository"),
                      "native_top": native.get("top_module"),
                      "native_files": files, "native_params": native.get("parameters"),
                      "native_sim_files": native.get("sim_files"),

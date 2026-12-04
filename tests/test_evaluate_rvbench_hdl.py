@@ -61,6 +61,8 @@ def test_native_metadata_selects_verilog_and_systemverilog(tmp_path):
             "top_module": key, "files": [f"rtl/core{suffix}"]}))
     rows = evaluation.cohort(bench)
     assert [r["key"] for r in rows] == keys[:2]
+    assert rows[0]["repository"] == (bench / "cores" / keys[0]).as_uri()
+    assert rows[0]["reference_repository"] == "https://example.invalid/core"
     with pytest.raises(ValueError, match="lack declared"):
         evaluation.cohort(bench, {keys[2]})
 
