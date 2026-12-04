@@ -24,6 +24,9 @@ FUNCTIONAL_UNIT_TERMS = (
     "dcache",
     "tlb",
     "btb",
+    "sbox",
+    "sqrt",
+    "arbiter",
     "branch",
     "predictor",
     "ras",
@@ -53,6 +56,8 @@ def is_peripheral_like_name(name: str) -> bool:
         term in normalized
         for term in ["memory", "ram", "rom", "cache", "sdram", "ddr", "bram"]
     ):
+        return True
+    if "_clock_" in normalized or normalized.endswith("_clock") or normalized.endswith("_system_bus"):
         return True
     if any(
         term in normalized
@@ -109,6 +114,8 @@ def is_functional_unit_name(
 def is_micro_stage_name(name: str) -> bool:
     """Return True for pipeline-stage blocks that are not full CPU tops."""
     normalized = (name or "").lower()
+    if normalized.endswith("_backend") or normalized.endswith("_frontend"):
+        return True
     terms = [
         "fetch",
         "decode",

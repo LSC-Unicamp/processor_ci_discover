@@ -7,6 +7,7 @@ from processor_discover.core.api import CandidateInvocationRecord, DiscoveryRepo
 from processor_discover.core.config_generator import generate_processor_config, try_incremental_approach
 from processor_discover.core.output import build_discovery_report, save_discovery_report
 from processor_discover.runners import verilator_runner
+from processor_discover.core.heuristics import is_functional_unit_name, is_micro_stage_name, is_peripheral_like_name
 
 
 def test_requested_top_that_is_first_heuristic_has_both_roles(tmp_path):
@@ -116,6 +117,39 @@ def test_repository_top_preservation_respects_candidate_limit(tmp_path):
         )
 
     assert [call.kwargs["top_module"] for call in run.call_args_list] == names[:2]
+
+
+def test_failed_cpu_does_not_publish_a_linting_helper_as_fallback(tmp_path):
+    names = ["CpuCore", "riscv_crypto_aes_fwd_sbox", "fp_sqrt_core",
+             "cluster_clock_and2", "snowflake_system_bus", "muntjac_backend",
+             "core_arbiter"]
+    for name in names:
+        (tmp_path / f"{name}.sv").write_text(f"module {name}; endmodule\n")
+    context = RunContext(repo_root=tmp_path, repo_name="example", max_candidates=7,
+                         config_path=tmp_path / "config")
+    context.cache["heuristic_first_top"] = "CpuCore"
+    context.cache["ranking"] = [{"top_module": name, "kind": "cpu_core"} for name in names]
+
+    def compile_attempt(**kwargs):
+        top = kwargs["top_module"]
+        return (1 if top == "CpuCore" else 0, "lint result", [f"{top}.sv"], set(),
+                ["verilator", "--top-module", top])
+
+    with patch("processor_discover.core.config_generator.verilator_incremental",
+               side_effect=compile_attempt) as run:
+        result = try_incremental_approach(
+            str(tmp_path), "example", names,
+            [(name, f"{name}.sv") for name in names], {}, context=context,
+        )
+
+    assert [call.kwargs["top_module"] for call in run.call_args_list] == ["CpuCore"]
+    assert result[-1] is False
+    assert is_functional_unit_name("riscv_crypto_aes_fwd_sbox")
+    assert is_functional_unit_name("fp_sqrt_core")
+    assert is_peripheral_like_name("cluster_clock_and2")
+    assert is_peripheral_like_name("snowflake_system_bus")
+    assert is_micro_stage_name("muntjac_backend")
+    assert is_functional_unit_name("core_arbiter")
 
 
 def test_missing_source_is_retained_without_claiming_a_command_ran(tmp_path):

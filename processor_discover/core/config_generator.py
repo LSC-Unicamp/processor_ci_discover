@@ -1529,10 +1529,18 @@ def try_incremental_approach(
             for rank, candidate in enumerate(top_candidates, 1)
             if (candidate if isinstance(candidate, str) else candidate[0]) == top_module_override
             or (context is not None and (candidate if isinstance(candidate, str) else candidate[0]) == context.cache.get("heuristic_first_top"))
-            or (context is not None and any(
-                record.get("top_module") == (candidate if isinstance(candidate, str) else candidate[0]) and record.get("kind") == "cpu_core"
-                for record in context.cache.get("ranking", [])))
-            or _is_plausible_cpu_top(candidate if isinstance(candidate, str) else candidate[0], rank)
+            or (
+                not any(check(candidate if isinstance(candidate, str) else candidate[0])
+                        for check in (_is_peripheral_like_name, _is_functional_unit_name,
+                                      _is_micro_stage_name, _is_interface_module_name))
+                and (
+                    (context is not None and any(
+                        record.get("top_module") == (candidate if isinstance(candidate, str) else candidate[0])
+                        and record.get("kind") == "cpu_core"
+                        for record in context.cache.get("ranking", [])))
+                    or _is_plausible_cpu_top(candidate if isinstance(candidate, str) else candidate[0], rank)
+                )
+            )
         ]
         dropped = [c[0] if isinstance(c, tuple) else c for c in top_candidates if c not in filtered_candidates]
         if dropped:
