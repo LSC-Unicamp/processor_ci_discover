@@ -89,6 +89,21 @@ def test_inconclusive_probe_never_becomes_missing_or_match(
     assert result.compatibility.blocked_rows == []
 
 
+def test_launched_probe_failure_is_unknown_not_missing(tmp_path, monkeypatch):
+    source = b"// Java 21\nclass Main {}\n"
+    (tmp_path / "Main.java").write_bytes(source)
+    binary = tmp_path / "java"
+    binary.write_text("#!/bin/sh\nexit 127\n")
+    binary.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    result = assess_tool_compatibility(
+        str(tmp_path), {"Main.java": _hash(source)}, [], {},
+    )
+    assert result.probes.results[0].disposition == "error"
+    assert result.compatibility.rows[0].disposition == "probe_unknown"
+    assert result.compatibility.overall_status == "unknown"
+
+
 def test_wrong_source_or_invocation_pin_rejected_before_probe(tmp_path, monkeypatch):
     source = b"// Java 21\nclass Main {}\n"
     (tmp_path / "Main.java").write_bytes(source)

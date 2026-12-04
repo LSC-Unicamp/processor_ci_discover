@@ -314,14 +314,13 @@ def test_bsc_version_parsing(fake_tools):
 
 
 def test_missing_binary_disposition(fake_tools):
-    """A tool whose binary is not on PATH should be unavailable."""
-    # Create a fake binary that exits with non-zero (simulating a broken binary).
+    """A launched but failing binary does not prove the tool is absent."""
     fake_tools.create_binary_stub("verilator", stdout_data="", exit_code=127)
     result = probe_installed_tool_versions(["verilator"])
     r = result.results[0]
-    assert r.disposition == "unavailable"
+    assert r.disposition == "error"
     assert r.version is None
-    assert "code" in r.reason.lower() or "unavailable" in r.disposition
+    assert "code 127" in r.reason
 
 
 def test_missing_binary_no_argv_leak(fake_tools):

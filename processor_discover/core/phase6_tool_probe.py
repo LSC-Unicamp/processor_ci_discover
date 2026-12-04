@@ -322,11 +322,11 @@ def _probe_tool_version(
         return ToolVersionProbeResult(
             tool_name=tool_name,
             version=None,
-            disposition="unavailable",
+            disposition="error",
             argv=list(argv),
             output_excerpt=excerpt,
             output_digest=output_digest,
-            reason=f"Probe exited with code {rc}",
+            reason=f"Probe launched but exited with code {rc}; availability is unproved",
         )
 
     # Try to extract version from output
