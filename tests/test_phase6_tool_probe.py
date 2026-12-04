@@ -14,6 +14,7 @@ Covers:
 """
 
 import hashlib
+import math
 import os
 import re
 import shutil
@@ -21,6 +22,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -390,6 +392,28 @@ def test_timeout_kills_process_group(fake_tools):
     assert r.version is None
 
 
+def test_descendant_holding_pipe_cannot_hang_probe(fake_tools):
+    """A forked descendant retaining stdout must not outlive the deadline."""
+    marker = fake_tools.tmpdir / "child_survived"
+    fake_tools.create_python_script(
+        "verilator",
+        "import os, time\n"
+        "if os.fork() == 0:\n"
+        "    time.sleep(0.5)\n"
+        f"    open({str(marker)!r}, 'w').close()\n"
+        "    os._exit(0)\n"
+        "sys.stdout.write('Verilator version 5.000\\n')\n",
+    )
+    started = time.monotonic()
+    r = probe_installed_tool_versions(["verilator"], timeout_seconds=0.2).results[0]
+    assert time.monotonic() - started < 2
+    assert r.disposition == "error"
+    assert "timed out" in r.reason
+    assert r.output_digest == hashlib.sha256(b"Verilator version 5.000\n").hexdigest()
+    time.sleep(0.4)
+    assert not marker.exists()
+
+
 # ---------------------------------------------------------------------------
 # (j) Overlong output — bounded to 64 KiB
 # ---------------------------------------------------------------------------
@@ -410,6 +434,34 @@ def test_overlong_output_bounded(fake_tools):
     assert "64 KiB" in r.reason or "exceeded" in r.reason.lower()
     # Excerpt should be truncated
     assert "..." in r.output_excerpt or len(r.output_excerpt) <= 512
+
+
+def test_simultaneous_pipe_flood_is_bounded(fake_tools):
+    fake_tools.create_python_script(
+        "verilator",
+        "import os\n"
+        "for _ in range(64):\n"
+        "    os.write(1, b'A' * 4096)\n"
+        "    os.write(2, b'B' * 4096)\n",
+    )
+    started = time.monotonic()
+    r = probe_installed_tool_versions(["verilator"], timeout_seconds=1).results[0]
+    assert time.monotonic() - started < 2
+    assert r.disposition == "error"
+    assert "OUTPUT_TRUNCATED" in r.reason
+    assert "OUTPUT_TRUNCATED" in r.output_excerpt
+    assert r.output_digest != hashlib.sha256(b'A' * (64 * 4096)).hexdigest()
+
+
+def test_overflow_digest_identifies_retained_prefix(fake_tools):
+    fake_tools.create_python_script(
+        "verilator",
+        f"os = __import__('os')\nos.write(1, b'A' * {MAX_OUTPUT_BYTES} + b'B')\n",
+    )
+    r = probe_installed_tool_versions(["verilator"]).results[0]
+    assert r.disposition == "error"
+    assert "OUTPUT_TRUNCATED" in r.reason
+    assert r.output_digest == hashlib.sha256(b'A' * MAX_OUTPUT_BYTES).hexdigest()
 
 
 def test_output_digest_present(fake_tools):
@@ -460,6 +512,13 @@ def test_sbt_mill_together(fake_tools):
     for r in result.results:
         assert r.disposition == "unprobed"
         assert r.argv == []
+
+
+def test_excluded_and_unsupported_never_launch():
+    with patch("processor_discover.core.phase6_tool_probe.subprocess.Popen") as popen:
+        results = probe_installed_tool_versions(["sbt", "mill", "unsupported"])
+    popen.assert_not_called()
+    assert [r.disposition for r in results.results] == ["unprobed", "unprobed", "error"]
 
 
 # ---------------------------------------------------------------------------
@@ -563,6 +622,24 @@ def test_timeout_zero_is_minimal(fake_tools):
     assert r.version is None
 
 
+@pytest.mark.parametrize("invalid", [0, -1, math.nan, math.inf, -math.inf, "1", True])
+def test_invalid_timeout_rejected_before_launch(fake_tools, invalid):
+    marker = fake_tools.tmpdir / "launched"
+    fake_tools.create_python_script("verilator", f"open({str(marker)!r}, 'w').close()\n")
+    with pytest.raises(ValueError):
+        probe_installed_tool_versions(["verilator"], timeout_seconds=invalid)
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize("invalid", ["java", b"java", None, ["java", 3], [None]])
+def test_invalid_tool_names_rejected_before_launch(fake_tools, invalid):
+    marker = fake_tools.tmpdir / "launched"
+    fake_tools.create_python_script("java", f"open({str(marker)!r}, 'w').close()\n")
+    with pytest.raises(TypeError):
+        probe_installed_tool_versions(invalid)
+    assert not marker.exists()
+
+
 # ---------------------------------------------------------------------------
 # (p) Evidence fields — argv and excerpt
 # ---------------------------------------------------------------------------
@@ -633,6 +710,14 @@ def test_safe_env_sets_locale():
     assert safe.get("LC_ALL") == "C"
     assert safe.get("LC_MESSAGES") == "C"
     assert safe.get("LANG") == "C"
+
+
+def test_safe_env_clears_launcher_injection(monkeypatch):
+    for key in ("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS",
+                "SCALA_OPTS", "PERL5OPT", "PERL5LIB", "VERILATOR_ROOT",
+                "GHDL_PREFIX", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES"):
+        monkeypatch.setenv(key, "injected")
+        assert key not in _build_safe_env()
 
 
 # ---------------------------------------------------------------------------

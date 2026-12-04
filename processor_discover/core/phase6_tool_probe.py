@@ -29,7 +29,7 @@ Each probe result is a :class:`ToolVersionProbeResult` carrying:
   ``"unprobed"``, ``"error"``.
 * ``argv`` — the fixed argv list used for the probe.
 * ``output_excerpt`` — bounded excerpt of captured output (≤ 64 KiB).
-* ``output_digest`` — SHA-256 hex digest of the full captured output.
+* ``output_digest`` — SHA-256 hex digest of retained version-stream bytes.
 * ``reason`` — human-readable explanation.
 
 A :class:`ToolVersionProbeResults` bundles all results for a single call.
@@ -38,12 +38,13 @@ A :class:`ToolVersionProbeResults` bundles all results for a single call.
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 import re
 import select
 import signal
 import subprocess
-import sys
+import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence
 
@@ -78,7 +79,7 @@ class ToolVersionProbeResult:
     output_excerpt : str
         Bounded excerpt of captured output (≤ 64 KiB).
     output_digest : str
-        SHA-256 hex digest of the full captured output (always present).
+        SHA-256 hex digest of retained version-stream bytes (always present).
     reason : str
         Human-readable explanation.
     """
@@ -199,10 +200,10 @@ def _probe_tool_version(
 ) -> ToolVersionProbeResult:
     """Execute the fixed probe command for *tool_name* with bounded output.
 
-    Uses ``Popen.communicate(timeout=...)`` for reliable process lifecycle
-    management (timeout → SIGTERM → SIGKILL), then bounds the captured
-    output to 64 KiB in memory.
+    Read both pipes incrementally, retaining at most 64 KiB combined. The
+    deadline covers pipe EOF, including descendants that inherit a pipe.
     """
+    timeout_seconds = _validated_timeout(timeout_seconds)
     if tool_name not in _TOOL_REGISTRY:
         return ToolVersionProbeResult(
             tool_name=tool_name,
@@ -218,6 +219,7 @@ def _probe_tool_version(
 
     # Build the safe environment: clear GIT_* and proxy vars, set locale.
     safe_env = _build_safe_env()
+    deadline = time.monotonic() + timeout_seconds
 
     try:
         proc = subprocess.Popen(
@@ -239,34 +241,54 @@ def _probe_tool_version(
             reason=f"Cannot launch {argv[0]}: binary not found or not executable",
         )
 
+    captured = {proc.stdout: bytearray(), proc.stderr: bytearray()}
+    open_pipes = set(captured)
+    retained = 0
+    failure = None
     try:
-        # communicate() handles timeout → SIGKILL + process cleanup.
-        stdout_data, stderr_data = proc.communicate(timeout=timeout_seconds)
-    except subprocess.TimeoutExpired:
-        # communicate() already sent SIGKILL; wait for cleanup.
-        proc.kill()
-        stdout_data, stderr_data = proc.communicate()
-        return ToolVersionProbeResult(
-            tool_name=tool_name,
-            version=None,
-            disposition="error",
-            argv=list(argv),
-            output_excerpt="",
-            output_digest=hashlib.sha256(b"").hexdigest(),
-            reason=f"Probe timed out after {timeout_seconds}s",
-        )
+        while open_pipes:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                failure = f"Probe timed out after {timeout_seconds}s"
+                break
+            ready, _, _ = select.select(list(open_pipes), [], [], remaining)
+            if not ready:
+                failure = f"Probe timed out after {timeout_seconds}s"
+                break
+            for pipe in ready:
+                # One extra byte detects overflow without retaining it.
+                chunk = os.read(pipe.fileno(), min(8192, MAX_OUTPUT_BYTES - retained + 1))
+                if not chunk:
+                    open_pipes.remove(pipe)
+                    continue
+                keep = min(len(chunk), MAX_OUTPUT_BYTES - retained)
+                captured[pipe].extend(chunk[:keep])
+                retained += keep
+                if keep < len(chunk):
+                    failure = "Captured output exceeded 64 KiB limit [OUTPUT_TRUNCATED]"
+                    break
+            if failure:
+                break
+        if not failure:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                failure = f"Probe timed out after {timeout_seconds}s"
+            else:
+                try:
+                    proc.wait(timeout=remaining)
+                except subprocess.TimeoutExpired:
+                    failure = f"Probe timed out after {timeout_seconds}s"
+    finally:
+        if failure or proc.poll() is None:
+            _kill_process_group(proc.pid, force=True)
+            try:
+                proc.wait(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                pass
+        for pipe in captured:
+            pipe.close()
 
-    # Select the relevant pipe based on tool convention.
-    if use_stderr:
-        raw_output = stderr_data
-    else:
-        raw_output = stdout_data
-
-    # Bound output to 64 KiB in memory.
-    overflowed = False
-    if len(raw_output) > MAX_OUTPUT_BYTES:
-        raw_output = raw_output[:MAX_OUTPUT_BYTES]
-        overflowed = True
+    raw_output = captured[proc.stderr if use_stderr else proc.stdout]
 
     output_digest = hashlib.sha256(raw_output).hexdigest()
 
@@ -285,15 +307,15 @@ def _probe_tool_version(
 
     rc = proc.returncode
 
-    if overflowed:
+    if failure:
         return ToolVersionProbeResult(
             tool_name=tool_name,
             version=None,
             disposition="error",
             argv=list(argv),
-            output_excerpt=excerpt + "\n[OUTPUT_TRUNCATED]",
+            output_excerpt=excerpt + ("\n[OUTPUT_TRUNCATED]" if "OUTPUT_TRUNCATED" in failure else ""),
             output_digest=output_digest,
-            reason="Captured output exceeded 64 KiB limit",
+            reason=failure,
         )
 
     if rc != 0:
@@ -333,7 +355,7 @@ def _probe_tool_version(
 
 
 def _build_safe_env() -> Dict[str, str]:
-    """Build a safe environment for probing: clear GIT_* and proxy vars."""
+    """Build a safe environment without launcher injection or network settings."""
     safe_env = os.environ.copy()
 
     # Clear Git-related variables
@@ -345,6 +367,18 @@ def _build_safe_env() -> Dict[str, str]:
     for key in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY",
                 "no_proxy", "NO_PROXY", "all_proxy", "ALL_PROXY"):
         safe_env.pop(key, None)
+
+    # These can alter launchers, inject code, or override tool roots.
+    for key in ("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS",
+                "JAVA_OPTS", "CLASSPATH", "SCALA_OPTS", "SBT_OPTS",
+                "MILL_OPTS", "PERL5OPT", "PERL5LIB", "PERLLIB",
+                "VERILATOR_ROOT", "GHDL_PREFIX", "BSC_OPTIONS",
+                "PYTHONPATH", "PYTHONHOME", "LD_PRELOAD", "LD_LIBRARY_PATH",
+                "BASH_ENV", "ENV"):
+        safe_env.pop(key, None)
+    for key in list(safe_env):
+        if key.startswith("DYLD_"):
+            del safe_env[key]
 
     # Set safe locale
     safe_env["LC_ALL"] = "C"
@@ -377,6 +411,13 @@ def _extract_version(text: str, regex: re.Pattern) -> Optional[str]:
         if not _is_unrelated_version(version):
             return version
     return None
+
+
+def _validated_timeout(value: float) -> float:
+    if (isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(value) or value <= 0):
+        raise ValueError("timeout_seconds must be positive and finite")
+    return min(value, MAX_TIMEOUT_SECONDS)
 
 
 # ---------------------------------------------------------------------------
@@ -412,9 +453,11 @@ def probe_installed_tool_versions(
     * Executables are resolved from the host PATH only.
     * Captured output is bounded to 64 KiB per tool.
     """
-    if timeout_seconds > MAX_TIMEOUT_SECONDS:
-        timeout_seconds = MAX_TIMEOUT_SECONDS
-
+    timeout_seconds = _validated_timeout(timeout_seconds)
+    if isinstance(tool_names, (str, bytes)) or not isinstance(tool_names, Sequence):
+        raise TypeError("tool_names must be a sequence of strings")
+    if any(not isinstance(name, str) for name in tool_names):
+        raise TypeError("tool_names must contain only strings")
     # Deduplicate in first-seen order
     seen: set[str] = set()
     unique_names: list[str] = []
