@@ -1,0 +1,465 @@
+#!/usr/bin/env python3
+"""Evaluate Discover against pinned RV-Bench Verilog/SystemVerilog source trees.
+
+The native configurations are used for cohort selection and post-run comparison
+only. The autonomous Discover process receives a Git-exported source tree and
+repository URL; it receives no native file list, top, parameters, or MCP data.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+
+HDL_SUFFIXES = {".v", ".sv"}
+GENERATED_SUFFIXES = {".scala", ".bsv", ".bs", ".py"}
+SCHEMA = "rvbench-discover-hdl-evaluation-v1"
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def tree_digest(root: Path) -> str:
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or any(part in {".git", "__pycache__", ".pytest_cache"} for part in path.relative_to(root).parts):
+            continue
+        digest.update(str(path.relative_to(root)).encode())
+        digest.update(bytes.fromhex(sha256(path)))
+    return digest.hexdigest()
+
+
+def write_json(path: Path, value: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as file:
+        json.dump(value, file, indent=2, sort_keys=True)
+        file.write("\n")
+        name = file.name
+    os.replace(name, path)
+
+
+def git_revision(path: Path) -> str:
+    result = subprocess.run(["git", "-C", str(path), "rev-parse", "HEAD"],
+                            text=True, capture_output=True, check=True)
+    return result.stdout.strip()
+
+
+def frontend_versions() -> dict[str, str]:
+    versions = {}
+    for tool in ("verilator", "ghdl", "fusesoc", "bender", "yosys", "bsc"):
+        executable = shutil.which(tool)
+        if not executable:
+            versions[tool] = "unavailable"
+            continue
+        try:
+            result = subprocess.run([executable, "--version"], capture_output=True,
+                                    text=True, timeout=5)
+            versions[tool] = (result.stdout or result.stderr).splitlines()[0][:300]
+        except (OSError, subprocess.TimeoutExpired, IndexError):
+            versions[tool] = "version_unavailable"
+    return versions
+
+
+def native_hdl(native: dict) -> bool:
+    """Select authored RTL, not generated Verilog listed as a benchmark output."""
+    files = native.get("files") or []
+    if not any(isinstance(f, str) and Path(f).suffix.lower() in HDL_SUFFIXES for f in files):
+        return False
+    authored = native.get("source_files") or []
+    if any(isinstance(f, str) and Path(f).suffix.lower() in GENERATED_SUFFIXES for f in authored):
+        return False
+    recipe = str(native.get("pre_script") or "").lower()
+    build_tool = str(native.get("build_tool") or "").lower()
+    if any(term in f"{recipe} {build_tool}" for term in
+           ("bsc ", "bluespec", "sbt", "mill", "scala", "chisel", "spinal", "amaranth", "nmigen")):
+        return False
+    return True
+
+
+def cohort(bench: Path, requested: set[str] | None = None) -> list[dict]:
+    selection = json.loads((bench / "config/release-selection-v1.3.json").read_text())
+    keys = selection["config_keys"]
+    if len(keys) != 202 or len(set(keys)) != 202:
+        raise ValueError("release-selection-v1.3 must contain 202 distinct keys")
+    unknown = (requested or set()) - set(keys)
+    if unknown:
+        raise ValueError(f"keys outside release selection: {sorted(unknown)}")
+    rows = []
+    for key in keys:
+        path = bench / "config/cores" / f"{key}.json"
+        native = json.loads(path.read_text())
+        files = native.get("files")
+        if not isinstance(files, list):
+            raise ValueError(f"{key}: files is not a list")
+        if not native_hdl(native):
+            continue
+        if requested is not None and key not in requested:
+            continue
+        folder = native.get("folder", key)
+        if not isinstance(folder, str) or folder in {"", ".", ".."} or Path(folder).name != folder:
+            raise ValueError(f"{key}: unsafe folder")
+        source = bench / "cores" / folder
+        if not source.is_dir():
+            raise FileNotFoundError(f"{key}: missing source checkout: {source}")
+        tree = subprocess.run(["git", "-C", str(source), "rev-parse", "HEAD^{tree}"],
+                              capture_output=True, text=True, check=True).stdout.strip()
+        rows.append({"key": key, "native_config_sha256": sha256(path),
+                     "source": str(source), "revision": git_revision(source),
+                     "source_tree_digest": tree,
+                     "repository": native.get("repository"),
+                     "native_top": native.get("top_module"),
+                     "native_files": files, "native_params": native.get("parameters"),
+                     "native_sim_files": native.get("sim_files"),
+                     "native_defines": native.get("defines"),
+                     "native_flags": native.get("extra_flags"),
+                     "native_simulation_flags": native.get("simulation_extra_flags"),
+                     "native_language_version": native.get("language_version"),
+                     "native_include_dirs": native.get("include_dirs"),
+                     "preparation_required": bool(native.get("pre_script")),
+                     "generated_files": [f for f in files if isinstance(f, str) and not (source / f).is_file()]})
+    if requested is not None and len(rows) != len(requested):
+        excluded = requested - {r["key"] for r in rows}
+        raise ValueError(f"requested keys lack declared Verilog/SystemVerilog files: {sorted(excluded)}")
+    return rows
+
+
+def export_git(source: Path, revision: str, destination: Path) -> None:
+    # A local clone gives Discover real Git provenance while excluding edits and
+    # untracked files in RV-Bench's checkout. Objects are shared to bound disk use.
+    subprocess.run(["git", "clone", "--shared", "--no-checkout", "--quiet", str(source), str(destination)],
+                   capture_output=True, text=True, check=True)
+    subprocess.run(["git", "-C", str(destination), "checkout", "--quiet", "--detach", revision],
+                   capture_output=True, text=True, check=True)
+    if git_revision(destination) != revision:
+        raise RuntimeError("staged source revision changed")
+
+
+def invoke(command: list[str], cwd: Path, timeout: float, stdout: Path, stderr: Path,
+           discover: Path) -> tuple[int | None, bool]:
+    env = {key: value for key, value in os.environ.items()
+           if not any(term in key.upper() for term in ("MCP", "CODEX", "OPENAI", "ANTHROPIC", "OPENCODE"))
+           and not key.startswith("GIT_")}
+    env["PYTHONPATH"] = str(discover)
+    with stdout.open("w") as out, stderr.open("w") as err:
+        proc = subprocess.Popen(command, cwd=cwd, env=env, stdout=out, stderr=err,
+                                start_new_session=True)
+        try:
+            return proc.wait(timeout=timeout), False
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            return None, True
+
+
+def classify(returncode: int | None, timed_out: bool, result: dict | None) -> str:
+    if timed_out:
+        return "timeout"
+    if not isinstance(result, dict):
+        return "runner_failure"
+    status = result.get("status")
+    if status in {"validated", "no_success", "blocked", "tool_failure"}:
+        return status
+    return "runner_failure"
+
+
+def compare(row: dict, result: dict | None, config: dict | None, report: dict | None,
+            outcome: str) -> dict:
+    """Describe observable agreement without claiming RV-Bench equivalence."""
+    config = config if isinstance(config, dict) else {}
+    report = report if isinstance(report, dict) else {}
+    result = result if isinstance(result, dict) else {}
+    source_sets = config.get("source_sets") or {}
+    elaboration = config.get("elaboration") or {}
+    design = config.get("design") or {}
+    simulation = (config.get("tool_options") or {}).get("simulation") or {}
+    discovered_files = source_sets.get("files")
+    native_files = row["native_files"]
+    discovered_top = elaboration.get("top")
+    params = design.get("selected_values")
+    flags = simulation.get("flags")
+    defines = simulation.get("defines")
+    prep = report.get("preparation_invocations") or []
+    candidates = [{"candidate_id": c.get("candidate_id"), "top": c.get("top_module"),
+                   "status": c.get("status"), "validation_level": c.get("validation_level"),
+                   "top_file": c.get("top_file")}
+                  for c in report.get("candidates", []) if isinstance(c, dict)]
+    native_top_candidates = [c for c in candidates if c["top"] == row["native_top"]]
+    selected_candidate = next((c for c in report.get("candidates", [])
+                               if isinstance(c, dict) and c.get("candidate_id") == result.get("selected_candidate_id")), None)
+    invocations = selected_candidate.get("invocations") if isinstance(selected_candidate, dict) else None
+    selected_invocation = next((entry for entry in reversed(invocations or [])
+                                if isinstance(entry, dict) and entry.get("outcome") == "success"), None)
+    if selected_invocation is None:
+        selected_invocation = next((entry for entry in reversed(invocations or [])
+                                    if isinstance(entry, dict) and entry.get("exit_code") == 0), None)
+    actual_argv = selected_invocation.get("argv") if isinstance(selected_invocation, dict) else None
+    missing_tool = any(isinstance(p, dict) and p.get("outcome") == "unavailable"
+                       and any(term in str(p.get("reason", "")).lower() for term in
+                               ("executable unavailable", "not installed", "command not found")) for p in prep)
+    if outcome == "validated":
+        assessment = "partial"
+    elif outcome == "timeout":
+        assessment = "timeout"
+    elif missing_tool:
+        assessment = "environment_limitation"
+    elif row.get("generated_files"):
+        assessment = "preparation_dependent"
+    else:
+        assessment = outcome
+    source_match = discovered_files == native_files if isinstance(discovered_files, list) else None
+    parameter_match = params == row.get("native_params")
+    define_match = defines == row.get("native_defines")
+    native_include_dirs = row.get("native_include_dirs") or []
+    discovered_include_dirs = source_sets.get("include_dirs") or []
+    include_match = discovered_include_dirs == native_include_dirs
+    native_flags = (row.get("native_flags") or []) + (row.get("native_simulation_flags") or [])
+    required_flags_present = isinstance(actual_argv, list) and all(flag in actual_argv for flag in native_flags)
+    native_language = row.get("native_language_version")
+    if native_language is None:
+        language_match = True
+    else:
+        language_match = (isinstance(actual_argv, list) and
+                          any(actual_argv[i:i + 2] == ["--language", native_language]
+                              for i in range(len(actual_argv) - 1)))
+    strict_match = bool(outcome == "validated" and discovered_top == row["native_top"]
+                        and source_match is True and parameter_match and define_match
+                        and include_match and required_flags_present and language_match
+                        and result.get("selected_candidate_id")
+                        and result.get("validation_level") not in (None, "none"))
+    return {
+        "assessment": assessment,
+        "candidate_id": result.get("selected_candidate_id"),
+        "all_candidates": candidates,
+        "native_top_candidate_statuses": native_top_candidates,
+        "validation_level": result.get("validation_level"),
+        "native_top": row["native_top"], "discovered_top": discovered_top,
+        "top_match": discovered_top == row["native_top"] if discovered_top else None,
+        "native_file_count": len(native_files),
+        "discovered_file_count": len(discovered_files) if isinstance(discovered_files, list) else None,
+        "ordered_source_match": source_match,
+        "source_overlap_count": len(set(discovered_files) & set(native_files)) if isinstance(discovered_files, list) and all(isinstance(f, str) for f in discovered_files + native_files) else None,
+        "native_params": row.get("native_params"), "discovered_selected_values": params,
+        "parameter_match": parameter_match,
+        "native_sim_files": row.get("native_sim_files"),
+        "native_defines": row.get("native_defines"),
+        "discovered_simulation_defines": defines,
+        "define_match": define_match,
+        "include_match": include_match,
+        "required_flags_present": required_flags_present,
+        "native_language_version": native_language,
+        "selected_validation_argv": actual_argv,
+        "language_match": language_match,
+        "strict_reference_match": strict_match,
+        "native_extra_flags": row.get("native_flags"),
+        "native_simulation_extra_flags": row.get("native_simulation_flags"),
+        "discovered_simulation_flags": flags,
+        "native_include_dirs": row.get("native_include_dirs"),
+        "discovered_include_dirs": source_sets.get("include_dirs"),
+        "missing_reference_files_at_pin": row.get("generated_files", []),
+        "preparation_required": row.get("preparation_required", False),
+        "preparation_invocations": [{"command": p.get("command"), "outcome": p.get("outcome"),
+                                     "reason": p.get("reason")} for p in prep if isinstance(p, dict)],
+        "equivalence_proven": False,
+    }
+
+
+def decide_evaluation(record: dict) -> tuple[str, str]:
+    auto = record["runs"].get("autonomous", {})
+    guided = record["runs"].get("guided", {})
+    evidence = auto.get("assessment") or {}
+    guided_evidence = guided.get("assessment") or {}
+    if evidence.get("strict_reference_match"):
+        return "autonomous", "RV-Bench simulation and synthesis equivalence are not established"
+    if auto.get("outcome") == "validated" and evidence.get("discovered_top") != record.get("native_top"):
+        if any(c.get("status") in {"compilation_success", "validated", "success"}
+               for c in evidence.get("native_top_candidate_statuses", [])):
+            return "valid_alternative", "selected top differs from reference; native top compiled as another candidate"
+    if guided_evidence.get("strict_reference_match"):
+        return "guided", "reference top required a guided run; autonomous equivalence is not established"
+    if evidence.get("assessment") == "timeout":
+        return "timeout", "autonomous run exceeded its wall-clock limit"
+    if evidence.get("assessment") == "environment_limitation":
+        return "environment_limitation", "a required frontend or preparation tool was unavailable"
+    if not record.get("native_top"):
+        return "reference_limitation", "reference top or authored source is unavailable at the pinned revision"
+    if record.get("generated_files") and auto.get("outcome") != "validated":
+        return "preparation_dependent", "reference RTL requires generated inputs absent from the pinned source tree"
+    if evidence.get("assessment") == "preparation_dependent":
+        return "preparation_dependent", "reference RTL requires preparation absent from the pinned source tree"
+    if auto.get("outcome") == "validated":
+        return "partial", "validated candidate lacks strict top, ordered source, define, or parameter agreement"
+    return "partial", f"autonomous discovery ended {auto.get('outcome', 'without a validated result')}"
+
+
+def run_one(row: dict, output: Path, discover: Path, timeout: float,
+            max_candidates: int, guided: bool) -> dict:
+    key = row["key"]
+    root = output / "cases" / key
+    root.mkdir(parents=True, exist_ok=True)
+    record = {"key": key, "revision": row["revision"], "source_tree_digest": row["source_tree_digest"],
+              "native_config_sha256": row["native_config_sha256"],
+              "repository": row["repository"], "native_top": row["native_top"],
+              "native_files": row["native_files"], "native_sim_files": row.get("native_sim_files"),
+              "generated_files": row["generated_files"],
+              "preparation_required": row["preparation_required"], "runs": {}}
+    for mode in (["autonomous", "guided"] if guided else ["autonomous"]):
+        run_dir = root / mode
+        run_dir.mkdir(exist_ok=True)
+        scratch = tempfile.TemporaryDirectory(prefix=f"discover-eval-{key}-{mode}-", dir="/tmp")
+        source = Path(scratch.name) / Path(row["source"]).name
+        started = time.monotonic()
+        staged = False
+        try:
+            export_git(Path(row["source"]), row["revision"], source)
+            staged = True
+            command = [sys.executable, "-m", "processor_discover.cli",
+                       "--processor-url", row["repository"], "--local-repo", str(source),
+                       "--core-name", key, "--config-path", str(run_dir / "config"),
+                       "--max-candidates", str(max_candidates), "--run-timeout", str(timeout),
+                       "--output-mode", "json", "--result-version", "1.0"]
+            if mode == "guided" and isinstance(row["native_top"], str) and row["native_top"]:
+                command += ["--top-module", row["native_top"]]
+            elif mode == "guided":
+                record["runs"][mode] = {"outcome": "skipped_no_native_top"}
+                continue
+            (run_dir / "command.json").write_text(json.dumps(command, indent=2) + "\n")
+            code, timed_out = invoke(command, run_dir, timeout + 30,
+                                     run_dir / "stdout.log", run_dir / "stderr.log", discover)
+            try:
+                result = json.loads((run_dir / "stdout.log").read_text())
+            except (OSError, ValueError):
+                result = None
+            outcome = classify(code, timed_out, result)
+            report = result.get("report_path") if isinstance(result, dict) else None
+            config = result.get("canonical_config_path") if isinstance(result, dict) else None
+            if report and Path(report).is_file():
+                shutil.copy2(report, run_dir / "discovery-report.json")
+            if config and Path(config).is_file() and Path(config).resolve() != (run_dir / "config" / Path(config).name).resolve():
+                shutil.copy2(config, run_dir / "config" / Path(config).name)
+            config_data = None
+            if config and Path(config).is_file():
+                config_data = json.loads(Path(config).read_text())
+            report_data = json.loads((run_dir / "discovery-report.json").read_text()) if (run_dir / "discovery-report.json").is_file() else None
+            assessment = compare(row, result, config_data, report_data, outcome)
+            record["runs"][mode] = {"outcome": outcome, "exit_code": code, "timed_out": timed_out,
+                                    "result": result, "report_preserved": (run_dir / "discovery-report.json").is_file(),
+                                    "assessment": assessment,
+                                    "elapsed_seconds": round(time.monotonic() - started, 3)}
+        except Exception as exc:
+            record["runs"][mode] = {"outcome": "runner_failure" if staged else "source_unavailable",
+                                    "error": str(exc),
+                                    "elapsed_seconds": round(time.monotonic() - started, 3)}
+        finally:
+            scratch.cleanup()
+        write_json(run_dir / "evaluation.json", record["runs"][mode])
+    record["evaluation_outcome"], record["not_proven"] = decide_evaluation(record)
+    return record
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bench", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--keys", help="comma-separated release keys; omit for all Verilog/SystemVerilog cases")
+    parser.add_argument("--discover", type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument("--timeout", type=float, default=300)
+    parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--max-candidates", type=int, default=4)
+    parser.add_argument("--guided", action="store_true", help="run a separate diagnostic with the native top")
+    parser.add_argument("--resume", action="store_true")
+    args = parser.parse_args(argv)
+    if args.timeout <= 0 or args.jobs < 1 or args.max_candidates < 1:
+        parser.error("timeout, jobs and max-candidates must be positive")
+    bench, output, discover = args.bench.resolve(), args.output.resolve(), args.discover.resolve()
+    if output == discover or discover in output.parents:
+        parser.error("output must be outside the Discover checkout")
+    requested = set(args.keys.split(",")) if args.keys else None
+    rows = cohort(bench, requested)
+    release_keys = json.loads((bench / "config/release-selection-v1.3.json").read_text())["config_keys"]
+    eligible_total = sum(native_hdl(json.loads((bench / "config/cores" / f"{key}.json").read_text()))
+                         for key in release_keys)
+    if eligible_total != 150:
+        parser.error(f"release native Verilog/SystemVerilog cohort changed: {eligible_total} != 150")
+    pins = [{k: r[k] for k in ("key", "revision", "source_tree_digest", "native_config_sha256")} for r in rows]
+    identity = {"schema": SCHEMA, "selection_sha256": sha256(bench / "config/release-selection-v1.3.json"),
+                "selection_schema_version": json.loads((bench / "config/release-selection-v1.3.json").read_text()).get("schema_version"),
+                "bench_revision": git_revision(bench),
+                "reference_schema_sha256": sha256(bench / "schema/core-config.schema.json"),
+                "reference_project_sha256": sha256(bench / "pyproject.toml"),
+                "frontend_versions": frontend_versions(),
+                "discover_revision": git_revision(discover), "discover_tree_sha256": tree_digest(discover),
+                "harness_sha256": sha256(Path(__file__)), "pins": pins,
+                "timeout": args.timeout, "jobs": args.jobs,
+                "max_candidates": args.max_candidates, "guided": args.guided,
+                "mcp_assistance": "disabled", "agent_fallback": "disabled",
+                "source_preparation": "pristine_git_checkout"}
+    manifest_path = output / "manifest.json"
+    snapshot = output / "discover_snapshot"
+    if args.resume:
+        if not manifest_path.is_file() or json.loads(manifest_path.read_text())["identity"] != identity:
+            parser.error("resume requires the same selection, source revisions, Discover revision and options")
+        if not snapshot.is_dir() or tree_digest(snapshot) != identity["discover_tree_sha256"]:
+            parser.error("Discover code snapshot is missing or changed")
+        manifest = json.loads(manifest_path.read_text())
+    else:
+        if manifest_path.exists():
+            parser.error("output already has a manifest; use --resume or a new output directory")
+        shutil.copytree(discover, snapshot,
+                        ignore=shutil.ignore_patterns(".git", "__pycache__", ".pytest_cache"))
+        if tree_digest(snapshot) != identity["discover_tree_sha256"]:
+            parser.error("Discover checkout changed while preparing the snapshot")
+        manifest = {"identity": identity, "cases": {},
+                    "equivalence_limit": "A validated Discover config passed Discover's gate. Top and file overlap are descriptive only; they do not establish RV-Bench simulation, synthesis, or configuration equivalence."}
+        write_json(manifest_path, manifest)
+    pending = [r for r in rows if r["key"] not in manifest["cases"]]
+    for row in pending:
+        old = output / "cases" / row["key"]
+        if old.exists():
+            archive = output / "incomplete" / f"{row['key']}-{time.time_ns()}"
+            archive.parent.mkdir(parents=True, exist_ok=True)
+            old.rename(archive)
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        futures = {pool.submit(run_one, row, output, snapshot, args.timeout,
+                               args.max_candidates, args.guided): row["key"] for row in pending}
+        for future in as_completed(futures):
+            key = futures[future]
+            try:
+                manifest["cases"][key] = future.result()
+            except Exception as exc:
+                manifest["cases"][key] = {"key": key, "runs": {"autonomous": {"outcome": "runner_failure", "error": str(exc)}}}
+            write_json(manifest_path, manifest)
+            print(f"{key}: {manifest['cases'][key]['runs']['autonomous']['outcome']}", flush=True)
+    counts = Counter(case["runs"]["autonomous"]["outcome"] for case in manifest["cases"].values())
+    assessments = Counter(case["runs"]["autonomous"].get("assessment", {}).get("assessment", "unassessed")
+                          for case in manifest["cases"].values())
+    evaluation_counts = Counter(case.get("evaluation_outcome", "runner_failure")
+                                for case in manifest["cases"].values())
+    summary = {"schema": SCHEMA, "release_count": 202, "eligible_count": eligible_total,
+               "selected_count": len(rows),
+               "completed_count": len(manifest["cases"]),
+               "overall_denominator": 202, "eligible_denominator": eligible_total,
+               "selected_denominator": len(rows),
+               "autonomous_outcomes": dict(sorted(counts.items())),
+               "evaluation_outcomes": dict(sorted(evaluation_counts.items())),
+               "assessments": dict(sorted(assessments.items())), "manifest": str(manifest_path),
+               "equivalence_limit": manifest["equivalence_limit"]}
+    write_json(output / "summary.json", summary)
+    print(json.dumps(summary, sort_keys=True))
+    return 0 if len(manifest["cases"]) == len(rows) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

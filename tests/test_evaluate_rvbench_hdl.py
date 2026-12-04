@@ -1,0 +1,206 @@
+"""Focused checks for the release HDL evaluation harness."""
+
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+
+import pytest
+
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts/evaluate_rvbench_hdl.py"
+spec = importlib.util.spec_from_file_location("evaluate_rvbench_hdl", SCRIPT)
+assert spec and spec.loader
+evaluation = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(evaluation)
+
+
+def git(path, *args):
+    return subprocess.run(["git", "-C", str(path), *args], check=True,
+                          text=True, capture_output=True).stdout.strip()
+
+
+def test_pristine_copy_excludes_dirty_and_untracked_files(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    git(source, "init")
+    git(source, "config", "user.email", "test@example.invalid")
+    git(source, "config", "user.name", "Test")
+    (source / "core.sv").write_text("module original; endmodule\n")
+    git(source, "add", "core.sv")
+    git(source, "commit", "-m", "initial")
+    revision = git(source, "rev-parse", "HEAD")
+    (source / "core.sv").write_text("module modified; endmodule\n")
+    (source / "extra.sv").write_text("module extra; endmodule\n")
+    staged = tmp_path / "staged"
+    evaluation.export_git(source, revision, staged)
+    assert (staged / "core.sv").read_text() == "module original; endmodule\n"
+    assert not (staged / "extra.sv").exists()
+    assert evaluation.git_revision(staged) == revision
+    assert git(staged, "status", "--porcelain") == ""
+
+
+def test_native_metadata_selects_verilog_and_systemverilog(tmp_path):
+    bench = tmp_path / "bench"
+    (bench / "config/cores").mkdir(parents=True)
+    (bench / "cores").mkdir()
+    keys = [f"core{i}" for i in range(202)]
+    (bench / "config/release-selection-v1.3.json").write_text(json.dumps({"config_keys": keys}))
+    for i, key in enumerate(keys):
+        source = bench / "cores" / key
+        source.mkdir()
+        git(source, "init")
+        git(source, "config", "user.email", "test@example.invalid")
+        git(source, "config", "user.name", "Test")
+        (source / "README").write_text(key)
+        git(source, "add", ".")
+        git(source, "commit", "-m", "initial")
+        suffix = ".sv" if i == 0 else ".v" if i == 1 else ".vhd"
+        (bench / "config/cores" / f"{key}.json").write_text(json.dumps({
+            "folder": key, "repository": "https://example.invalid/core",
+            "top_module": key, "files": [f"rtl/core{suffix}"]}))
+    rows = evaluation.cohort(bench)
+    assert [r["key"] for r in rows] == keys[:2]
+    with pytest.raises(ValueError, match="lack declared"):
+        evaluation.cohort(bench, {keys[2]})
+
+
+@pytest.mark.parametrize("authored,recipe", [
+    (["src/Core.scala"], "sbt run"),
+    (["src/Core.bsv"], "bsc -u Core.bsv"),
+    (["minerva/core.py"], "python cli.py generate"),
+    ([], "mill -i core.runMain"),
+    ([], "amaranth generate"),
+])
+def test_generated_verilog_is_excluded(authored, recipe):
+    assert not evaluation.native_hdl({"files": ["generated/core.v"],
+                                      "source_files": authored, "pre_script": recipe})
+    assert evaluation.native_hdl({"files": ["rtl/core.sv"],
+                                  "source_files": ["rtl/pkg.sv"], "pre_script": "bender checkout"})
+
+
+def test_real_release_has_exact_native_hdl_cohort():
+    bench = Path("/home/gabcro/Code/Processor_CI/RV-Bench")
+    if not bench.is_dir():
+        pytest.skip("RV-Bench checkout unavailable")
+    rows = evaluation.cohort(bench)
+    names = {row["key"] for row in rows}
+    assert len(rows) == 150
+    assert {"picorv32", "ibex", "serv"} <= names
+    assert not {"VexRiscv", "rocket-chip", "minerva", "flute_minimal"} & names
+
+
+def test_neutral_v11_comparison_is_partial_even_with_matching_top_and_sources():
+    row = {"native_top": "cpu", "native_files": ["rtl/cpu.sv"], "native_params": {},
+           "native_flags": [], "native_include_dirs": ["rtl"], "generated_files": [],
+           "preparation_required": False}
+    config = {"elaboration": {"top": "cpu"}, "source_sets": {"files": ["rtl/cpu.sv"],
+              "include_dirs": ["rtl"]}, "design": {"selected_values": {}},
+              "tool_options": {"simulation": {"flags": {}}}}
+    result = {"selected_candidate_id": "candidate-1", "validation_level": "lint"}
+    report = {"candidates": [{"candidate_id": "candidate-1", "top_module": "cpu",
+                              "invocations": [{"argv": ["verilator"], "exit_code": 0}]}]}
+    match = evaluation.compare(row, result, config, report, "validated")
+    assert match["assessment"] == "partial"
+    assert match["top_match"] is True
+    assert match["ordered_source_match"] is True
+    assert match["candidate_id"] == "candidate-1"
+    assert match["validation_level"] == "lint"
+    assert match["equivalence_proven"] is False
+    assert match["strict_reference_match"] is True
+    assert evaluation.decide_evaluation({"native_top": "cpu", "runs": {
+        "autonomous": {"outcome": "validated", "assessment": match}}})[0] == "autonomous"
+
+
+def test_valid_alternative_and_guided_are_separate_outcomes():
+    alternative = {"assessment": "partial", "strict_reference_match": False,
+                   "discovered_top": "wrapper", "native_top_candidate_statuses": [
+                       {"top": "cpu", "status": "compilation_success"}]}
+    record = {"native_top": "cpu", "runs": {"autonomous": {
+        "outcome": "validated", "assessment": alternative}}}
+    assert evaluation.decide_evaluation(record)[0] == "valid_alternative"
+    record["runs"]["autonomous"] = {"outcome": "no_success", "assessment": {"assessment": "no_success"}}
+    record["runs"]["guided"] = {"outcome": "validated", "assessment": {"strict_reference_match": True}}
+    assert evaluation.decide_evaluation(record)[0] == "guided"
+
+
+def test_all_candidates_and_native_top_alternative_are_recorded():
+    row = {"native_top": "cpu", "native_files": ["rtl/cpu.sv"], "native_params": None,
+           "native_defines": None, "generated_files": []}
+    report = {"candidates": [
+        {"candidate_id": "other", "top_module": "wrapper", "status": "compilation_success", "validation_level": "lint"},
+        {"candidate_id": "native", "top_module": "cpu", "status": "compilation_success", "validation_level": "lint"}]}
+    evidence = evaluation.compare(row, {"selected_candidate_id": "other"},
+                                  {"elaboration": {"top": "wrapper"}}, report, "validated")
+    assert len(evidence["all_candidates"]) == 2
+    assert evidence["native_top_candidate_statuses"][0]["candidate_id"] == "native"
+
+
+def test_missing_frontend_and_generated_reference_classification():
+    row = {"native_top": "cpu", "native_files": ["generated/cpu.v"],
+           "generated_files": ["generated/cpu.v"], "preparation_required": True}
+    report = {"preparation_invocations": [{"command": "fusesoc", "outcome": "unavailable",
+              "reason": "FuseSoC executable unavailable"}]}
+    assert evaluation.compare(row, {}, None, report, "blocked")["assessment"] == "environment_limitation"
+    assert evaluation.compare(row, {}, None, {}, "blocked")["assessment"] == "preparation_dependent"
+
+
+def test_successful_run_preserves_neutral_config_and_removes_temporary_clone(tmp_path):
+    source = tmp_path / "cpu_repo"
+    source.mkdir()
+    git(source, "init")
+    git(source, "config", "user.email", "test@example.invalid")
+    git(source, "config", "user.name", "Test")
+    (source / "cpu.sv").write_text("module cpu; endmodule\n")
+    git(source, "add", ".")
+    git(source, "commit", "-m", "initial")
+    discover = tmp_path / "discover"
+    package = discover / "processor_discover"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("")
+    (package / "cli.py").write_text('''
+import json
+from pathlib import Path
+import sys
+args = sys.argv
+root = Path(args[args.index("--config-path") + 1])
+root.mkdir(parents=True)
+config = root / "cpu.json"
+config.write_text(json.dumps({"kind": "core-config", "schema_version": "1.1.0",
+    "elaboration": {"top": "cpu"}, "source_sets": {"files": ["cpu.sv"]}}))
+report = root / "report.json"
+report.write_text(json.dumps({"preparation_invocations": [],
+    "candidates": [{"candidate_id": "c1", "top_module": "cpu",
+        "invocations": [{"argv": ["verilator"], "exit_code": 0}]}]}))
+print(json.dumps({"status": "validated", "validation_level": "lint",
+    "selected_candidate_id": "c1", "canonical_config_path": str(config),
+    "report_path": str(report)}))
+''')
+    row = {"key": "cpu", "source": str(source), "revision": git(source, "rev-parse", "HEAD"),
+           "source_tree_digest": git(source, "rev-parse", "HEAD^{tree}"),
+           "native_config_sha256": "test", "repository": "https://example.invalid/cpu",
+           "native_top": "cpu", "native_files": ["cpu.sv"], "native_params": None,
+           "native_flags": [], "native_include_dirs": [], "generated_files": [],
+           "preparation_required": False}
+    output = tmp_path / "result"
+    record = evaluation.run_one(row, output, discover, 10, 1, False)
+    run = record["runs"]["autonomous"]
+    assert run["outcome"] == "validated"
+    assert run["assessment"]["assessment"] == "partial"
+    assert record["evaluation_outcome"] == "autonomous"
+    assert record["not_proven"]
+    assert run["assessment"]["top_match"] is True
+    assert (output / "cases/cpu/autonomous/discovery-report.json").is_file()
+    assert (output / "cases/cpu/autonomous/config/cpu.json").is_file()
+    assert not (output / "cases/cpu/autonomous/scratch").exists()
+
+
+@pytest.mark.parametrize("code,timed,result,expected", [
+    (0, False, {"status": "validated"}, "validated"),
+    (11, False, {"status": "no_success"}, "no_success"),
+    (12, False, {"status": "blocked"}, "blocked"),
+    (None, True, None, "timeout"),
+    (1, False, None, "runner_failure"),
+])
+def test_outcome_classification(code, timed, result, expected):
+    assert evaluation.classify(code, timed, result) == expected
