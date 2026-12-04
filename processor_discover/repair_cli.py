@@ -46,7 +46,8 @@ def _safe_relative(raw: str) -> list[str]:
     return parts
 
 
-def _source_bytes(root: Path, raw: str, limit: int = MAX_SOURCE) -> bytes:
+def _source_bytes(root: Path, raw: str, limit: int = MAX_SOURCE,
+                  *, excerpt: bool = False) -> bytes | tuple[bytes, bool]:
     """Walk each component with O_NOFOLLOW; reject symlinks and special files."""
     parts = _safe_relative(raw)
     directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -59,14 +60,21 @@ def _source_bytes(root: Path, raw: str, limit: int = MAX_SOURCE) -> bytes:
         try:
             mode = os.fstat(fd).st_mode
             size = os.fstat(fd).st_size
-            if not stat_module.S_ISREG(mode) or size > limit:
+            if not stat_module.S_ISREG(mode) or (size > limit and not excerpt):
                 raise RepairInputError("source is not a bounded regular file")
             with os.fdopen(fd, "rb", closefd=False) as stream:
-                data = stream.read(limit + 1)
-            if len(data) > limit or b"\0" in data:
+                data = stream.read((min(limit, 16 * 1024) if size > limit else limit + 1))
+            truncated = size > limit or len(data) > limit
+            if (truncated and not excerpt) or b"\0" in data:
                 raise RepairInputError("source is not bounded UTF-8 text")
-            data.decode("utf-8")
-            return data
+            data = data[:limit]
+            try:
+                data.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                if not excerpt or not truncated or exc.reason != "unexpected end of data" or exc.start < len(data) - 4:
+                    raise RepairInputError("source is not bounded UTF-8 text") from exc
+                data = data[:exc.start]
+            return (data, truncated) if excerpt else data
         finally:
             os.close(fd)
     finally:
@@ -500,15 +508,17 @@ def main(argv: list[str] | None = None) -> int:
                 raise RepairInputError("report lacks reusable source pin")
             _check_checkout(report, root)
             path = args.path or ""
-            data = _source_bytes(root, path)
+            data, truncated = _source_bytes(root, path, excerpt=True)
             digest = hashlib.sha256(data).hexdigest()
             expected = report.get("provenance", {}).get("source_digests", {}).get(path)
-            if expected is not None and digest != expected:
+            if expected is not None and not truncated and digest != expected:
                 raise RepairInputError("source file changed since report")
             source_text = data.decode("utf-8")
             if _FORBIDDEN.search(source_text):
                 source_text = "[redacted]"
-            _reply({"path": path, "sha256": digest, "text": source_text})
+            _reply({"path": path, "sha256": None if truncated else digest,
+                    "excerpt_sha256": digest if truncated else None,
+                    "truncated": truncated, "text": source_text})
         elif args.operation in ("propose", "validate", "result"):
             if not args.proposal:
                 raise RepairInputError("proposal path required")

@@ -91,6 +91,25 @@ def test_reads_and_submission(case, capsys):
     assert _call(case, "result", capsys, "--proposal", str(proposal))[1]["status"] == "pending_runner_integration"
 
 
+def test_bounded_prefix_exposes_large_repository_script_without_full_digest(case, capsys):
+    root, report_path, _, _ = case
+    script = root / "configs" / "veer.config"
+    script.parent.mkdir()
+    script.write_text("#!/usr/bin/env perl\n" + "# source clue\n" * 6000)
+    _git("add", "configs/veer.config", cwd=root)
+    _git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+         "commit", "-qm", "script pin", cwd=root)
+    report = json.loads(report_path.read_text())
+    report["source_revision"] = _git("rev-parse", "HEAD", cwd=root)
+    report_path.write_text(json.dumps(report))
+    code, reply = _call(case, "source", capsys, "--path", "configs/veer.config")
+    assert code == 0
+    assert reply["truncated"] is True and reply["sha256"] is None
+    assert reply["text"].startswith("#!/usr/bin/env perl\n")
+    assert len(reply["text"].encode()) <= 16 * 1024
+    assert reply["excerpt_sha256"] == hashlib.sha256(reply["text"].encode()).hexdigest()
+
+
 def test_symlink_and_stale_pin_fail(case, capsys, tmp_path):
     root, report, _, proposal = case
     (root / "rtl" / "outside").symlink_to(tmp_path / "outside")
