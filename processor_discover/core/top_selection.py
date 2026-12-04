@@ -683,6 +683,7 @@ def rank_top_candidates(
 
     # Normalize repo name: remove hyphens and underscores for matching
     repo_normalized = repo_lower.replace("-", "").replace("_", "")
+    repo_family = re.split(r"[-_]", repo_lower, maxsplit=1)[0]
 
     components_by_name = {}
     instantiation_analysis_by_file = {}
@@ -712,6 +713,13 @@ def rank_top_candidates(
                 add(40000)
             elif name_normalized in repo_normalized:
                 add(35000)
+            elif (len(repo_family) >= 5
+                  and repo_family not in {"riscv", "processor", "core", "cpu"}
+                  and repo_family in name_normalized):
+                # Variant config names often append a profile to the project
+                # name (e.g. family_electron), while the HDL top appends a
+                # width. The common family token is stronger than generic top.
+                add(45000)
             else:
                 # Check initialism matching (e.g., "black-parrot" → "bp")
                 # Extract initials from words separated by hyphens or underscores

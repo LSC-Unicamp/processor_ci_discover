@@ -24,6 +24,16 @@ class TopSelectionRegressionTests(unittest.TestCase):
         )
         self.assertEqual(ranked[0], "Project32")
 
+    def test_variant_named_repository_prefers_declared_family_top(self) -> None:
+        graph = {"top": ["Project32"], "Processor": []}
+        inverse = {"top": [], "Project32": ["top"], "Processor": []}
+        ranked, _ = rank_top_candidates(
+            graph, inverse, repo_name="Project_electron",
+            modules=[("top", "boards/top.v"), ("Project32", "rtl/Project32.v"),
+                     ("Processor", "tutorials/Processor.v")],
+        )
+        self.assertEqual(ranked[0], "Project32")
+
     def test_core_ranking_prefers_cpu_core_over_peripheral_wrapper(self) -> None:
         module_graph = {
             "SoC": ["CpuCore", "uart"],
