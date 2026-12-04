@@ -491,7 +491,10 @@ def rank_top_candidates(
         module_graph_inverse
     )  # What instantiates each module (its parents)
 
-    nodes = set(instantiated_by.keys()) | set(instantiates.keys())
+    # Graph extraction can omit a declared module when it has no retained
+    # edges. Keep the declaration eligible for ranking and validation anyway.
+    nodes = (set(instantiated_by.keys()) | set(instantiates.keys())
+             | {name for name, _ in (modules or [])})
     sorted_declarations = sorted(
         enumerate(modules or []),
         key=lambda item: (os.path.normpath(str(item[1][1])).replace("\\", "/"), item[0]),
