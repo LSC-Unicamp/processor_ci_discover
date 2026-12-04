@@ -75,6 +75,11 @@ def _make_report(
             }
             for inv_id in invocation_ids
         ]
+    candidate = {
+        "candidate_id": "a" * 64,
+        "status": "compilation_success" if final_status == "success" else "failure",
+        "invocations": successful_candidate_invocations,
+    }
     return {
         "report_id": report_id,
         "source_revision": source_revision,
@@ -92,26 +97,8 @@ def _make_report(
                 **({"reason": "compile failed"} if outcome == "rejected" else {}),
             },
         },
-        "candidates": [
-            {
-                "candidate_id": "cand-0",
-                "status": "success" if final_status == "success" else "failure",
-                "invocations": [
-                    {
-                        "command": "verilator",
-                        "invocation_id": inv_id,
-                        "exit_code": 0,
-                        "outcome": "success",
-                    }
-                    for inv_id in invocation_ids
-                ],
-            }
-        ],
-        "successful_candidate": {
-            "candidate_id": "cand-0",
-            "status": final_status,
-            "invocations": successful_candidate_invocations,
-        },
+        "candidates": [candidate],
+        "successful_candidate": candidate if final_status == "success" else None,
     }
 
 
@@ -570,7 +557,7 @@ def test_unrelated_successful_candidate():
              "exit_code": 0, "outcome": "success"},
         ],
     }
-    with pytest.raises(ValueError, match="invocation_id"):
+    with pytest.raises(ValueError, match="candidate_id"):
         _run(
             explicit_selected_values={"WIDTH": 4},
             report=report,

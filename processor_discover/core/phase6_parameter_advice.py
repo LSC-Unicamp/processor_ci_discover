@@ -91,6 +91,8 @@ def parameter_advice(
             provenance={},
         )
 
+    if saved_report is not None and not isinstance(saved_report, Mapping):
+        raise ValueError("saved_report must be a mapping")
     saved = saved_report.get(expected_source_revision) if saved_report else None
 
     if saved is None:
@@ -100,6 +102,10 @@ def parameter_advice(
             provenance=dict(preflight.provenance),
             reason="ready, no saved report",
         )
+    if not isinstance(saved, Mapping):
+        raise ValueError("saved report must be a mapping")
+    if not isinstance(expected_source_revision, str) or not expected_source_revision:
+        raise ValueError("saved report requires an expected source revision")
 
     report_id = saved.get("report_id")
     if not isinstance(report_id, str) or len(report_id) != 64 or not all(
@@ -134,47 +140,60 @@ def parameter_advice(
         )
 
     attempt_invocation_ids = attempt.get("invocation_ids", ())
-    if not isinstance(attempt_invocation_ids, (list, tuple)):
-        attempt_invocation_ids = ()
-
-    if not attempt_invocation_ids:
-        raise ValueError("invocation_ids must not be empty for a saved attempt")
+    if (not isinstance(attempt_invocation_ids, (list, tuple)) or not attempt_invocation_ids
+            or any(not isinstance(inv_id, str) or not inv_id for inv_id in attempt_invocation_ids)
+            or len(set(attempt_invocation_ids)) != len(attempt_invocation_ids)):
+        raise ValueError("invocation_ids must be distinct nonempty strings for a saved attempt")
 
     candidates = saved.get("candidates")
     if not isinstance(candidates, (list, tuple)):
         raise ValueError("candidates must be a sequence")
 
-    successful_candidate = saved.get("successful_candidate")
-    if successful_candidate is None:
-        raise ValueError("saved report lacks successful_candidate")
-    if not isinstance(successful_candidate, Mapping):
-        raise ValueError("successful_candidate must be a mapping")
-
-    successful_candidate_id = successful_candidate.get("candidate_id")
-    if not isinstance(successful_candidate_id, str) or not successful_candidate_id:
-        raise ValueError("successful_candidate must have a candidate_id")
-
-    # Build a lookup of invocation outcome/exit_code keyed by invocation_id
-    # within the successful candidate only.
-    successful_invocations: dict[str, dict[str, Any]] = {}
-    for invocation in successful_candidate.get("invocations") or []:
-        if isinstance(invocation, Mapping):
+    candidate_by_id: dict[str, Mapping[str, Any]] = {}
+    invocations_by_id: dict[str, Mapping[str, Any]] = {}
+    invocation_owner: dict[str, str] = {}
+    for candidate in candidates:
+        if not isinstance(candidate, Mapping):
+            raise ValueError("candidate must be a mapping")
+        candidate_id = candidate.get("candidate_id")
+        if not isinstance(candidate_id, str) or not candidate_id or candidate_id in candidate_by_id:
+            raise ValueError("candidate_id must be unique and nonempty")
+        candidate_by_id[candidate_id] = candidate
+        invocations = candidate.get("invocations")
+        if not isinstance(invocations, (list, tuple)):
+            raise ValueError("candidate invocations must be a sequence")
+        for invocation in invocations:
+            if not isinstance(invocation, Mapping):
+                raise ValueError("candidate invocation must be a mapping")
             inv_id = invocation.get("invocation_id")
-            if isinstance(inv_id, str) and inv_id:
-                successful_invocations[inv_id] = invocation
+            if not isinstance(inv_id, str) or not inv_id or inv_id in invocations_by_id:
+                raise ValueError("candidate invocation_id must be unique and nonempty")
+            invocations_by_id[inv_id] = invocation
+            invocation_owner[inv_id] = candidate_id
+
+    for inv_id in attempt_invocation_ids:
+        if inv_id not in invocations_by_id:
+            raise ValueError(f"invocation_id {inv_id!r} not found in report candidates")
 
     outcome = attempt.get("outcome", "")
     final_status = saved.get("final_status", "")
 
     if outcome == "validated" and final_status == "success" and attempt_invocation_ids:
+        successful_candidate = saved.get("successful_candidate")
+        if not isinstance(successful_candidate, Mapping):
+            raise ValueError("validated report requires successful_candidate")
+        successful_candidate_id = successful_candidate.get("candidate_id")
+        if (not isinstance(successful_candidate_id, str) or not successful_candidate_id
+                or successful_candidate_id not in candidate_by_id):
+            raise ValueError("successful_candidate must have a candidate_id in report candidates")
         # Validate: every referenced invocation must appear in the successful
         # candidate with outcome=success and exit_code=0.
         for inv_id in attempt_invocation_ids:
-            actual = successful_invocations.get(inv_id)
-            if actual is None:
+            if invocation_owner[inv_id] != successful_candidate_id:
                 raise ValueError(
                     f"invocation_id {inv_id!r} not found in successful_candidate invocations"
                 )
+            actual = invocations_by_id[inv_id]
             if actual.get("outcome") != "success":
                 raise ValueError(
                     f"invocation_id {inv_id!r} has outcome {actual.get('outcome')!r}, "
@@ -197,7 +216,7 @@ def parameter_advice(
     if outcome == "rejected" and attempt_invocation_ids:
         # Require at least one referenced invocation with non-success outcome.
         has_non_success = any(
-            successful_invocations.get(inv_id, {}).get("outcome") != "success"
+            invocations_by_id[inv_id].get("outcome") != "success"
             for inv_id in attempt_invocation_ids
         )
         if not has_non_success:
