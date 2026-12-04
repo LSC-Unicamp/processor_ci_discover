@@ -179,9 +179,52 @@ def classify(returncode: int | None, timed_out: bool, result: dict | None) -> st
     return "runner_failure"
 
 
+def language_standard(value: str | None) -> str | None:
+    """Canonicalize spelling aliases, never different standard revisions."""
+    aliases = {"1995": "1364-1995", "2001": "1364-2001",
+               "2005": "1364-2005", "2009": "1800-2009",
+               "2012": "1800-2012", "2017": "1800-2017",
+               "2023": "1800-2023"}
+    return aliases.get(value, value)
+
+
+def argv_language(argv: list[str] | None) -> str | None:
+    if not isinstance(argv, list):
+        return None
+    values = [argv[i + 1] for i, token in enumerate(argv[:-1]) if token == "--language"]
+    values += [token.split("=", 1)[1] for token in argv if token.startswith("--language=")]
+    return language_standard(values[-1]) if len(values) == 1 else None
+
+
+def argv_defines(argv: list[str] | None) -> list[str] | None:
+    if not isinstance(argv, list):
+        return None
+    result = []
+    for index, token in enumerate(argv):
+        if token == "-D" and index + 1 < len(argv):
+            result.append(argv[index + 1])
+        elif token.startswith("-D") and len(token) > 2:
+            result.append(token[2:])
+        elif token.startswith("+define+"):
+            result.extend(part for part in token[len("+define+"):].split("+") if part)
+    return result
+
+
+def list_difference(left: list[str], right: list[str]) -> list[str]:
+    remaining = Counter(right)
+    difference = []
+    for item in left:
+        if remaining[item]:
+            remaining[item] -= 1
+        else:
+            difference.append(item)
+    return difference
+
+
 def compare(row: dict, result: dict | None, config: dict | None, report: dict | None,
             outcome: str) -> dict:
     """Describe observable agreement without claiming RV-Bench equivalence."""
+    config_available = isinstance(config, dict)
     config = config if isinstance(config, dict) else {}
     report = report if isinstance(report, dict) else {}
     result = result if isinstance(result, dict) else {}
@@ -189,8 +232,10 @@ def compare(row: dict, result: dict | None, config: dict | None, report: dict | 
     elaboration = config.get("elaboration") or {}
     design = config.get("design") or {}
     simulation = (config.get("tool_options") or {}).get("simulation") or {}
-    discovered_files = source_sets.get("files")
-    native_files = row["native_files"]
+    config_files = source_sets.get("files")
+    native_base_files = row["native_files"]
+    native_sim_files = row.get("native_sim_files")
+    native_files = native_sim_files if isinstance(native_sim_files, list) else native_base_files
     discovered_top = elaboration.get("top")
     params = design.get("selected_values")
     flags = simulation.get("flags")
@@ -223,21 +268,49 @@ def compare(row: dict, result: dict | None, config: dict | None, report: dict | 
         assessment = "preparation_dependent"
     else:
         assessment = outcome
+    invocation_files = selected_invocation.get("source_files") if isinstance(selected_invocation, dict) else None
+    discovered_files = invocation_files if isinstance(invocation_files, list) and invocation_files else config_files
+    source_origin = ("selected_validation_invocation" if isinstance(invocation_files, list) and invocation_files
+                     else "canonical_config" if isinstance(config_files, list) else None)
     source_match = discovered_files == native_files if isinstance(discovered_files, list) else None
-    parameter_match = params == row.get("native_params")
-    define_match = defines == row.get("native_defines")
+    base_source_match = discovered_files == native_base_files if isinstance(discovered_files, list) else None
+    parameter_match = params == row.get("native_params") if config_available else None
     native_include_dirs = row.get("native_include_dirs") or []
-    discovered_include_dirs = source_sets.get("include_dirs") or []
-    include_match = discovered_include_dirs == native_include_dirs
+    invocation_includes = selected_invocation.get("include_dirs") if isinstance(selected_invocation, dict) else None
+    discovered_include_dirs = (invocation_includes if isinstance(invocation_includes, list)
+                               else source_sets.get("include_dirs"))
+    include_match = (discovered_include_dirs == native_include_dirs
+                     if isinstance(discovered_include_dirs, list) else None)
+    missing_include_dirs = (list_difference(native_include_dirs, discovered_include_dirs)
+                            if isinstance(discovered_include_dirs, list) else None)
+    extra_include_dirs = (list_difference(discovered_include_dirs, native_include_dirs)
+                          if isinstance(discovered_include_dirs, list) else None)
+    include_required_order_match = (not missing_include_dirs and
+                                    [x for x in discovered_include_dirs if x in native_include_dirs] == native_include_dirs
+                                    if isinstance(discovered_include_dirs, list) else None)
     native_flags = (row.get("native_flags") or []) + (row.get("native_simulation_flags") or [])
-    required_flags_present = isinstance(actual_argv, list) and all(flag in actual_argv for flag in native_flags)
+    missing_required_flags = ([flag for flag in native_flags if flag not in actual_argv]
+                              if isinstance(actual_argv, list) else None)
+    required_flags_present = missing_required_flags == [] if missing_required_flags is not None else None
+    required_defines = list(row.get("native_defines") or [])
+    required_defines += [flag[2:] for flag in native_flags if isinstance(flag, str) and flag.startswith("-D")]
+    required_defines = list(dict.fromkeys(required_defines))
+    selected_defines = argv_defines(actual_argv)
+    missing_required_defines = (list_difference(required_defines, selected_defines)
+                                if selected_defines is not None else None)
+    extra_defines = (list_difference(selected_defines, required_defines)
+                     if selected_defines is not None else None)
+    define_match = (not missing_required_defines and not extra_defines
+                    if selected_defines is not None else None)
+    required_defines_present = (missing_required_defines == []
+                                if missing_required_defines is not None else None)
     native_language = row.get("native_language_version")
+    selected_language = argv_language(actual_argv)
     if native_language is None:
         language_match = True
     else:
-        language_match = (isinstance(actual_argv, list) and
-                          any(actual_argv[i:i + 2] == ["--language", native_language]
-                              for i in range(len(actual_argv) - 1)))
+        language_match = (selected_language == language_standard(native_language)
+                          if isinstance(actual_argv, list) else None)
     strict_match = bool(outcome == "validated" and discovered_top == row["native_top"]
                         and source_match is True and parameter_match and define_match
                         and include_match and required_flags_present and language_match
@@ -251,19 +324,35 @@ def compare(row: dict, result: dict | None, config: dict | None, report: dict | 
         "validation_level": result.get("validation_level"),
         "native_top": row["native_top"], "discovered_top": discovered_top,
         "top_match": discovered_top == row["native_top"] if discovered_top else None,
+        "reference_source_kind": "simulation" if isinstance(native_sim_files, list) else "base",
+        "selected_validation_source_origin": source_origin,
         "native_file_count": len(native_files),
+        "native_base_file_count": len(native_base_files),
+        "native_sim_file_count": len(native_sim_files) if isinstance(native_sim_files, list) else None,
         "discovered_file_count": len(discovered_files) if isinstance(discovered_files, list) else None,
         "ordered_source_match": source_match,
+        "ordered_base_source_match": base_source_match,
         "source_overlap_count": len(set(discovered_files) & set(native_files)) if isinstance(discovered_files, list) and all(isinstance(f, str) for f in discovered_files + native_files) else None,
+        "base_source_overlap_count": len(set(discovered_files) & set(native_base_files)) if isinstance(discovered_files, list) and all(isinstance(f, str) for f in discovered_files + native_base_files) else None,
         "native_params": row.get("native_params"), "discovered_selected_values": params,
         "parameter_match": parameter_match,
         "native_sim_files": row.get("native_sim_files"),
         "native_defines": row.get("native_defines"),
         "discovered_simulation_defines": defines,
+        "selected_validation_defines": selected_defines,
+        "required_defines": required_defines,
+        "missing_required_defines": missing_required_defines,
+        "extra_defines": extra_defines,
+        "required_defines_present": required_defines_present,
         "define_match": define_match,
         "include_match": include_match,
+        "missing_include_dirs": missing_include_dirs,
+        "extra_include_dirs": extra_include_dirs,
+        "include_required_order_match": include_required_order_match,
         "required_flags_present": required_flags_present,
+        "missing_required_flags": missing_required_flags,
         "native_language_version": native_language,
+        "selected_validation_language_version": selected_language,
         "selected_validation_argv": actual_argv,
         "language_match": language_match,
         "strict_reference_match": strict_match,
@@ -271,7 +360,7 @@ def compare(row: dict, result: dict | None, config: dict | None, report: dict | 
         "native_simulation_extra_flags": row.get("native_simulation_flags"),
         "discovered_simulation_flags": flags,
         "native_include_dirs": row.get("native_include_dirs"),
-        "discovered_include_dirs": source_sets.get("include_dirs"),
+        "discovered_include_dirs": discovered_include_dirs,
         "missing_reference_files_at_pin": row.get("generated_files", []),
         "preparation_required": row.get("preparation_required", False),
         "preparation_invocations": [{"command": p.get("command"), "outcome": p.get("outcome"),
@@ -308,6 +397,21 @@ def decide_evaluation(record: dict) -> tuple[str, str]:
     if auto.get("outcome") == "validated":
         return "partial", "validated candidate lacks strict top, ordered source, define, or parameter agreement"
     return "partial", f"autonomous discovery ended {auto.get('outcome', 'without a validated result')}"
+
+
+def comparison_metrics(cases: dict[str, dict]) -> dict[str, dict[str, int]]:
+    """Count observable comparisons, retaining missing evidence as unknown."""
+    fields = ("top_match", "ordered_source_match", "ordered_base_source_match",
+              "parameter_match", "define_match", "required_defines_present", "include_match",
+              "include_required_order_match", "required_flags_present",
+              "language_match", "strict_reference_match")
+    metrics = {field: {"true": 0, "false": 0, "unknown": 0} for field in fields}
+    for case in cases.values():
+        evidence = case.get("runs", {}).get("autonomous", {}).get("assessment", {})
+        for field in fields:
+            value = evidence.get(field)
+            metrics[field]["true" if value is True else "false" if value is False else "unknown"] += 1
+    return metrics
 
 
 def run_one(row: dict, output: Path, discover: Path, timeout: float,
@@ -470,6 +574,7 @@ def main(argv: list[str] | None = None) -> int:
                "reference_top_validated_count": reference_top_validated_count,
                "autonomous_outcomes": dict(sorted(counts.items())),
                "evaluation_outcomes": dict(sorted(evaluation_counts.items())),
+               "comparison_metrics": comparison_metrics(manifest["cases"]),
                "assessments": dict(sorted(assessments.items())), "manifest": str(manifest_path),
                "equivalence_limit": manifest["equivalence_limit"]}
     write_json(output / "summary.json", summary)

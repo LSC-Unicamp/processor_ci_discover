@@ -114,6 +114,74 @@ def test_neutral_v11_comparison_is_partial_even_with_matching_top_and_sources():
         "autonomous": {"outcome": "validated", "assessment": match}}})[0] == "autonomous"
 
 
+def test_ibex_simulation_files_are_reference_and_base_is_reported_separately():
+    base = [f"rtl/base{i}.sv" for i in range(58)]
+    sim = [f"rtl/sim{i}.sv" for i in range(8)]
+    row = {"native_top": "ibex_top", "native_files": base, "native_sim_files": sim,
+           "native_include_dirs": [], "native_flags": [], "native_params": None}
+    report = {"candidates": [{"candidate_id": "c1", "top_module": "ibex_top",
+               "invocations": [{"outcome": "success", "argv": ["verilator", *sim],
+                                "source_files": sim, "include_dirs": []}]}]}
+    result = {"selected_candidate_id": "c1", "validation_level": "lint"}
+    config = {"elaboration": {"top": "ibex_top"}, "source_sets": {"files": base}}
+    match = evaluation.compare(row, result, config, report, "validated")
+    assert match["reference_source_kind"] == "simulation"
+    assert match["native_file_count"] == match["native_sim_file_count"] == 8
+    assert match["native_base_file_count"] == 58
+    assert match["ordered_source_match"] is True
+    assert match["ordered_base_source_match"] is False
+    assert match["source_overlap_count"] == 8
+    assert match["selected_validation_source_origin"] == "selected_validation_invocation"
+
+
+def test_nerv_language_revision_mismatch_and_known_alias():
+    row = {"native_top": "nerv", "native_files": ["nerv.sv"],
+           "native_language_version": "1800-2017", "native_include_dirs": [],
+           "native_flags": [], "native_params": None}
+    result = {"selected_candidate_id": "c1", "validation_level": "lint"}
+    config = {"elaboration": {"top": "nerv"}, "source_sets": {"files": ["nerv.sv"]}}
+    def report(language):
+        return {"candidates": [{"candidate_id": "c1", "top_module": "nerv",
+                 "invocations": [{"outcome": "success", "argv": ["verilator", "--language", language],
+                                  "source_files": ["nerv.sv"], "include_dirs": []}]}]}
+    mismatch = evaluation.compare(row, result, config, report("1800-2023"), "validated")
+    assert mismatch["language_match"] is False
+    assert mismatch["strict_reference_match"] is False
+    row["native_language_version"] = "2005"
+    alias = evaluation.compare(row, result, config, report("1364-2005"), "validated")
+    assert alias["language_match"] is True
+
+
+def test_extra_includes_order_flags_and_defines_are_explicit():
+    row = {"native_top": "cpu", "native_files": ["cpu.sv"],
+           "native_include_dirs": ["inc_a", "inc_b"], "native_defines": ["MODE=1"],
+           "native_flags": ["-Wno-PROCASSWIRE"], "native_params": None}
+    report = {"candidates": [{"candidate_id": "c1", "top_module": "cpu",
+               "invocations": [{"outcome": "success", "source_files": ["cpu.sv"],
+                                "include_dirs": ["inc_b", "inc_a", "inc_extra"],
+                                "argv": ["verilator", "-DMODE=10", "-DEXTRA", "-Wno-fatal"]}]}]}
+    match = evaluation.compare(row, {"selected_candidate_id": "c1", "validation_level": "lint"},
+                               {"elaboration": {"top": "cpu"}}, report, "validated")
+    assert match["missing_include_dirs"] == []
+    assert match["extra_include_dirs"] == ["inc_extra"]
+    assert match["include_required_order_match"] is False
+    assert match["include_match"] is False
+    assert match["missing_required_flags"] == ["-Wno-PROCASSWIRE"]
+    assert match["missing_required_defines"] == ["MODE=1"]
+    assert match["extra_defines"] == ["MODE=10", "EXTRA"]
+    assert match["strict_reference_match"] is False
+
+
+def test_comparison_metrics_keep_unknown_evidence_visible():
+    cases = {"one": {"runs": {"autonomous": {"assessment": {
+        "ordered_source_match": True, "language_match": False}}}},
+             "two": {"runs": {"autonomous": {"assessment": {
+        "ordered_source_match": None}}}}}
+    metrics = evaluation.comparison_metrics(cases)
+    assert metrics["ordered_source_match"] == {"true": 1, "false": 0, "unknown": 1}
+    assert metrics["language_match"] == {"true": 0, "false": 1, "unknown": 1}
+
+
 def test_valid_alternative_and_guided_are_separate_outcomes():
     alternative = {"assessment": "partial", "strict_reference_match": False,
                    "discovered_top": "wrapper", "native_top_candidate_statuses": [
@@ -177,7 +245,7 @@ root = Path(args[args.index("--config-path") + 1])
 root.mkdir(parents=True)
 config = root / "cpu.json"
 config.write_text(json.dumps({"kind": "core-config", "schema_version": "1.1.0",
-    "elaboration": {"top": "cpu"}, "source_sets": {"files": ["cpu.sv"]}}))
+    "elaboration": {"top": "cpu"}, "source_sets": {"files": ["cpu.sv"], "include_dirs": []}}))
 report = root / "report.json"
 report.write_text(json.dumps({"preparation_invocations": [],
     "candidates": [{"candidate_id": "c1", "top_module": "cpu",
