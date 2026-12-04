@@ -95,6 +95,28 @@ def test_trusted_order_with_include_and_defines_passthrough(
     assert not any(d.code == "missing_include" for d in plan.diagnostics)
 
 
+def test_heuristic_include_uses_unique_parent_of_observed_header_dir(tmp_path: Path) -> None:
+    (tmp_path / "src/common").mkdir(parents=True)
+    (tmp_path / "src/top").mkdir(parents=True)
+    (tmp_path / "src/common/Define.v").write_text("`define WIDTH 32\n")
+    (tmp_path / "src/top/Core.v").write_text(
+        '`include "../src/common/Define.v"\nmodule Core; endmodule\n'
+    )
+
+    plan = order_sources(
+        str(tmp_path), ["src/top/Core.v"], include_dirs=["src/common"]
+    )
+    assert plan.ordered_include_dirs == ("src/common", "src")
+    assert plan.diagnostics == ()
+
+    authored = order_sources(
+        str(tmp_path), ["src/top/Core.v"], trust_manifest_order=True,
+        include_dirs=["src/common"],
+    )
+    assert authored.ordered_include_dirs == ("src/common",)
+    assert any(d.code == "missing_include" for d in authored.diagnostics)
+
+
 # ---------------------------------------------------------------------------
 # Test 2 — SV and VHDL package-before-consumer order and edge evidence
 # ---------------------------------------------------------------------------

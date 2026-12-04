@@ -341,7 +341,25 @@ def order_sources(
                     continue
                 break
             else:
-                if escaped:
+                # An authored relative include can be rooted at the parent of
+                # an already observed header directory. Infer that -I only
+                # when every matching parent resolves to the same in-root
+                # file; keep trusted manifest inputs exactly as authored.
+                inferred: list[tuple[str, Path]] = []
+                if not trust_manifest_order:
+                    for directory in sorted(set(checked_includes)):
+                        parent = Path(directory).parent.as_posix()
+                        if parent == directory or parent in checked_includes:
+                            continue
+                        base = (root / parent).resolve()
+                        candidate = (base / inc).resolve()
+                        if base.is_relative_to(root) and candidate.is_relative_to(root) and candidate.is_file():
+                            inferred.append((parent, candidate))
+                if inferred and len({target for _, target in inferred}) == 1:
+                    parent = inferred[0][0]
+                    checked_includes.append(parent)
+                    ordered_include_dirs = tuple(checked_includes)
+                elif escaped:
                     diagnostics.append(Diagnostic("path_escape", f, f"include escapes repository: {inc!r}"))
                 else:
                     diagnostics.append(Diagnostic("missing_include", f, f"include path {inc!r} is absent"))

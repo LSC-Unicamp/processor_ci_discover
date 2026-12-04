@@ -3747,6 +3747,7 @@ def generate_processor_config(
         source_plan = None
     if source_plan is not None:
         run_context.cache["source_plan"] = _source_plan_record(source_plan)
+        include_dirs = set(source_plan.ordered_include_dirs)
         if run_context.cache.get("vhdl_source_contract") is not None and manifest_plan is None:
             run_context.cache["source_plan"]["source_origin"] = "caller_vhdl_source_contract"
             requested_revision = run_context.cache["vhdl_source_contract"].get("source_revision")

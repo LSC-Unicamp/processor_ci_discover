@@ -199,6 +199,22 @@ def test_heuristic_scan_ignores_filelists_and_isa_test_trees(tmp_path: Path):
     assert not report["source_plan"]["diagnostics"]
 
 
+def test_inferred_parent_include_reaches_verilator(tmp_path: Path):
+    files = {
+        "src/common/Define.v": "`define WIDTH 32\n",
+        "src/top/Core.v": (
+            '`include "../src/common/Define.v"\n'
+            "module Core(output wire [`WIDTH-1:0] value); assign value = 0; endmodule\n"
+        ),
+    }
+    result, report, _ = _run(tmp_path, "parent_include", files, top_module="Core")
+
+    assert result["top_module"] == "Core"
+    assert "src" in report["source_plan"]["ordered_include_dirs"]
+    assert any("-Isrc" in inv["argv"] for candidate in report["candidates"]
+               for inv in candidate["invocations"])
+
+
 def test_alternative_package_does_not_stop_heuristic_candidate(tmp_path: Path):
     files = {
         "rtl/core.sv": "module core(input logic clk); endmodule\n",
