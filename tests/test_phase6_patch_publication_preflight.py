@@ -1,22 +1,25 @@
 """Focused tests for Phase 6E patch-publication preflight.
 
 Covers:
-  - eligible build-only deterministic pass
-  - reset/tie-off lint-only rejection
-  - failed validation (rejected revalidation)
-  - stale/tampered pin
+  - build-only policy handoff with synthetic evidence
+  - real lint replay of a tie-off blocked without review
+  - failed validation, stale or tampered evidence, and bounded input reads
 """
 
 import hashlib
+import io
 import json
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 
 from processor_ci_configuration_contracts import (
     compute_input_digest,
+    load_repair_proposal,
     make_repair_proposal,
+    make_repair_result,
 )
 from processor_discover.core.patch_workspace import source_tree_digest
 from processor_discover.core.phase6_patch_publication_preflight import (
@@ -25,6 +28,7 @@ from processor_discover.core.phase6_patch_publication_preflight import (
     PreflightResult,
     run_preflight,
 )
+from processor_discover.core.phase6_revalidation import revalidate_patch
 
 
 pytestmark = pytest.mark.skipif(
@@ -45,7 +49,7 @@ def case(tmp_path):
     root = tmp_path / "core"
     (root / "rtl").mkdir(parents=True)
     (root / "rtl/top.sv").write_text(
-        '`include "defs.svh"\nmodule top; wire x = `VALUE; endmodule\n'
+        "module top;\nwire x;\nassign x = missing_signal;\nendmodule\n"
     )
     _git(root, "init", "-q")
     _git(root, "add", ".")
@@ -59,7 +63,7 @@ def case(tmp_path):
         "--top-module", "top", "-Irtl", "rtl/top.sv",
     ]
     parent = subprocess.run(argv, cwd=root, capture_output=True, text=True)
-    assert parent.returncode != 0 and "defs.svh" in parent.stderr
+    assert parent.returncode != 0 and "missing_signal" in parent.stderr
 
     source_digests = {
         "rtl/top.sv": hashlib.sha256((root / "rtl/top.sv").read_bytes()).hexdigest(),
@@ -114,10 +118,9 @@ def _make_diff(path: str, added: list[str]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _make_proposal(case, diff_path: str, diff_body: str):
+def _make_proposal(case, diff_path: str, diff_body="NEW_RULE:", *, config_digest=None, diff=None):
     """Create a RepairProposal from the case fixture."""
     root, _, report, _ = case
-    diff = _make_diff(diff_path, [diff_body])
     proposal = make_repair_proposal(
         report_id=report["report_id"],
         candidate_id="failed-top",
@@ -125,8 +128,13 @@ def _make_proposal(case, diff_path: str, diff_body: str):
         source_input_digest=compute_input_digest(
             report["provenance"]["source_digests"]
         ),
+        config_digest=config_digest,
         gate_stage="verilator_lint",
-        action={"type": "patch", "diff": diff, "allowed_paths": [diff_path]},
+        action={
+            "type": "patch",
+            "diff": diff if diff is not None else _make_diff(diff_path, [diff_body]),
+            "allowed_paths": [diff_path],
+        },
     )
     path = root.parent / "proposal.json"
     path.write_text(json.dumps(proposal.raw))
@@ -139,10 +147,7 @@ def _write_revalidation(case, report, proposal_path, outcome: str, name: str):
     *outcome* is "validated" or "rejected".
     """
     root, _, _, scratch = case
-    proposal_raw = json.loads(proposal_path.read_text())
-    proposal_digest = hashlib.sha256(
-        json.dumps(proposal_raw, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
+    proposal = load_repair_proposal(json.loads(proposal_path.read_text()))
 
     parent_invocation_id = report["candidates"][0]["invocations"][0]["invocation_id"]
     before_map = {"Makefile": "a" * 64}
@@ -150,9 +155,9 @@ def _write_revalidation(case, report, proposal_path, outcome: str, name: str):
     stable = {
         "parent_report_id": report["report_id"],
         "parent_candidate_id": "failed-top",
-        "proposal_digest": proposal_digest,
+        "proposal_digest": proposal.proposal_digest,
         "source_revision": report["source_revision"],
-        "config_digest": None,
+        "config_digest": proposal.input_digests.get("config"),
         "argv": report["candidates"][0]["invocations"][0]["argv"],
         "before_tree_digest": source_tree_digest(before_map),
         "after_tree_digest": source_tree_digest(after_map),
@@ -160,48 +165,45 @@ def _write_revalidation(case, report, proposal_path, outcome: str, name: str):
         "exit_code": 0 if outcome == "validated" else 1,
     }
 
-    identity = hashlib.sha256(
-        json.dumps(stable, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
-    stable_invocation_id = hashlib.sha256(
-        (identity + ":verilator:1").encode()
-    ).hexdigest()
-
-    rr = {
-        "kind": "repair-result",
-        "schema_version": "1.0.0",
-        "proposal_digest": proposal_digest,
-        "report_id": report["report_id"],
-        "candidate_id": "failed-top",
-        "outcome": outcome,
-        "risk_class": "build-only",
-        "validation_level": "deterministic" if outcome == "validated" else "none",
-    }
-
     revalidation = {
         "kind": "phase6-patch-revalidation",
         "schema_version": "1.0.0",
-        "report_id": identity,
         "stable_identity": stable,
-        "repair_result": rr,
+        "repair_result": make_repair_result(
+            proposal, outcome=outcome, risk_class="unknown",
+            validation_level="deterministic" if outcome == "validated" else "none",
+        ).raw,
         "usable_config": None,
         "touched_paths": ["Makefile"],
-        "before_sha256": {"Makefile": "a" * 64},
-        "after_sha256": {"Makefile": "b" * 64},
+        "before_sha256": before_map,
+        "after_sha256": after_map,
         "parent_invocation_id": parent_invocation_id,
-        "stable_invocation_id": stable_invocation_id,
         "invocation": {
             "outcome": stable["outcome"],
             "exit_code": stable["exit_code"],
             "command": "verilator",
+            "argv": stable["argv"],
             "raw_log": "",
         },
         "raw_diagnostic": "",
     }
 
+    _refresh_revalidation_ids(revalidation)
     out_path = root.parent / name
     out_path.write_text(json.dumps(revalidation, indent=2, sort_keys=True))
     return out_path
+
+
+def _refresh_revalidation_ids(revalidation):
+    stable = revalidation["stable_identity"]
+    identity = hashlib.sha256(
+        json.dumps(stable, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    revalidation["report_id"] = identity
+    revalidation["stable_invocation_id"] = hashlib.sha256(
+        (identity + ":verilator:1").encode()
+    ).hexdigest()
+    revalidation["repair_result"]["new_report_id"] = identity
 
 
 # ---------------------------------------------------------------------------
@@ -209,8 +211,8 @@ def _write_revalidation(case, report, proposal_path, outcome: str, name: str):
 # ---------------------------------------------------------------------------
 
 
-def test_build_only_deterministic_pass(case):
-    """A build-only patch with a validated revalidation passes preflight."""
+def test_synthetic_build_only_evidence_reaches_policy(case):
+    """Exercise the build-only policy handoff with synthetic report fields."""
     diff_path = "Makefile"
     diff_body = "NEW_RULE:"
     proposal_path = _make_proposal(case, diff_path, diff_body)
@@ -239,27 +241,31 @@ def test_build_only_deterministic_pass(case):
 # ---------------------------------------------------------------------------
 
 
-def test_reset_tieoff_lint_only_rejection(case):
-    """A reset/tie-off source patch blocked by lint-only (syntax) gate."""
-    diff_path = "Makefile"
-    diff_body = "NEW_RULE:"
-    proposal_path = _make_proposal(case, diff_path, diff_body)
-
-    # Write a revalidation report with syntax-level validation (not deterministic)
-    # and build-only risk — this should be blocked because syntax gate
-    # cannot satisfy deterministic parent gate.
-    revalidation_path = _write_revalidation(
-        case, case[2], proposal_path, "validated", "revalidated_syntax.json"
+def test_real_revalidation_blocks_tieoff_without_review(case):
+    root, report_path, report, scratch = case
+    config_digest = hashlib.sha256(b"parent config").hexdigest()
+    report["core_input_digest"] = config_digest
+    report_path.write_text(json.dumps(report))
+    diff = (
+        "diff --git a/rtl/top.sv b/rtl/top.sv\n"
+        "--- a/rtl/top.sv\n+++ b/rtl/top.sv\n"
+        "@@ -1,4 +1,4 @@\n"
+        " module top;\n wire x;\n"
+        "-assign x = missing_signal;\n+assign x = 1'b0;\n"
+        " endmodule\n"
     )
+    proposal_path = _make_proposal(case, "rtl/top.sv", config_digest=config_digest, diff=diff)
+    revalidation_path = root.parent / "tieoff.json"
+    saved = revalidate_patch(
+        report_path=report_path, proposal_path=proposal_path, source_root=root,
+        scratch_root=scratch, output_path=revalidation_path, timeout=15,
+    )
+    assert saved["repair_result"]["outcome"] == "validated"
+    assert saved["invocation"]["exit_code"] == 0
 
-    # Modify the revalidation to use syntax-level validation
-    rr = json.loads(revalidation_path.read_text())
-    rr["repair_result"]["validation_level"] = "syntax"
-    revalidation_path.write_text(json.dumps(rr))
-
-    with pytest.raises(PreflightDecisionError, match="build-only patch without matching parent deterministic gate"):
+    with pytest.raises(PreflightDecisionError, match="behavior patch blocked: missing reviewer approval"):
         run_preflight(
-            report_path=case[1],
+            report_path=report_path,
             proposal_path=proposal_path,
             revalidation_path=revalidation_path,
         )
@@ -473,3 +479,156 @@ def test_missing_proposal(case):
             proposal_path=case[0].parent / "nonexistent_proposal.json",
             revalidation_path=case[0].parent / "nonexistent.json",
         )
+
+
+@pytest.mark.parametrize("source_digests", [None, {"rtl/top.sv": "3" * 64}])
+def test_parent_source_map_must_match_proposal(case, source_digests):
+    _, report_path, report, _ = case
+    proposal_path = _make_proposal(case, "Makefile", "NEW_RULE:")
+    revalidation_path = _write_revalidation(case, report, proposal_path, "validated", "revalidated.json")
+    report["provenance"]["source_digests"] = source_digests
+    report_path.write_text(json.dumps(report))
+
+    with pytest.raises(PreflightBlocked, match="parent source digests missing|source input digest mismatch"):
+        run_preflight(
+            report_path=report_path, proposal_path=proposal_path, revalidation_path=revalidation_path,
+        )
+
+
+@pytest.mark.parametrize(
+    ("parent_config", "proposal_config"),
+    [(None, "a" * 64), ("a" * 64, None), ("a" * 64, "b" * 64)],
+)
+def test_config_pin_must_match_parent_including_absence(case, parent_config, proposal_config):
+    _, report_path, report, _ = case
+    report["core_input_digest"] = parent_config
+    report_path.write_text(json.dumps(report))
+    proposal_path = _make_proposal(case, "Makefile", "NEW_RULE:", config_digest=proposal_config)
+    revalidation_path = _write_revalidation(case, report, proposal_path, "validated", "revalidated.json")
+
+    with pytest.raises(PreflightBlocked, match="config digest pin mismatch"):
+        run_preflight(
+            report_path=report_path, proposal_path=proposal_path, revalidation_path=revalidation_path,
+        )
+
+
+@pytest.mark.parametrize(
+    ("field", "replacement", "message"),
+    [
+        ("argv", ["verilator", "--lint-only", "rtl/top.sv"], "argv does not match parent invocation"),
+        ("config_digest", "c" * 64, "config_digest mismatch"),
+        ("config_digest", None, "config_digest mismatch"),
+        ("before_tree_digest", None, "before tree digest mismatch"),
+        ("after_tree_digest", None, "after tree digest mismatch"),
+        ("before_tree_digest", "", "before tree digest mismatch"),
+        ("after_tree_digest", "", "after tree digest mismatch"),
+    ],
+)
+def test_rehashed_stable_identity_must_match_evidence(case, field, replacement, message):
+    _, report_path, report, _ = case
+    proposal_path = _make_proposal(case, "Makefile", "NEW_RULE:")
+    revalidation_path = _write_revalidation(case, report, proposal_path, "validated", "revalidated.json")
+    saved = json.loads(revalidation_path.read_text())
+    if replacement is None:
+        del saved["stable_identity"][field]
+    else:
+        saved["stable_identity"][field] = replacement
+    if field == "argv":
+        saved["invocation"]["argv"] = replacement
+    _refresh_revalidation_ids(saved)
+    revalidation_path.write_text(json.dumps(saved))
+
+    with pytest.raises(PreflightBlocked, match=message):
+        run_preflight(
+            report_path=report_path, proposal_path=proposal_path, revalidation_path=revalidation_path,
+        )
+
+
+@pytest.mark.parametrize(
+    ("outcome", "field", "replacement"),
+    [
+        ("validated", "outcome", "rejected"),
+        ("rejected", "outcome", "validated"),
+        ("validated", "new_report_id", None),
+        ("validated", "new_report_id", "c" * 64),
+        ("validated", "validation_level", "full"),
+        ("validated", "validation_level", "syntax"),
+        ("rejected", "validation_level", "deterministic"),
+    ],
+)
+def test_repair_result_must_match_saved_invocation(case, outcome, field, replacement):
+    _, report_path, report, _ = case
+    proposal_path = _make_proposal(case, "Makefile", "NEW_RULE:")
+    revalidation_path = _write_revalidation(case, report, proposal_path, outcome, "revalidated.json")
+    saved = json.loads(revalidation_path.read_text())
+    if replacement is None:
+        del saved["repair_result"][field]
+    else:
+        saved["repair_result"][field] = replacement
+    revalidation_path.write_text(json.dumps(saved))
+
+    with pytest.raises(PreflightBlocked, match=f"repair_result {field}"):
+        run_preflight(
+            report_path=report_path, proposal_path=proposal_path, revalidation_path=revalidation_path,
+        )
+
+
+@pytest.mark.parametrize(
+    ("field", "replacement", "message"),
+    [
+        ("argv", ["verilator", "--lint-only", "rtl/other.sv"], "does not match replay command"),
+        ("exit_code", 1, "outcome and exit_code are inconsistent"),
+        ("exit_code", False, "exit_code is invalid"),
+    ],
+)
+def test_saved_invocation_must_record_the_successful_replay(case, field, replacement, message):
+    _, report_path, report, _ = case
+    proposal_path = _make_proposal(case, "Makefile", "NEW_RULE:")
+    revalidation_path = _write_revalidation(case, report, proposal_path, "validated", "revalidated.json")
+    saved = json.loads(revalidation_path.read_text())
+    saved["invocation"][field] = replacement
+    if field == "exit_code":
+        saved["stable_identity"][field] = replacement
+        _refresh_revalidation_ids(saved)
+    revalidation_path.write_text(json.dumps(saved))
+
+    with pytest.raises(PreflightBlocked, match=message):
+        run_preflight(
+            report_path=report_path, proposal_path=proposal_path, revalidation_path=revalidation_path,
+        )
+
+
+@pytest.mark.parametrize(
+    ("input_key", "label", "limit"),
+    [
+        ("report_path", "parent report", 4 * 1024 * 1024),
+        ("proposal_path", "proposal", 512 * 1024),
+        ("revalidation_path", "revalidation report", 4 * 1024 * 1024),
+    ],
+)
+def test_evidence_read_is_bounded_before_parsing(case, monkeypatch, input_key, label, limit):
+    _, report_path, report, _ = case
+    proposal_path = _make_proposal(case, "Makefile", "NEW_RULE:")
+    paths = dict(
+        report_path=report_path, proposal_path=proposal_path,
+        revalidation_path=_write_revalidation(case, report, proposal_path, "validated", "revalidated.json"),
+    )
+    oversized = paths[input_key]
+    original_open = Path.open
+    limits = []
+
+    class OversizedStream(io.BytesIO):
+        def read(self, size=-1):
+            limits.append(size)
+            assert size == limit + 1
+            return b" " * size
+
+    def open_path(path, *args, **kwargs):
+        if path == oversized:
+            return OversizedStream()
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_path)
+    with pytest.raises(PreflightBlocked, match=f"{label} exceeds size limit"):
+        run_preflight(**paths)
+    assert limits == [limit + 1]

@@ -17,12 +17,15 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
 
 from processor_ci_configuration_contracts import (
+    ContractError,
+    RepairProposal,
+    compute_input_digest,
     load_repair_proposal,
 )
 
+from .patch_workspace import source_tree_digest
 from .phase6_patch_risk import (
     PatchRiskError,
     PatchRiskResult,
@@ -80,21 +83,30 @@ class PreflightResult:
 # ---------------------------------------------------------------------------
 
 
-def _sha256_hex(value: str) -> str:
-    """Return a lowercase 64-hex SHA-256 digest."""
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+def _read_json(path: Path, label: str, limit: int) -> dict:
+    try:
+        with path.open("rb") as stream:
+            data = stream.read(limit + 1)
+    except OSError as exc:
+        raise PreflightBlocked(f"cannot read {label}: {exc}") from exc
+    if len(data) > limit:
+        raise PreflightBlocked(f"{label} exceeds size limit")
+    try:
+        document = json.loads(data)
+    except (ValueError, RecursionError) as exc:
+        raise PreflightBlocked(f"invalid JSON in {label}") from exc
+    if not isinstance(document, dict):
+        raise PreflightBlocked(f"{label} is not a mapping")
+    return document
 
 
-def _validate_sha256(value: str, label: str) -> None:
+def _validate_sha256(value: object, label: str) -> None:
     if not isinstance(value, str) or not _SHA256_RE.fullmatch(value):
         raise PreflightBlocked(f"{label} is not a valid SHA-256 hex digest")
 
 
-def _validate_parent_report(report: dict) -> dict:
-    """Validate the parent Discover failed report structure."""
-    if not isinstance(report, dict):
-        raise PreflightBlocked("parent report is not a mapping")
-
+def _validate_parent_report(report: dict, proposal: RepairProposal) -> None:
+    """Validate the failed parent report and its proposal pins."""
     report_id = report.get("report_id")
     _validate_sha256(report_id, "report_id")
 
@@ -107,11 +119,32 @@ def _validate_parent_report(report: dict) -> dict:
     if not isinstance(report.get("candidates"), list) or not report["candidates"]:
         raise PreflightBlocked("parent report has no candidates")
 
-    return report
+    if proposal.report_id != report_id:
+        raise PreflightBlocked("proposal report_id does not match parent report")
+    if proposal.source_revision != report.get("source_revision"):
+        raise PreflightBlocked("proposal source_revision does not match parent report")
+
+    provenance = report.get("provenance")
+    source_digests = provenance.get("source_digests") if isinstance(provenance, dict) else None
+    if not isinstance(source_digests, dict) or not source_digests:
+        raise PreflightBlocked("parent source digests missing")
+    for path, digest in source_digests.items():
+        if not path:
+            raise PreflightBlocked("parent source digest path is empty")
+        _validate_sha256(digest, "parent source digest")
+    input_digests = proposal.input_digests
+    try:
+        source_input_digest = compute_input_digest(source_digests)
+    except ContractError as exc:
+        raise PreflightBlocked("invalid parent source digests") from exc
+    if input_digests["source_input"] != source_input_digest:
+        raise PreflightBlocked("source input digest mismatch")
+    if input_digests.get("config") != report.get("core_input_digest"):
+        raise PreflightBlocked("config digest pin mismatch")
 
 
-def _validate_parent_candidate(report: dict, proposal) -> dict:
-    """Find and validate the candidate referenced by the proposal."""
+def _parent_invocation(report: dict, proposal: RepairProposal) -> dict:
+    """Find the exact failed Verilator invocation for the proposal candidate."""
     candidates = [
         c for c in report.get("candidates", [])
         if isinstance(c, dict) and c.get("candidate_id") == proposal.candidate_id
@@ -132,15 +165,20 @@ def _validate_parent_candidate(report: dict, proposal) -> dict:
             or invocation.get("command") != "verilator"
             or invocation.get("outcome") != "failure"):
         raise PreflightBlocked("parent invocation is not a failed Verilator gate")
+    argv = invocation.get("argv")
+    if (not isinstance(argv, list) or not argv or argv[0] != "verilator"
+            or "--lint-only" not in argv
+            or any(not isinstance(arg, str) or not arg or "\x00" in arg for arg in argv)):
+        raise PreflightBlocked("parent Verilator argv unavailable or incompatible")
+    _validate_sha256(invocation.get("invocation_id"), "parent invocation_id")
 
-    return candidate
+    return invocation
 
 
-def _validate_revalidation_report(report: dict, proposal) -> dict:
+def _validate_revalidation_report(
+    report: dict, proposal: RepairProposal, parent_invocation: dict
+) -> None:
     """Validate the saved Phase 6D revalidation report structure."""
-    if not isinstance(report, dict):
-        raise PreflightBlocked("revalidation report is not a mapping")
-
     if report.get("kind") != "phase6-patch-revalidation":
         raise PreflightBlocked("revalidation report has wrong kind")
 
@@ -163,6 +201,11 @@ def _validate_revalidation_report(report: dict, proposal) -> dict:
         raise PreflightBlocked("stable identity parent_candidate_id mismatch")
     if stable.get("source_revision") != proposal.source_revision:
         raise PreflightBlocked("stable identity source_revision mismatch")
+    if stable.get("argv") != parent_invocation["argv"]:
+        raise PreflightBlocked("stable identity argv does not match parent invocation")
+    if ("config_digest" not in stable
+            or stable["config_digest"] != proposal.input_digests.get("config")):
+        raise PreflightBlocked("stable identity config_digest mismatch")
 
     # Verify stable identity digest matches report_id
     expected_id = hashlib.sha256(
@@ -177,15 +220,15 @@ def _validate_revalidation_report(report: dict, proposal) -> dict:
     ).hexdigest()
     if report.get("stable_invocation_id") != expected_invocation_id:
         raise PreflightBlocked("stable_invocation_id mismatch")
+    if report.get("parent_invocation_id") != parent_invocation["invocation_id"]:
+        raise PreflightBlocked("revalidation parent_invocation_id mismatch")
 
-    return report
 
-
-def _validate_touched_digests(report: dict, proposal) -> tuple[list[str], dict[str, str], dict[str, str]]:
+def _validate_touched_digests(report: dict) -> None:
     """Extract and validate touched paths and before/after SHA-256 maps."""
     touched = report.get("touched_paths")
-    if not isinstance(touched, list) or not touched:
-        raise PreflightBlocked("touched_paths missing or empty")
+    if not isinstance(touched, list) or not touched or any(not isinstance(path, str) for path in touched):
+        raise PreflightBlocked("touched_paths missing or invalid")
 
     before = report.get("before_sha256")
     after = report.get("after_sha256")
@@ -208,29 +251,48 @@ def _validate_touched_digests(report: dict, proposal) -> tuple[list[str], dict[s
         if before[path] == after[path]:
             raise PreflightBlocked(f"path {path} has identical before/after digests")
 
-    return touched, before, after
+    stable = report["stable_identity"]
+    for label, digests in (("before", before), ("after", after)):
+        try:
+            actual_digest = source_tree_digest(digests)
+        except UnicodeError as exc:
+            raise PreflightBlocked(f"{label} tree has an invalid path") from exc
+        if stable.get(f"{label}_tree_digest") != actual_digest:
+            raise PreflightBlocked(f"{label} tree digest mismatch")
 
 
-def _validate_invocation_outcome(report: dict, proposal) -> tuple[str, int]:
-    """Validate the invocation outcome matches the stable identity."""
+def _validate_invocation_outcome(report: dict) -> bool:
+    """Verify the saved invocation matches the replay identity."""
     invocation = report.get("invocation")
     if not isinstance(invocation, dict):
         raise PreflightBlocked("invocation missing")
 
-    stable = report.get("stable_identity", {})
-    expected_outcome = stable.get("outcome")
-    expected_exit_code = stable.get("exit_code")
-
-    if invocation.get("outcome") != expected_outcome:
+    stable = report["stable_identity"]
+    if invocation.get("command") != "verilator" or invocation.get("argv") != stable["argv"]:
+        raise PreflightBlocked("saved invocation does not match replay command")
+    outcome = invocation.get("outcome")
+    exit_code = invocation.get("exit_code")
+    if outcome not in ("success", "failure", "timeout", "interrupted", "output_limit",
+                       "resource_limit", "unavailable"):
+        raise PreflightBlocked("saved invocation outcome is invalid")
+    if outcome != stable.get("outcome"):
         raise PreflightBlocked("invocation outcome does not match stable identity")
-    if invocation.get("exit_code") != expected_exit_code:
+    if ("exit_code" not in invocation or "exit_code" not in stable
+            or type(exit_code) is not type(stable["exit_code"])
+            or exit_code != stable["exit_code"]):
         raise PreflightBlocked("invocation exit_code does not match stable identity")
+    if type(exit_code) is not int and not (outcome == "unavailable" and exit_code is None):
+        raise PreflightBlocked("saved invocation exit_code is invalid")
+    if (outcome == "success") != (exit_code == 0):
+        raise PreflightBlocked("invocation outcome and exit_code are inconsistent")
 
-    return invocation["outcome"], invocation["exit_code"]
+    return outcome == "success"
 
 
-def _validate_repair_result(report: dict, proposal) -> dict:
-    """Validate the repair_result embedded in the revalidation report."""
+def _validate_repair_result(
+    report: dict, proposal: RepairProposal, validation_passed: bool
+) -> str:
+    """Verify the repair result and return its supported validation level."""
     rr = report.get("repair_result")
     if not isinstance(rr, dict):
         raise PreflightBlocked("repair_result missing")
@@ -245,8 +307,15 @@ def _validate_repair_result(report: dict, proposal) -> dict:
         raise PreflightBlocked("repair_result report_id mismatch")
     if rr.get("candidate_id") != proposal.candidate_id:
         raise PreflightBlocked("repair_result candidate_id mismatch")
+    if rr.get("new_report_id") != report["report_id"]:
+        raise PreflightBlocked("repair_result new_report_id mismatch")
+    if rr.get("outcome") != ("validated" if validation_passed else "rejected"):
+        raise PreflightBlocked("repair_result outcome does not match saved invocation")
 
-    return rr
+    expected_level = "deterministic" if validation_passed else "none"
+    if rr.get("validation_level") != expected_level:
+        raise PreflightBlocked("repair_result validation_level does not match saved invocation")
+    return expected_level
 
 
 # ---------------------------------------------------------------------------
@@ -283,111 +352,20 @@ def run_preflight(
     PreflightDecisionError
         When the publication policy rejects the candidate.
     """
-    # --- Load documents ---
+    report = _read_json(report_path, "parent report", 4 * 1024 * 1024)
+    proposal_doc = _read_json(proposal_path, "proposal", 512 * 1024)
+    revalidation = _read_json(revalidation_path, "revalidation report", 4 * 1024 * 1024)
     try:
-        report_bytes = report_path.read_bytes()
-    except OSError as exc:
-        raise PreflightBlocked(f"cannot read parent report: {exc}") from exc
-    if len(report_bytes) > 4 * 1024 * 1024:
-        raise PreflightBlocked("parent report exceeds size limit")
-    report = json.loads(report_bytes)
+        proposal = load_repair_proposal(proposal_doc)
+    except ContractError as exc:
+        raise PreflightBlocked(f"invalid proposal: {exc}") from exc
 
-    try:
-        proposal_bytes = proposal_path.read_bytes()
-    except OSError as exc:
-        raise PreflightBlocked(f"cannot read proposal: {exc}") from exc
-    if len(proposal_bytes) > 512 * 1024:
-        raise PreflightBlocked("proposal exceeds size limit")
-    proposal_doc = json.loads(proposal_bytes)
-
-    try:
-        revalidation_bytes = revalidation_path.read_bytes()
-    except OSError as exc:
-        raise PreflightBlocked(f"cannot read revalidation report: {exc}") from exc
-    if len(revalidation_bytes) > 4 * 1024 * 1024:
-        raise PreflightBlocked("revalidation report exceeds size limit")
-    revalidation = json.loads(revalidation_bytes)
-
-    # --- Load and validate proposal (computed digest, no proposal_digest in raw) ---
-    proposal = load_repair_proposal(proposal_doc)
-    proposal_digest = proposal.proposal_digest  # computed from raw bytes
-
-    # --- Validate parent report ---
-    report = _validate_parent_report(report)
-
-    # --- Validate parent candidate and invocation ---
-    candidate = _validate_parent_candidate(report, proposal)
-
-    # --- Validate revalidation report structure ---
-    revalidation = _validate_revalidation_report(revalidation, proposal)
-
-    # --- Validate touched paths and digests ---
-    touched, before, after = _validate_touched_digests(revalidation, proposal)
-
-    # --- Validate invocation outcome ---
-    outcome, exit_code = _validate_invocation_outcome(revalidation, proposal)
-
-    # --- Validate repair_result ---
-    rr = _validate_repair_result(revalidation, proposal)
-
-    # --- Verify proposal digest matches repair_result ---
-    if rr.get("proposal_digest") != proposal_digest:
-        raise PreflightBlocked("proposal digest does not match repair_result")
-
-    # --- Verify parent report/candidate/revision/config pins ---
-    if proposal.report_id != report["report_id"]:
-        raise PreflightBlocked("proposal report_id does not match parent report")
-    if proposal.candidate_id != candidate["candidate_id"]:
-        raise PreflightBlocked("proposal candidate_id does not match parent candidate")
-    if proposal.source_revision != report.get("source_revision"):
-        raise PreflightBlocked("proposal source_revision does not match parent report")
-
-    config_digest = proposal.input_digests.get("config")
-    if config_digest is not None:
-        if config_digest != report.get("core_input_digest"):
-            raise PreflightBlocked("config digest pin mismatch")
-
-    # --- Verify revalidation stable identity ---
-    stable = revalidation["stable_identity"]
-    if stable.get("proposal_digest") != proposal_digest:
-        raise PreflightBlocked("stable identity proposal_digest mismatch")
-    if stable.get("parent_report_id") != proposal.report_id:
-        raise PreflightBlocked("stable identity parent_report_id mismatch")
-    if stable.get("parent_candidate_id") != proposal.candidate_id:
-        raise PreflightBlocked("stable identity parent_candidate_id mismatch")
-    if stable.get("source_revision") != proposal.source_revision:
-        raise PreflightBlocked("stable identity source_revision mismatch")
-
-    # --- Verify proposal digest in stable identity ---
-    if stable.get("proposal_digest") != proposal_digest:
-        raise PreflightBlocked("stable identity proposal_digest mismatch")
-
-    # --- Verify parent invocation matches ---
-    parent_invocation_id = candidate["invocations"][0].get("invocation_id")
-    if revalidation.get("parent_invocation_id") != parent_invocation_id:
-        raise PreflightBlocked("revalidation parent_invocation_id mismatch")
-
-    # --- Verify actual invocation outcome/exit_code ---
-    if outcome != stable.get("outcome"):
-        raise PreflightBlocked("actual invocation outcome mismatch")
-    if exit_code != stable.get("exit_code"):
-        raise PreflightBlocked("actual invocation exit_code mismatch")
-
-    # --- Verify before/after digests match stable identity ---
-    # stable_identity stores tree digests (single hex), not per-path maps.
-    # The per-path before/after maps are at the top level of the report.
-    stable_before_tree = stable.get("before_tree_digest")
-    stable_after_tree = stable.get("after_tree_digest")
-    if stable_before_tree:
-        from .patch_workspace import source_tree_digest
-        actual_before_tree = source_tree_digest(before)
-        if actual_before_tree != stable_before_tree:
-            raise PreflightBlocked("before tree digest mismatch")
-    if stable_after_tree:
-        from .patch_workspace import source_tree_digest
-        actual_after_tree = source_tree_digest(after)
-        if actual_after_tree != stable_after_tree:
-            raise PreflightBlocked("after tree digest mismatch")
+    _validate_parent_report(report, proposal)
+    parent_invocation = _parent_invocation(report, proposal)
+    _validate_revalidation_report(revalidation, proposal, parent_invocation)
+    _validate_touched_digests(revalidation)
+    validation_passed = _validate_invocation_outcome(revalidation)
+    validation_level = _validate_repair_result(revalidation, proposal, validation_passed)
 
     # --- Delegate to risk classifier ---
     diff = proposal.action.get("diff", "")
@@ -402,14 +380,7 @@ def run_preflight(
         raise PreflightBlocked(f"risk classification failed: {exc}") from exc
 
     # --- Delegate to publication policy ---
-    validation_failed = outcome != "success" or exit_code != 0
-    validation_level = rr.get("validation_level", "none")
-
-    # Derive evidence flags from the revalidation report.
-    # A deterministic/full validation implies a matching parent gate.
-    evidence: dict[str, bool] = {}
-    if validation_level in ("deterministic", "full"):
-        evidence["matching_parent_deterministic_gate"] = True
+    evidence = {"matching_parent_deterministic_gate": validation_passed}
 
     try:
         policy_decision: PublicationDecision = evaluate_publication_policy(
@@ -417,7 +388,7 @@ def run_preflight(
             risk_class=risk_result.risk_class,
             evidence=evidence,
             validation_level=validation_level,
-            validation_failed=validation_failed,
+            validation_failed=not validation_passed,
         )
     except ValueError as exc:
         raise PreflightBlocked(f"publication policy evaluation failed: {exc}") from exc
@@ -427,7 +398,7 @@ def run_preflight(
         raise PreflightDecisionError(policy_decision.reason)
 
     return PreflightResult(
-        proposal_digest=proposal_digest,
+        proposal_digest=proposal.proposal_digest,
         risk_class=risk_result.risk_class,
         risk_reason=risk_result.reason,
         automatic_publish=policy_decision.automatic_publish,
