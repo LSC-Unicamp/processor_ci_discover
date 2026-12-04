@@ -21,7 +21,7 @@ from processor_ci_configuration_contracts import (
 from .neutral_output import project_neutral_core
 from .patch_workspace import apply_pinned_patch, source_tree_digest
 from .phase6_patch_publication_preflight import PreflightResult, run_preflight
-from .phase6_revalidation import _gate
+from .phase6_revalidation import _filelist_evidence, _gate
 
 _MAX_REPORT = 4 * 1024 * 1024
 _MAX_PROPOSAL = 512 * 1024
@@ -70,14 +70,14 @@ def _candidate_document(
 
     candidate = next(item for item in parent["candidates"]
                      if isinstance(item, dict) and item.get("candidate_id") == proposal.candidate_id)
-    argv = _gate(parent, candidate, proposal)
-    invocation = candidate["invocations"][0]
-    files = invocation.get("source_files") or invocation["input_files"]
+    gate = _gate(parent, candidate, proposal)
+    argv = gate.argv
+    files = gate.source_files
     top_indices = [index for index, arg in enumerate(argv) if arg == "--top-module"]
     if (len(top_indices) != 1 or argv[top_indices[0] + 1] != candidate.get("top_module")
             or candidate.get("parameters") or any(path.startswith(("-", "+")) for path in files)):
         raise ValueError("the replay lacks a representable top, source list or parameter selection")
-    includes = [arg[2:] for arg in argv if arg.startswith("-I")]
+    includes = gate.include_dirs
     defines = [arg[2:] for arg in argv if arg.startswith("-D")]
     if len({define.split("=", 1)[0] for define in defines}) != len(defines):
         raise ValueError("the replay has repeated macro definitions")
@@ -103,6 +103,25 @@ def _candidate_document(
     if expected_after != applied.after_sha256:
         raise ValueError("patched source differs from the validated replay output")
 
+    validation = {
+        "stage": "verilator_lint",
+        "argv": argv,
+        "tool_version": tool_version,
+        "parent_invocation_id": replay["parent_invocation_id"],
+        "replay_invocation_id": replay["stable_invocation_id"],
+    }
+    if gate.filelist is not None:
+        effective_inputs = _filelist_evidence(parent, candidate, gate, source_root, applied)
+        includes = effective_inputs["include_dirs"]
+        invocation = replay["invocation"]
+        if (replay["stable_identity"].get("effective_inputs") != effective_inputs
+                or invocation.get("input_files") != [gate.filelist]
+                or invocation.get("source_files") != files
+                or invocation.get("include_dirs") != includes
+                or invocation.get("isolation_mode") != "bubblewrap"):
+            raise ValueError("replay lacks matching effective filelist input evidence")
+        validation["effective_inputs"] = effective_inputs
+
     # The neutral config is embedded in the candidate so the source
     # materialization requirement travels with it in the same atomic write.
     config = project_neutral_core(
@@ -118,19 +137,15 @@ def _candidate_document(
         tool_options={"simulation": {"defines": defines, "flags": {"verilator": flags}}},
     )
     core = load_core(config)
-    resolve_core_sources(core.raw, stage="validation", source_root=applied.workspace)
+    resolved = resolve_core_sources(core.raw, stage="validation", source_root=applied.workspace)
+    if gate.filelist is not None and (resolved["rtl_files"] != files or resolved["include_dirs"] != includes):
+        raise ValueError("neutral config resolution differs from the validated filelist inputs")
     return {
         "kind": "phase6-patch-candidate",
         "schema_version": "1.0.0",
         "risk_class": preflight.risk_class,
         "validation_level": preflight.candidate_validation_level,
-        "validation": {
-            "stage": "verilator_lint",
-            "argv": argv,
-            "tool_version": tool_version,
-            "parent_invocation_id": replay["parent_invocation_id"],
-            "replay_invocation_id": replay["stable_invocation_id"],
-        },
+        "validation": validation,
         "source": {
             "base_revision": proposal.source_revision,
             "parent_input_digest": proposal.input_digests["source_input"],
