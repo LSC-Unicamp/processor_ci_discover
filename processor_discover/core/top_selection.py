@@ -37,7 +37,13 @@ def _structural_kind(name, path, known_modules, graph, inverse):
         cpu_interface = len({family.lower() for family in re.findall(
             r"\b(instr|mem|irq|csr|address|pc)\w*\b",
             header, re.I)}) >= 2
-        simulation = bool(re.search(r"\b(initial|final)\b|\$finish\b|\$display\b|#[ \t]*[0-9]+\b", body))
+        # Ported synthesizable cores can contain an ``initial`` block for
+        # optional bench counters or memory initialization. Treat an initial
+        # block alone as testbench evidence only when the declaration lacks
+        # ports; explicit simulator controls remain strong evidence.
+        simulation = bool(re.search(r"\$finish\b|\$display\b|#[ \t]*[0-9]+\b", body)) or (
+            not has_ports and bool(re.search(r"\b(initial|final)\b", body))
+        )
     else:
         entity = re.search(r"\bentity\s+" + re.escape(name) + r"\s+is\b(.*?)\bend\b", content, re.I | re.S)
         if not entity:
