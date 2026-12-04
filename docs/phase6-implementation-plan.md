@@ -26,7 +26,7 @@ FastMCP stdio adapter. MCP invokes the Discover CLI across a process boundary.
 Bounded evidence references, stable IDs, input pins, and distinct read,
 propose, validate, and result operations are fixed here before dependent work.
 
-- [ ] **6A.1** Qwen and Nemotron OpenCode clients can use one proposal shape
+- [x] **6A.1** Qwen and Nemotron OpenCode clients can use one proposal shape
   with no provider-specific Discover core code.
 - [ ] **6A.2** Invalid, stale, oversized, or out-of-scope proposals fail before
   execution or publication.
@@ -91,7 +91,7 @@ Nemotron MCP clients plus deterministic fake-agent fixtures. Record attempts,
 no proposals, timeouts, accepted and false-positive repairs, regressions,
 elapsed time, and model identity using existing run records.
 
-- [ ] **6F.1** Both clients inspect, propose, and retrieve results through the
+- [x] **6F.1** Both clients inspect, propose, and retrieve results through the
   same protocol and disposable client configurations.
 - [x] **6F.2** A passing weak gate cannot hide failure of the required gate.
 - [ ] **6F.3** Another client can repeat the pinned outcomes; unavailable tools
