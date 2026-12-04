@@ -110,6 +110,18 @@ def test_bounded_prefix_exposes_large_repository_script_without_full_digest(case
     assert reply["excerpt_sha256"] == hashlib.sha256(reply["text"].encode()).hexdigest()
 
 
+def test_proposal_cannot_omit_pinned_parent_config_digest(case, capsys):
+    root, report_path, state, proposal = case
+    report = json.loads(report_path.read_text())
+    report["core_input_digest"] = hashlib.sha256(b"pinned config").hexdigest()
+    report_path.write_text(json.dumps(report))
+    code, reply = _call(case, "validate", capsys, "--proposal", str(proposal))
+    assert code == 2
+    assert reply["status"] == "input_error"
+    assert "config digest mismatch" in reply["error"]
+    assert not list(state.iterdir())
+
+
 def test_symlink_and_stale_pin_fail(case, capsys, tmp_path):
     root, report, _, proposal = case
     (root / "rtl" / "outside").symlink_to(tmp_path / "outside")

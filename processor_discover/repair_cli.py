@@ -194,7 +194,7 @@ def _pin(report: dict, root: Path, proposal) -> None:
     if proposal.input_digests["source_input"] != compute_input_digest(digests):
         raise RepairInputError("source input digest mismatch")
     config = proposal.input_digests.get("config")
-    if config is not None and config != report.get("core_input_digest"):
+    if config != report.get("core_input_digest"):
         raise RepairInputError("config digest mismatch")
 
 
