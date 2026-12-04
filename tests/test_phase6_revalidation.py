@@ -88,6 +88,15 @@ def test_correct_include_fix_and_repeat_identity(case):
     assert not list(case[3].iterdir())
 
 
+def test_unavailable_required_verilator_blocks_before_replay(case, monkeypatch):
+    proposal = _proposal(case, "`define VALUE 1'b1")
+    monkeypatch.setattr("processor_discover.core.phase6_revalidation.shutil.which", lambda name: None)
+    with pytest.raises(RevalidationBlocked, match="validation gate unavailable: verilator"):
+        _run(case, proposal, "unavailable.json")
+    assert not (case[0].parent / "unavailable.json").exists()
+    assert not list(case[3].iterdir())
+
+
 def test_bad_fix_remains_failed_and_stale_source_blocks(case):
     proposal = _proposal(case, "`define VALUE missing_symbol")
     result = _run(case, proposal, "bad.json")

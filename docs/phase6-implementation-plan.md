@@ -94,7 +94,7 @@ elapsed time, and model identity using existing run records.
 - [x] **6F.1** Both clients inspect, propose, and retrieve results through the
   same protocol and disposable client configurations.
 - [x] **6F.2** A passing weak gate cannot hide failure of the required gate.
-- [ ] **6F.3** Another client can repeat the pinned outcomes; unavailable tools
+- [x] **6F.3** Another client can repeat the pinned outcomes; unavailable tools
   remain explicitly blocked, not passed.
 
 ## Dependencies and validation policy
