@@ -703,8 +703,9 @@ def rank_top_candidates(
         name_normalized = name_lower.replace("_", "")
 
         # REPOSITORY NAME MATCHING (Highest Priority)
-        # Only apply repo matching if the module actually exists in the dependency graph
-        if repo_normalized and len(repo_normalized) > 2 and c in module_graph:
+        # A declared leaf can appear only in the inverse graph. It is still a
+        # real module and should receive the same repository-name evidence.
+        if repo_normalized and len(repo_normalized) > 2 and c in module_paths:
             if repo_normalized == name_normalized:
                 add(50000)
             elif repo_normalized in name_normalized:

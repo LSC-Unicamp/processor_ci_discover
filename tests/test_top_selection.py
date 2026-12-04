@@ -14,6 +14,16 @@ from processor_discover.lang.chisel_manager import (
 
 
 class TopSelectionRegressionTests(unittest.TestCase):
+    def test_repository_named_leaf_receives_name_evidence(self) -> None:
+        graph = {"top": ["Project32"], "Processor": []}
+        inverse = {"top": [], "Project32": ["top"], "Processor": []}
+        ranked, _ = rank_top_candidates(
+            graph, inverse, repo_name="Project",
+            modules=[("top", "rtl/top.v"), ("Project32", "rtl/Project32.v"),
+                     ("Processor", "tutorials/Processor.v")],
+        )
+        self.assertEqual(ranked[0], "Project32")
+
     def test_core_ranking_prefers_cpu_core_over_peripheral_wrapper(self) -> None:
         module_graph = {
             "SoC": ["CpuCore", "uart"],
