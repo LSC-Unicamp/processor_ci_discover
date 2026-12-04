@@ -1,0 +1,186 @@
+{
+  "client_boundary": {
+    "core_evidence_only": true,
+    "event_chain": [
+      {
+        "output_sha256": "55255517b48c900f510129cea5d95d94c0242fbe1fde3da4768369d32be20885",
+        "stage": "report",
+        "status": "completed",
+        "tool": "discover_repair_read_failed_report"
+      },
+      {
+        "output_sha256": "1dcf833bcc7b64f9c04c0a86e755378e37613d3d14d4c58d04382bfac6250495",
+        "stage": "readme",
+        "status": "completed",
+        "tool": "discover_repair_read_core_file"
+      },
+      {
+        "output_sha256": "c9b3259195ad41842425c42319baeb78d27c2a24dd37c2378f68094f09b0fcbc",
+        "stage": "makefile",
+        "status": "completed",
+        "tool": "discover_repair_read_core_file"
+      },
+      {
+        "output_sha256": "e8318866137459a44fa92e3b740d6a7bfe0ee256437074e8641da712668532ac",
+        "stage": "config-script",
+        "status": "completed",
+        "tool": "discover_repair_read_core_file"
+      },
+      {
+        "output_sha256": "2b06cd223aea4432202848a9d3f20d693cf69e8dd48fe6ba5ca465529b88cfe0",
+        "reply_status": "accepted",
+        "stage": "corrected-proposal",
+        "status": "completed",
+        "tool": "discover_repair_propose_repair"
+      }
+    ],
+    "mcp_server": "discover_repair",
+    "rv_bench_data_supplied": false,
+    "source_clean": true,
+    "source_revision": "d04b1c7ae675a63dc4307cacfd10547ec937b928"
+  },
+  "context_tokens": 131072,
+  "kind": "phase6c-veer-mcp-client-checkpoint",
+  "limits": [
+    "RTL lint only; no interface, behavior or ASIC qualification",
+    "The model proposal is pinned to the ordinary failed veer report; the real veer_wrapper lint is a separately reviewed matching source-only profile at the same revision",
+    "Generated date-bearing files may have different raw digests between runs; this checkpoint records this run and linted its own artifacts",
+    "No new production config or patch was published"
+  ],
+  "model": "ic-qwen/qwen3.6-35b-a3b-nvfp4",
+  "parent": {
+    "boundary": "ordinary failed veer discovery; one authored RTL source",
+    "candidate_id": "65f149da71d75d16839258207bddcba8bcc72c7fc2da100f5aa2e6093b856d1b",
+    "core_input_digest": "b61d95853172219290f8dac07143262bac8852b6da4b54676ba247aa341a5ebc",
+    "report_id": "81dbcbf19f33feb43d84d462e7e4975599f9bf24e0185a80a95f4e5e94f12c4c",
+    "report_sha256": "a1d8cbe0ce34464429ac43ff0be7a5be390b4a6d7ec62219bfd8fb9d59a2f89f",
+    "source_input_digest": "49e1dbc5d55531ca5e6f4dd99bd62d1b2a935514919b3129aa10476b72565b6d"
+  },
+  "production": {
+    "artifact_digests": {
+      "generated/common_defines.vh": "89c985fc71f074f7507e10e70ffa9bb7b92b5f6f841a43c545565a27bbc98c31",
+      "generated/defines.h": "8ec083caa3559413abf5bfc3f6831f9fd37dea557f0986d243738584ababba1a",
+      "generated/link.ld": "dd5863d0bf8da5bbc84ff74725f748908b147075e71544fc3085aa8ae523ebb0",
+      "generated/pd_defines.vh": "49c6b162ebcd548db39c083b8417ae26d7c8eae37949abbcb42448fc12685c04",
+      "generated/perl_configs.pl": "7b03dce38e5f877f9bde289832ebd5979096fd370d9c813e5ff6f1d87ba2e6d3",
+      "generated/pic_ctrl_verilator_unroll.sv": "31bde432f296b05bfdd4cad0901224e0e5fd8a3caf47ce7ab9cc6e15b08c0a32",
+      "generated/pic_map_auto.h": "4a46e76e0ff4c8ad1ba7ccdc0cf0109218917cac785db9e3053d9a0d809fbc92",
+      "generated/whisper.json": "c4889842c9a4a41c4c29ee3ca27b36d15415cf88f121a04ec285247c37d58cfe"
+    },
+    "exit_code": 0,
+    "outcome": "success",
+    "sandbox_started": true,
+    "source_evidence_digests": {
+      "README.md": "5dc4ab45240076a6ccdbabc2e0efc6702f39046a542ad7898252eb141cd3bd22",
+      "configs/veer.config": "57e413df3ac129ee29d4bebcfbf61d386a159b67c0cc9fd13f79f8416bcfe665",
+      "tools/JSON.pm": "b0aa3b36735e5d654af8258c4d38ed6a8f28e9bdc8d9c46ea954a970e4a91770",
+      "tools/Makefile": "bf4d355632441db906e56f13ae1fc7f4b749070ac4e9967ad95185d30c75d900",
+      "tools/picmap": "67e49c30aa79192e188438be2912058558137af63b72d19665a6e4f3c44f17de",
+      "tools/unrollforverilator": "4cbfafc2bd25121fd8e58da532330706ceafb2944b84aaaaff1806dd101e8076"
+    }
+  },
+  "proposal": {
+    "body": {
+      "action": {
+        "argv": [
+          "/usr/bin/perl",
+          "/source/configs/veer.config",
+          "-target=default"
+        ],
+        "env": {
+          "BUILD_PATH": "/scratch/generated",
+          "RV_ROOT": "/source"
+        },
+        "type": "preparation_recipe",
+        "workdir": "."
+      },
+      "candidate_id": "65f149da71d75d16839258207bddcba8bcc72c7fc2da100f5aa2e6093b856d1b",
+      "evidence": {
+        "references": [
+          "README.md",
+          "tools/Makefile",
+          "configs/veer.config"
+        ],
+        "unknown": []
+      },
+      "gate": {
+        "stage": "lint"
+      },
+      "input_digests": {
+        "config": "b61d95853172219290f8dac07143262bac8852b6da4b54676ba247aa341a5ebc",
+        "source_input": "49e1dbc5d55531ca5e6f4dd99bd62d1b2a935514919b3129aa10476b72565b6d"
+      },
+      "kind": "repair-proposal",
+      "report_id": "81dbcbf19f33feb43d84d462e7e4975599f9bf24e0185a80a95f4e5e94f12c4c",
+      "schema_version": "1.0.0",
+      "source_revision": "d04b1c7ae675a63dc4307cacfd10547ec937b928"
+    },
+    "canonical_digest": "481cc011ad5295530b924ee99c5db08edcf2f3fefba148d5c998210f2e735fd8",
+    "first_attempt_limit": "first proposal omitted BUILD_PATH and parent config pin; corrected in the same OpenCode session"
+  },
+  "rtl_validation": {
+    "argv": [
+      "verilator",
+      "--lint-only",
+      "--no-timing",
+      "-Wno-fatal",
+      "--top-module",
+      "veer_wrapper",
+      "-Igenerated",
+      "-Idesign/include",
+      "generated/common_defines.vh",
+      "design/include/veer_types.sv",
+      "design/lib/beh_lib.sv",
+      "design/mem.sv",
+      "design/pic_ctrl.sv",
+      "design/dma_ctrl.sv",
+      "design/ifu/ifu_aln_ctl.sv",
+      "design/ifu/ifu_compress_ctl.sv",
+      "design/ifu/ifu_ifc_ctl.sv",
+      "design/ifu/ifu_bp_ctl.sv",
+      "design/ifu/ifu_ic_mem.sv",
+      "design/ifu/ifu_mem_ctl.sv",
+      "design/ifu/ifu_iccm_mem.sv",
+      "design/ifu/ifu.sv",
+      "design/dec/dec_decode_ctl.sv",
+      "design/dec/dec_gpr_ctl.sv",
+      "design/dec/dec_ib_ctl.sv",
+      "design/dec/dec_tlu_ctl.sv",
+      "design/dec/dec_trigger.sv",
+      "design/dec/dec.sv",
+      "design/exu/exu_alu_ctl.sv",
+      "design/exu/exu_mul_ctl.sv",
+      "design/exu/exu_div_ctl.sv",
+      "design/exu/exu.sv",
+      "design/lsu/lsu.sv",
+      "design/lsu/lsu_bus_buffer.sv",
+      "design/lsu/lsu_clkdomain.sv",
+      "design/lsu/lsu_addrcheck.sv",
+      "design/lsu/lsu_lsc_ctl.sv",
+      "design/lsu/lsu_stbuf.sv",
+      "design/lsu/lsu_bus_intf.sv",
+      "design/lsu/lsu_ecc.sv",
+      "design/lsu/lsu_dccm_mem.sv",
+      "design/lsu/lsu_dccm_ctl.sv",
+      "design/lsu/lsu_trigger.sv",
+      "design/dbg/dbg.sv",
+      "design/dmi/dmi_wrapper.v",
+      "design/dmi/dmi_jtag_to_core_sync.v",
+      "design/dmi/rvjtag_tap.sv",
+      "design/lib/mem_lib.sv",
+      "design/lib/ahb_to_axi4.sv",
+      "design/lib/axi4_to_ahb.sv",
+      "design/veer.sv",
+      "design/veer_wrapper.sv"
+    ],
+    "authored_source_count": 46,
+    "authored_source_digests_match": true,
+    "boundary": "reviewed source-only veer_wrapper lint profile at the same clean source revision; separate from the ordinary failed veer parent",
+    "exit_code": 0,
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "stdout_sha256": "e42bf2e937168988efbc584552df81431552760f4f1f0aaed2d9a6c87267c34e",
+    "tool_version": "Verilator 5.054 2026-11-01 rev v5.054"
+  },
+  "schema_version": "1.0.0",
+  "thinking_enabled": true
+}

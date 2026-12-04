@@ -30,7 +30,7 @@ propose, validate, and result operations are fixed here before dependent work.
   with no provider-specific Discover core code.
 - [x] **6A.2** Invalid, stale, oversized, or out-of-scope proposals fail before
   execution or publication.
-- [ ] **6A.3** Removing all RV-Bench data from the client view does not prevent
+- [x] **6A.3** Removing all RV-Bench data from the client view does not prevent
   repository-backed proposals; ordinary Discover runs without MCP installed.
 
 ## 6B — Isolated patch workspace (D6-B)
@@ -52,7 +52,7 @@ repository, structured argv/workdir/allowlisted-env recipe proposals, no-network
 staged execution, verified generated artifacts, tool requirement proposals,
 and reuse of Phase 8 typed parameter preflight.
 
-- [ ] **6C.1** From a pinned VeeR repository alone, a client finds
+- [x] **6C.1** From a pinned VeeR repository alone, a client finds
   `configs/veer.config` and its README/Makefile usage, selects one core-specific
   recipe, and links generated RTL digests to a real HDL validation attempt.
 - [x] **6C.2** A missing or mismatched tool version yields an evidenced
