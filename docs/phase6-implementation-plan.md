@@ -79,7 +79,7 @@ apply the approved candidate-publication boundary atomically. Candidate
 publication never claims behavioral qualification or downstream approval.
 
 - [x] **6E.1** A validated build-only patch may publish a separate candidate.
-- [ ] **6E.2** A repository-backed generator recipe may publish an RTL-validated
+- [x] **6E.2** A repository-backed generator recipe may publish an RTL-validated
   candidate under the explicit recipe exception, with uncertainty visible.
 - [x] **6E.3** A reset or tie-off source patch cannot be promoted on lint alone;
   failed publication leaves no usable config.
