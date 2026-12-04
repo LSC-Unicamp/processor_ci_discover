@@ -283,20 +283,22 @@ def decide_evaluation(record: dict) -> tuple[str, str]:
     guided_evidence = guided.get("assessment") or {}
     if evidence.get("strict_reference_match"):
         return "autonomous", "RV-Bench simulation and synthesis equivalence are not established"
-    if auto.get("outcome") == "validated" and evidence.get("discovered_top") != record.get("native_top"):
-        if any(c.get("status") in {"compilation_success", "validated", "success"}
-               for c in evidence.get("native_top_candidate_statuses", [])):
-            return "valid_alternative", "selected top differs from reference; native top compiled as another candidate"
     if guided_evidence.get("strict_reference_match"):
         return "guided", "reference top required a guided run; autonomous equivalence is not established"
     if evidence.get("assessment") == "timeout":
         return "timeout", "autonomous run exceeded its wall-clock limit"
     if evidence.get("assessment") == "environment_limitation":
         return "environment_limitation", "a required frontend or preparation tool was unavailable"
+    if record.get("generated_files") and not any(
+            c.get("status") in {"compilation_success", "validated", "success"}
+            for c in evidence.get("native_top_candidate_statuses", [])):
+        return "preparation_dependent", "reference RTL requires generated inputs absent from the pinned source tree"
+    if auto.get("outcome") == "validated" and evidence.get("discovered_top") != record.get("native_top"):
+        if any(c.get("status") in {"compilation_success", "validated", "success"}
+               for c in evidence.get("native_top_candidate_statuses", [])):
+            return "valid_alternative", "selected top differs from reference; native top compiled as another candidate"
     if not record.get("native_top"):
         return "reference_limitation", "reference top or authored source is unavailable at the pinned revision"
-    if record.get("generated_files") and auto.get("outcome") != "validated":
-        return "preparation_dependent", "reference RTL requires generated inputs absent from the pinned source tree"
     if evidence.get("assessment") == "preparation_dependent":
         return "preparation_dependent", "reference RTL requires preparation absent from the pinned source tree"
     if auto.get("outcome") == "validated":
@@ -447,11 +449,21 @@ def main(argv: list[str] | None = None) -> int:
                           for case in manifest["cases"].values())
     evaluation_counts = Counter(case.get("evaluation_outcome", "runner_failure")
                                 for case in manifest["cases"].values())
+    strict_success_count = evaluation_counts.get("autonomous", 0)
+    reference_top_validated_count = sum(
+        case["runs"]["autonomous"].get("outcome") == "validated"
+        and case["runs"]["autonomous"].get("assessment", {}).get("top_match") is True
+        for case in manifest["cases"].values())
     summary = {"schema": SCHEMA, "release_count": 202, "eligible_count": eligible_total,
                "selected_count": len(rows),
                "completed_count": len(manifest["cases"]),
                "overall_denominator": 202, "eligible_denominator": eligible_total,
                "selected_denominator": len(rows),
+               "overall_coverage": {"evaluated": len(manifest["cases"]), "denominator": 202},
+               "eligible_coverage": {"evaluated": len(manifest["cases"]), "denominator": eligible_total},
+               "strict_success_among_eligible": {"success": strict_success_count,
+                                                 "denominator": eligible_total},
+               "reference_top_validated_count": reference_top_validated_count,
                "autonomous_outcomes": dict(sorted(counts.items())),
                "evaluation_outcomes": dict(sorted(evaluation_counts.items())),
                "assessments": dict(sorted(assessments.items())), "manifest": str(manifest_path),

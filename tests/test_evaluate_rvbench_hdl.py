@@ -145,6 +145,14 @@ def test_missing_frontend_and_generated_reference_classification():
     assert evaluation.compare(row, {}, None, {}, "blocked")["assessment"] == "preparation_dependent"
 
 
+def test_unrelated_validated_module_does_not_hide_missing_generated_reference():
+    record = {"native_top": "cpu", "generated_files": ["generated/cpu.sv"],
+              "runs": {"autonomous": {"outcome": "validated", "assessment": {
+                  "assessment": "partial", "discovered_top": "clock_gate",
+                  "native_top_candidate_statuses": [{"top": "cpu", "status": "failure"}]}}}}
+    assert evaluation.decide_evaluation(record)[0] == "preparation_dependent"
+
+
 def test_successful_run_preserves_neutral_config_and_removes_temporary_clone(tmp_path):
     source = tmp_path / "cpu_repo"
     source.mkdir()
