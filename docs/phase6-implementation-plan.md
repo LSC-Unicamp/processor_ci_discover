@@ -57,7 +57,7 @@ and reuse of Phase 8 typed parameter preflight.
   recipe, and links generated RTL digests to a real HDL validation attempt.
 - [x] **6C.2** A missing or mismatched tool version yields an evidenced
   requirement or blocked result without automatic installation or false success.
-- [ ] **6C.3** Unsupported parameter bindings stop before tools; supported
+- [x] **6C.3** Unsupported parameter bindings stop before tools; supported
   choices reuse actual Phase 8 invocation and outcome evidence.
 
 ## 6D — Repeatable revalidation (D6-C)
