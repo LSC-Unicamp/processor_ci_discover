@@ -328,11 +328,23 @@ def order_sources(
                 diagnostics.append(Diagnostic("path_escape", f, f"unsafe include {inc!r}"))
                 continue
             locations = [root / Path(f).parent, *(root / name for name in ordered_include_dirs)]
-            candidates = [(base / inc).resolve() for base in locations]
-            if any(not path.is_relative_to(root) for path in candidates):
-                diagnostics.append(Diagnostic("path_escape", f, f"include escapes repository: {inc!r}"))
-            elif not any(path.is_file() for path in candidates):
-                diagnostics.append(Diagnostic("missing_include", f, f"include path {inc!r} is absent"))
+            escaped = False
+            for base in locations:
+                candidate = (base / inc).resolve()
+                if not candidate.is_relative_to(root):
+                    escaped = True
+                    if candidate.is_file():
+                        diagnostics.append(Diagnostic("path_escape", f, f"include escapes repository: {inc!r}"))
+                        break
+                    continue
+                if not candidate.is_file():
+                    continue
+                break
+            else:
+                if escaped:
+                    diagnostics.append(Diagnostic("path_escape", f, f"include escapes repository: {inc!r}"))
+                else:
+                    diagnostics.append(Diagnostic("missing_include", f, f"include path {inc!r} is absent"))
 
     # -- trusted manifest order -------------------------------------------
     if trust_manifest_order:

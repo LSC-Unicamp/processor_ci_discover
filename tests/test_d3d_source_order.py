@@ -12,6 +12,7 @@ Three tests covering:
 from __future__ import annotations
 
 from pathlib import Path
+import pytest
 from processor_discover.core.source_order import order_sources, SourcePlan
 
 
@@ -278,3 +279,63 @@ def test_missing_source_file_diagnosed(tmp_path: Path) -> None:
 
     # Only the existing file is in effective list
     assert plan.effective_files == ("rtl/existing.v",)
+
+
+@pytest.mark.parametrize(
+    ("source", "header", "include", "include_dir"),
+    [
+        # Pinned RV32i-Verilog: src/core/core_execution_unit/core_execution_unit.v.
+        ("src/core/core_execution_unit/core_execution_unit.v", "src/defines.vh", "../../defines.vh", "src"),
+        # Pinned yarvi: target/DE4/DE4.v.
+        ("target/DE4/DE4.v", "rtl/yarvi.h", "../../rtl/yarvi.h", "rtl"),
+    ],
+)
+def test_source_relative_parent_include_ignores_unselected_escape(
+    tmp_path: Path, source: str, header: str, include: str, include_dir: str,
+) -> None:
+    (tmp_path / source).parent.mkdir(parents=True)
+    (tmp_path / header).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / source).write_text(f'`include "{include}"\nmodule top; endmodule\n')
+    (tmp_path / header).write_text("`define PRESENT 1\n")
+
+    plan = order_sources(str(tmp_path), [source], include_dirs=[include_dir])
+
+    assert plan.effective_files == (source,)
+    assert plan.diagnostics == ()
+
+
+def test_selected_outside_include_and_symlink_are_path_escapes(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    (root / "rtl").mkdir(parents=True)
+    outside = tmp_path / "outside.vh"
+    outside.write_text("`define OUTSIDE 1\n")
+    (root / "rtl/traversal.v").write_text('`include "../../outside.vh"\n')
+    (root / "rtl/link.vh").symlink_to(outside)
+    (root / "rtl/symlink.v").write_text('`include "link.vh"\n')
+
+    plan = order_sources(str(root), ["rtl/traversal.v", "rtl/symlink.v"])
+
+    assert [(d.code, d.path) for d in plan.diagnostics] == [
+        ("path_escape", "rtl/traversal.v"),
+        ("path_escape", "rtl/symlink.v"),
+    ]
+
+
+def test_absolute_and_missing_includes_remain_diagnosed(tmp_path: Path) -> None:
+    (tmp_path / "rtl").mkdir()
+    (tmp_path / "rtl/top.v").write_text(
+        '`include "/etc/passwd"\n`include "missing.vh"\n'
+    )
+
+    plan = order_sources(str(tmp_path), ["rtl/top.v"])
+
+    assert [d.code for d in plan.diagnostics] == ["path_escape", "missing_include"]
+
+
+def test_nonexistent_outside_include_is_still_an_escape(tmp_path: Path) -> None:
+    (tmp_path / "rtl").mkdir()
+    (tmp_path / "rtl/top.v").write_text('`include "../../not-created.vh"\n')
+
+    plan = order_sources(str(tmp_path), ["rtl/top.v"])
+
+    assert [d.code for d in plan.diagnostics] == ["path_escape"]

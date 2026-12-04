@@ -1688,16 +1688,24 @@ def try_incremental_approach(
         if os.path.isabs(top_module_file):
             top_module_file = os.path.relpath(top_module_file, repo_root)
 
-        # Also strip any leading repo path components that might be in the path
-        # For example: "temp/black-parrot/bp_be/..." should become "bp_be/..."
+        # A relative path may genuinely start with the repository's basename
+        # (for example FemtoRV/RTL inside the FemtoRV checkout). Only remove
+        # an outer checkout prefix when the original path is not a repo file.
         repo_basename = os.path.basename(repo_root)
-        if top_module_file.startswith(f"{repo_basename}/"):
-            top_module_file = top_module_file[len(repo_basename) + 1 :]
-        elif top_module_file.startswith("temp/"):
-            # Handle "temp/black-parrot/..." -> strip temp/ prefix
-            parts = top_module_file.split("/")
-            if len(parts) > 2 and parts[0] == "temp":
-                top_module_file = "/".join(parts[2:])  # Skip "temp/reponame/"
+        root_path = Path(repo_root).resolve()
+
+        def _repo_file(relative_path: str) -> bool:
+            resolved = (root_path / relative_path).resolve()
+            return resolved.is_relative_to(root_path) and resolved.is_file()
+
+        if not _repo_file(top_module_file):
+            prefixed_file = None
+            if top_module_file.startswith(f"{repo_basename}/"):
+                prefixed_file = top_module_file[len(repo_basename) + 1 :]
+            elif top_module_file.startswith(f"temp/{repo_basename}/"):
+                prefixed_file = top_module_file[len("temp/") + len(repo_basename) + 1 :]
+            if prefixed_file and _repo_file(prefixed_file):
+                top_module_file = prefixed_file
 
         print_green(f"[INCREMENTAL] Testing top module: {top_module}")
         print_green(f"[INCREMENTAL] Top module file (final): {top_module_file}")
@@ -1706,7 +1714,7 @@ def try_incremental_approach(
 
         # Verify the file exists
         full_path = os.path.join(repo_root, top_module_file)
-        if not os.path.exists(full_path):
+        if not _repo_file(top_module_file):
             print_red(f"[INCREMENTAL] ERROR: File does not exist: {full_path}")
             print_red(f"[INCREMENTAL] Skipping {top_module}")
             if context is not None:
