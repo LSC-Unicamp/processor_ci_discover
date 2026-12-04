@@ -71,6 +71,53 @@ def test_first_ranked_heuristic_is_recorded_even_if_it_looks_like_a_peripheral(t
     assert context.candidates[0].status == "failure"
 
 
+def test_ranked_repository_top_is_attempted_before_microstage_fallback(tmp_path):
+    names = ["CpuCore", "ibex_top", "ibex_wb_stage", "ibex_fpga_top", "ibex_top_tb"]
+    for name in names:
+        (tmp_path / f"{name}.sv").write_text(f"module {name}; endmodule\n")
+    context = RunContext(repo_root=tmp_path, repo_name="ibex_min", max_candidates=5,
+                         config_path=tmp_path / "config")
+    context.cache["heuristic_first_top"] = "CpuCore"
+    attempted = []
+
+    def compile_attempt(**kwargs):
+        top = kwargs["top_module"]
+        attempted.append(top)
+        # A small stage would compile, but is not a valid CPU fallback.
+        return (0 if top == "ibex_wb_stage" else 1, f"{top} lint result",
+                [f"{top}.sv"], set(), f"verilator --top-module {top}")
+
+    with patch("processor_discover.core.config_generator.verilator_incremental",
+               side_effect=compile_attempt):
+        result = try_incremental_approach(
+            str(tmp_path), "ibex_min", names,
+            [(name, f"{name}.sv") for name in names],
+            {name: [] for name in names}, context=context,
+        )
+
+    assert attempted == ["CpuCore", "ibex_top"]
+    assert [candidate.top_module for candidate in context.candidates] == attempted
+    assert [candidate.status for candidate in context.candidates] == ["failure", "failure"]
+    assert result[-1] is False
+
+
+def test_repository_top_preservation_respects_candidate_limit(tmp_path):
+    names = ["CpuCore", "CpuOther", "ibex_top"]
+    for name in names:
+        (tmp_path / f"{name}.sv").write_text(f"module {name}; endmodule\n")
+    context = RunContext(repo_root=tmp_path, repo_name="ibex_min", max_candidates=2,
+                         config_path=tmp_path / "config")
+    with patch("processor_discover.core.config_generator.verilator_incremental",
+               return_value=(1, "lint failed", [], set(), "verilator")) as run:
+        try_incremental_approach(
+            str(tmp_path), "ibex_min", names,
+            [(name, f"{name}.sv") for name in names],
+            {name: [] for name in names}, context=context,
+        )
+
+    assert [call.kwargs["top_module"] for call in run.call_args_list] == names[:2]
+
+
 def test_missing_source_is_retained_without_claiming_a_command_ran(tmp_path):
     context = RunContext(repo_root=tmp_path, repo_name="demo", config_path=tmp_path / "config")
     context.cache["heuristic_first_top"] = "CpuCore"

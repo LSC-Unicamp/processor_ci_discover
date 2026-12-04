@@ -1488,8 +1488,10 @@ def try_incremental_approach(
     # Trying those candidates produces plausible-looking but unusable configs.
     if top_candidates:
         repo_token = re.sub(r"[^a-z0-9]", "", (repo_name or "").lower())
+        repo_stem = re.split(r"[^a-z0-9]+", (repo_name or "").lower())[0]
+        max_candidates_limit = context.max_candidates if context else 3
 
-        def _is_plausible_cpu_top(candidate: str) -> bool:
+        def _is_plausible_cpu_top(candidate: str, rank: int) -> bool:
             normalized = re.sub(r"[^a-z0-9]", "", candidate.lower())
             core_named = any(
                 term in candidate.lower()
@@ -1500,12 +1502,22 @@ def try_incremental_approach(
                 and normalized
                 and (normalized == repo_token or normalized in repo_token)
             )
+            # Some repositories name the CPU wrapper after their project
+            # (for example ibex_top in ibex_min). Keep an exact project-top
+            # name only while it is among the candidates we can try. An
+            # exact suffix avoids admitting board, FPGA, and testbench tops.
+            repo_top_named = bool(
+                rank <= max_candidates_limit
+                and len(repo_stem) >= 4
+                and repo_stem not in {"board", "fpga", "test", "testbench", "example"}
+                and normalized in {repo_token + "top", repo_stem + "top"}
+            )
             # A processor-sized top normally reaches several architectural
             # blocks.  A threshold of five avoids accepting tiny FIFOs, clock
             # gates, branch units, and pipeline registers merely because they
             # instantiate one or two helpers.
             connected = _reachable_size(module_graph, candidate) >= 5
-            return (core_named or repo_named or connected) and not (
+            return (core_named or repo_named or repo_top_named or connected) and not (
                 _is_peripheral_like_name(candidate)
                 or _is_functional_unit_name(candidate)
                 or _is_micro_stage_name(candidate)
@@ -1514,13 +1526,13 @@ def try_incremental_approach(
 
         filtered_candidates = [
             candidate
-            for candidate in top_candidates
+            for rank, candidate in enumerate(top_candidates, 1)
             if (candidate if isinstance(candidate, str) else candidate[0]) == top_module_override
             or (context is not None and (candidate if isinstance(candidate, str) else candidate[0]) == context.cache.get("heuristic_first_top"))
             or (context is not None and any(
                 record.get("top_module") == (candidate if isinstance(candidate, str) else candidate[0]) and record.get("kind") == "cpu_core"
                 for record in context.cache.get("ranking", [])))
-            or _is_plausible_cpu_top(candidate if isinstance(candidate, str) else candidate[0])
+            or _is_plausible_cpu_top(candidate if isinstance(candidate, str) else candidate[0], rank)
         ]
         dropped = [c[0] if isinstance(c, tuple) else c for c in top_candidates if c not in filtered_candidates]
         if dropped:
