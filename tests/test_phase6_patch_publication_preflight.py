@@ -22,6 +22,7 @@ from processor_ci_configuration_contracts import (
     make_repair_result,
 )
 from processor_discover.core.patch_workspace import source_tree_digest
+from processor_discover.core.phase6_patch_candidate import publish_patch_candidate
 from processor_discover.core.phase6_patch_publication_preflight import (
     PreflightBlocked,
     PreflightDecisionError,
@@ -262,6 +263,7 @@ def test_real_revalidation_blocks_tieoff_without_review(case):
     )
     assert saved["repair_result"]["outcome"] == "validated"
     assert saved["invocation"]["exit_code"] == 0
+    assert saved["usable_config"] is None
 
     with pytest.raises(PreflightDecisionError, match="behavior patch blocked: missing reviewer approval"):
         run_preflight(
@@ -269,6 +271,19 @@ def test_real_revalidation_blocks_tieoff_without_review(case):
             proposal_path=proposal_path,
             revalidation_path=revalidation_path,
         )
+
+    output_dir = root.parent / "tieoff-candidates"
+    output_dir.mkdir()
+    publication = publish_patch_candidate(
+        report_path=report_path,
+        proposal_path=proposal_path,
+        revalidation_path=revalidation_path,
+        source_root=root,
+        output_dir=output_dir,
+    )
+    assert not publication.published
+    assert "behavior patch blocked: missing reviewer approval" in publication.reason
+    assert list(output_dir.iterdir()) == []
 
 
 # ---------------------------------------------------------------------------
