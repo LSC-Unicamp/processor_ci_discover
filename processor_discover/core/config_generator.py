@@ -1525,11 +1525,20 @@ def try_incremental_approach(
                 or _is_interface_module_name(candidate)
             )
 
+        def _is_processor_bus_wrapper(candidate: str) -> bool:
+            name = candidate if isinstance(candidate, str) else candidate[0]
+            return (name.lower().startswith(("wb_", "axi_", "ahb_"))
+                    and context is not None
+                    and any(record.get("top_module") == name
+                            and record.get("kind") == "cpu_core"
+                            for record in context.cache.get("ranking", [])))
+
         filtered_candidates = [
             candidate
             for rank, candidate in enumerate(top_candidates, 1)
             if (candidate if isinstance(candidate, str) else candidate[0]) == top_module_override
             or (context is not None and (candidate if isinstance(candidate, str) else candidate[0]) == context.cache.get("heuristic_first_top"))
+            or _is_processor_bus_wrapper(candidate)
             or (
                 not any(check(candidate if isinstance(candidate, str) else candidate[0])
                         for check in (_is_peripheral_like_name, _is_functional_unit_name,
@@ -2217,13 +2226,20 @@ def interactive_simulate_and_minimize(
     ]
 
     # Filter out peripheral-like candidates if we still have others left; keep primary_top if it's the only option
+    cpu_bus_wrappers = {
+        record.get("top_module") for record in ranking_records
+        if record.get("kind") == "cpu_core"
+        and str(record.get("top_module", "")).lower().startswith(("wb_", "axi_", "ahb_"))
+    }
     non_periph_verilog = [
         c
         for c in verilog_candidates
-        if not _is_peripheral_like_name(c[0])
-        and not _is_functional_unit_name(c[0])
-        and not _is_micro_stage_name(c[0])
-        and not _is_interface_module_name(c[0])
+        if c[0] in cpu_bus_wrappers or (
+            not _is_peripheral_like_name(c[0])
+            and not _is_functional_unit_name(c[0])
+            and not _is_micro_stage_name(c[0])
+            and not _is_interface_module_name(c[0])
+        )
     ]
     if non_periph_verilog:
         first_heuristic = context.cache.get("heuristic_first_top") if context else None

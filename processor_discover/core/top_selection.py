@@ -72,7 +72,7 @@ def _structural_kind(name, path, known_modules, graph, inverse):
             re.search(r"(?:^|_)" + term + r"(?:$|_|[0-9])", child.lower())
             for term in terms))
     arch, peripherals, fpga = hits(architecture), hits(system), hits(board)
-    cpu_children = [child for child in children if child.lower() in {"cpu", "core", "processor"} or "cpu" in child.lower() or "processor" in child.lower()]
+    cpu_children = [child for child in children if child.lower() in {"cpu", "core", "processor", "pipeline"} or "cpu" in child.lower() or "processor" in child.lower() or child.lower().endswith("_pipeline")]
     if simulation and (children or not has_ports):
         evidence.append("simulation_constructs")
         if children:
@@ -94,7 +94,8 @@ def _structural_kind(name, path, known_modules, graph, inverse):
         if parents:
             evidence.append("instantiated_by:" + ",".join(sorted(parents)))
         kind = "peripheral"
-    elif has_ports and (len(arch) >= 2 or cpu_interface):
+    elif has_ports and (len(arch) >= 2 or cpu_interface or
+                        (name.lower().startswith(("wb_", "axi_", "ahb_")) and cpu_children)):
         evidence.append("declared_ports")
         if arch:
             evidence.append("processor_instances:" + ",".join(arch))
@@ -131,7 +132,14 @@ def _is_fpga_path(path: str) -> bool:
         return False
 
 
-def _candidate_source_priority(path: str, repo_name: str | None = None) -> tuple[int, int, str]:
+def _board_deployment_path(path: str) -> bool:
+    parts = [part.lower() for part in str(path).replace("\\", "/").split("/")]
+    return any(parts[index] in {"scripts", "script"} and parts[index + 1] in {
+        "icestorm", "libero", "quartus", "vivado", "ise", "diamond", "radiant"
+    } for index in range(len(parts) - 1))
+
+
+def _candidate_source_priority(path: str, repo_name: str | None = None) -> tuple:
     normalized = str(path).replace("\\", "/")
     parts = {part.lower() for part in normalized.split("/")[:-1]}
     historical = {"attic", "archive", "archived", "obsolete", "tutorial", "tutorials", "testdrive"}
@@ -140,7 +148,17 @@ def _candidate_source_priority(path: str, repo_name: str | None = None) -> tuple
     variant_match = (len(variant_token) >= 4
                      and variant_token not in {"core", "cpu", "top", "rtl", "test", "sim"}
                      and variant_token in os.path.splitext(os.path.basename(normalized))[0].lower())
-    return (len(parts & historical), 0 if variant_match else 1, normalized)
+    # Gate-level copies are useful source evidence, but an authored RTL copy
+    # of the same declaration should be tried first. Numbered lab trees are
+    # successive authored revisions; prefer the newest before spending the
+    # bounded attempt budget on older copies of the same top.
+    labs = [tuple(int(value) for value in match.groups(default="0"))
+            for part in normalized.split("/")
+            if (match := re.fullmatch(r"lab(\d+)(?:-(\d+))?(?:[-_].*)?", part, re.I))]
+    lab_major, lab_minor = max(labs, default=(0, 0))
+    return (len(parts & historical), 0 if variant_match else 1,
+            int("gl" in parts and "rtl" not in parts),
+            -lab_major, -lab_minor, normalized)
 
 
 def _analyze_instantiation_patterns(module_name: str, file_path: str) -> dict:
@@ -512,6 +530,8 @@ def rank_top_candidates(
         key=lambda item: (*_candidate_source_priority(item[1][1], repo_name), item[0]),
     )
     declaration_order = [(order, declaration) for order, (_, declaration) in enumerate(sorted_declarations)]
+    has_non_board_source = any(not _board_deployment_path(path)
+                               for _, (_, path) in declaration_order)
     module_paths = {}
     for index, (name, path) in declaration_order:
         module_paths.setdefault(name, (path, index))
@@ -693,6 +713,16 @@ def rank_top_candidates(
         zero_parent_modules + low_parent_modules + core_cpu_modules
         + repo_name_matches + cpu_core_matches
     ))
+
+    # A processor can have several board shells and helper instances as
+    # parents. Such graph edges do not make its own declared CPU interface
+    # ineligible for a bounded top attempt.
+    for _, (name, path) in declaration_order:
+        if (name in candidates or _board_deployment_path(path)
+                or not re.search(r"(?:^|_)pipeline$|(?:^|_)(?:cpu|processor)$", name, re.I)):
+            continue
+        if _structural_kind(name, path, valid_modules, instantiates, instantiated_by)[0] == "cpu_core":
+            candidates.append(name)
 
     if not candidates:
         candidates = valid_modules
@@ -966,6 +996,12 @@ def rank_top_candidates(
                     break
         if mod_file:
             path_l = mod_file.replace("\\", "/").lower()
+            if has_non_board_source and _board_deployment_path(mod_file):
+                # Deployment shells often use the generic name `top` and
+                # otherwise receive a large repository-name fallback bonus.
+                add(-(60000))
+            if "/cores/" in path_l and name_lower.endswith("_top"):
+                add(40000)
             stage_dirs = [
                 "/fetchunit/",
                 "/fetchstage/",
@@ -1131,6 +1167,14 @@ def rank_top_candidates(
         peripheral_prefixes = ["sirv_", "apb_", "axi_", "ahb_", "wb_", "avalon_"]
         if any(name_lower.startswith(prefix) for prefix in peripheral_prefixes):
             add(-(7000))
+
+        # A protocol wrapper that instantiates a processor pipeline is a
+        # valid processor-facing top, even when the bare pipeline ranks first.
+        if (name_lower.startswith(("wb_", "axi_", "ahb_"))
+                and not instantiated_by.get(c)
+                and any(re.search(r"(?:cpu|core|processor|risc|pipeline)", child, re.I)
+                        for child in instantiates.get(c, []))):
+            add(30000)
 
         if any(pattern in name_lower for pattern in ["debug", "jtag", "bram"]):
             add(-(2000))
