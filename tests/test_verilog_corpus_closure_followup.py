@@ -97,3 +97,17 @@ def test_sole_assignin_retry_records_waiver_and_preserves_other_errors(tmp_path:
     rc, _log, _files, cmd, flags = _lint(tmp_path, "rtl/top.sv", iterations=2)
     assert rc != 0
     assert "-Wno-ASSIGNIN" not in cmd and "-Wno-ASSIGNIN" not in flags
+
+
+def test_contassreg_diagnostic_retries_same_sources_in_systemverilog(tmp_path: Path) -> None:
+    _put(tmp_path, "rtl/top.v", "module top(output wire y); reg x; assign x=1'b1; assign y=x; endmodule\n")
+    rc, _log, files, cmd, _flags = _lint(tmp_path, "rtl/top.v")
+    assert rc == 0
+    assert files == ["rtl/top.v"]
+    assert cmd[cmd.index("--language") + 1] == "1800-2023"
+    assert "--sv" in cmd
+
+    _put(tmp_path, "rtl/top.v", "module top(output wire y); reg x; assign x=1'b1; missing syntax here; endmodule\n")
+    rc, _log, _files, cmd, _flags = _lint(tmp_path, "rtl/top.v")
+    assert rc != 0
+    assert cmd[cmd.index("--language") + 1] == "1364-2005"

@@ -1555,6 +1555,7 @@ def _build_verilator_cmd(
     *,
     preserve_order: bool = False,
     legacy_global_defines: bool = True,
+    language_override: str | None = None,
 ) -> List[str]:
     """Build the Verilator command line.
 
@@ -1577,7 +1578,7 @@ def _build_verilator_cmd(
 
     # Dynamically detect language for current file set AND their dependencies from module graph
     # Also check files in include directories
-    detected_lang = _detect_language_for_files(
+    detected_lang = language_override or _detect_language_for_files(
         repo_root, files, module_graph, include_dirs
     )
 
@@ -2603,6 +2604,7 @@ def compile_incremental(
     prev_error_count = float("inf")
 
     last_log = ""
+    diagnostic_language_override: str | None = None
 
     for iteration in range(max_iterations):
         print_yellow(
@@ -2624,6 +2626,7 @@ def compile_incremental(
             module_graph,
             preserve_order=use_manifest_order,
             legacy_global_defines=not context or context.cache.get("define_mode") != "strict",
+            language_override=diagnostic_language_override,
         )
         last_cmd = cmd
 
@@ -2669,6 +2672,38 @@ def compile_incremental(
                     last_log = output
                     if context and invocations and context.note_invocation(invocations[-1], run_budget_limited=context.deadline is not None and effective_timeout < timeout):
                         return rc, output, current_files, list(current_includes), last_cmd
+
+        # A Verilog-only CONTASSREG error explicitly says the selected source
+        # construct is legal in SystemVerilog. Retry the same inputs in SV
+        # mode only when these are the sole reported errors; this preserves
+        # every other diagnostic and records the actual language in argv.
+        error_lines = [line for line in output.splitlines() if line.startswith("%Error")]
+        if (not use_manifest_order and diagnostic_language_override is None
+                and "--language" in cmd
+                and cmd[cmd.index("--language") + 1].startswith("1364-")
+                and any(line.startswith("%Error-CONTASSREG:")
+                        and "legal in SV" in line for line in error_lines)
+                and all(line.startswith("%Error-CONTASSREG:")
+                        or line.startswith("%Error: Exiting due to ")
+                        for line in error_lines)):
+            diagnostic_language_override = "1800-2023"
+            language_version = diagnostic_language_override
+            cmd = _build_verilator_cmd(
+                repo_root, current_files, current_includes, top_module,
+                language_version, extra_flags, module_graph,
+                preserve_order=use_manifest_order,
+                legacy_global_defines=not context or context.cache.get("define_mode") != "strict",
+                language_override=diagnostic_language_override,
+            )
+            last_cmd = cmd
+            effective_timeout = context.command_timeout(timeout) if context else timeout
+            if effective_timeout <= 0:
+                return 1, "[TIMEOUT] Run deadline exhausted", current_files, list(current_includes), last_cmd
+            rc, output = _run(cmd, repo_root, effective_timeout, invocations=invocations, source_files=current_files)
+            last_log = output
+            if context and invocations and context.note_invocation(
+                    invocations[-1], run_budget_limited=context.deadline is not None and effective_timeout < timeout):
+                return rc, output, current_files, list(current_includes), last_cmd
 
         # Check if compilation is actually successful (rc==0 AND no errors in output)
         # Note: -Wno-fatal can make Verilator return 0 even with errors
