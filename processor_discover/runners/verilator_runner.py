@@ -2606,9 +2606,17 @@ def compile_incremental(
     last_log = ""
     diagnostic_language_override: str | None = None
 
-    for iteration in range(max_iterations):
+    # The ordinary bound remains seven in the CLI. If the last allowed step
+    # discovers another repository package, a deep import chain may still be
+    # making deterministic progress. Allow that one candidate to continue up
+    # to the existing twenty-step runner bound, under the same run deadline.
+    iteration_limit = max_iterations
+    package_chain_limit = max(max_iterations, 20)
+    for iteration in range(package_chain_limit):
+        if iteration >= iteration_limit:
+            break
         print_yellow(
-            f"[INCREMENTAL] Iteration {iteration + 1}/{max_iterations} | files={len(current_files)} includes={len(current_includes)}"
+            f"[INCREMENTAL] Iteration {iteration + 1}/{iteration_limit} | files={len(current_files)} includes={len(current_includes)}"
         )
 
         # Order files before compilation to ensure packages come before importers,
@@ -3208,11 +3216,19 @@ def compile_incremental(
                 rc = 1  # Force failure
             break
 
+        if (iteration + 1 == max_iterations and iteration_limit == max_iterations
+                and context is not None and context.deadline is not None
+                and max_iterations >= 7 and added_something
+                and (missing_import_packages or missing_packages)
+                and not use_manifest_order):
+            iteration_limit = package_chain_limit
+            print_blue(f"[INCREMENTAL] Continuing source-backed package recovery up to {iteration_limit} steps")
+
         # Update prev_error_count for next iteration
         prev_error_count = current_error_count
 
     print_red(
-        f"[INCREMENTAL] ✗ Failed to achieve clean compilation after {max_iterations} iterations"
+        f"[INCREMENTAL] ✗ Failed to achieve clean compilation after {iteration_limit} iterations"
     )
     # Order files topologically before returning (packages before importers),
     # unless a manifest has already authored the correct order.

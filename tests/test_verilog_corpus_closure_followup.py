@@ -111,3 +111,29 @@ def test_contassreg_diagnostic_retries_same_sources_in_systemverilog(tmp_path: P
     rc, _log, _files, cmd, _flags = _lint(tmp_path, "rtl/top.v")
     assert rc != 0
     assert cmd[cmd.index("--language") + 1] == "1364-2005"
+
+
+def test_deep_source_backed_package_chain_extends_only_with_deadline(tmp_path: Path) -> None:
+    for index in range(9):
+        body = (f"package p{index}; import p{index + 1}::*; "
+                f"typedef p{index + 1}::T T; endpackage\n" if index < 8
+                else "package p8; typedef logic [3:0] T; endpackage\n")
+        # Package names deliberately differ from filenames so Verilator
+        # cannot load the next declaration without Discover adding it.
+        _put(tmp_path, f"file{index}.sv", body)
+    _put(tmp_path, "top.sv", "module top(input p0::T x); endmodule\n")
+
+    bounded = RunContext(repo_root=tmp_path, run_timeout=10)
+    rc, _log, files, _dirs, _cmd = compile_incremental(
+        str(tmp_path), "top", "top.sv", {}, max_iterations=7,
+        timeout=10, context=bounded,
+    )
+    assert rc != 0 and len(files) == 8
+
+    extended = RunContext(repo_root=tmp_path, run_timeout=10)
+    extended.start_deadline()
+    rc, _log, files, _dirs, _cmd = compile_incremental(
+        str(tmp_path), "top", "top.sv", {}, max_iterations=7,
+        timeout=10, context=extended,
+    )
+    assert rc == 0 and len(files) == 10
