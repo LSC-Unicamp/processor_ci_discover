@@ -119,6 +119,37 @@ def test_repository_top_preservation_respects_candidate_limit(tmp_path):
     assert [call.kwargs["top_module"] for call in run.call_args_list] == names[:2]
 
 
+def test_connected_integration_scaffold_does_not_spend_cpu_candidate_budget(tmp_path):
+    names = ["openC910", "ct_core", "rv_integration_platform", "ct_top"]
+    paths = {"openC910": "gen_rtl/cpu/rtl/openC910.v",
+             "ct_core": "gen_rtl/cpu/rtl/ct_core.v",
+             "rv_integration_platform": "smart_run/rv_integration_platform.v",
+             "ct_top": "gen_rtl/cpu/rtl/ct_top.v"}
+    for name in names:
+        source = tmp_path / paths[name]
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text(f"module {name}; endmodule\n")
+    graph = {name: [f"dep{i}" for i in range(5)] for name in names}
+    context = RunContext(repo_root=tmp_path, repo_name="openc910", max_candidates=3)
+    context.cache["heuristic_first_top"] = "openC910"
+    attempts = []
+
+    def compile_attempt(**kwargs):
+        top = kwargs["top_module"]
+        attempts.append(top)
+        return (0 if top == "ct_top" else 1, "lint result", [paths[top]], set(), ["verilator"])
+
+    with patch("processor_discover.core.config_generator.verilator_incremental",
+               side_effect=compile_attempt):
+        result = try_incremental_approach(
+            str(tmp_path), "openc910", [(name, paths[name]) for name in names],
+            [(name, paths[name]) for name in names], graph, context=context,
+        )
+
+    assert attempts == ["openC910", "ct_top", "ct_core"]
+    assert result[3:] == ("ct_top", True)
+
+
 def test_failed_cpu_does_not_publish_a_linting_helper_as_fallback(tmp_path):
     names = ["CpuCore", "riscv_crypto_aes_fwd_sbox", "fp_sqrt_core",
              "cluster_clock_and2", "snowflake_system_bus", "muntjac_backend",

@@ -1507,11 +1507,15 @@ def _detect_language_for_files(
 
     # FIRST: Check for keyword conflicts (highest priority)
     # Plain Verilog code using SV keywords as identifiers must use Verilog mode
-    # Concurrent assertions are unambiguously SystemVerilog even when stored
-    # in legacy .v files. Detect them before the keyword-as-identifier check,
-    # which can otherwise mistake property syntax for plain Verilog names.
+    # These constructs are unambiguously SystemVerilog even when stored in
+    # legacy .v files. Detect them before the keyword-as-identifier check,
+    # which can otherwise force a valid source into Verilog-2005 mode.
     sva_pattern = re.compile(
-        r"\b(?:assert|assume|cover|restrict)\s+property\b|\b(?:property|sequence)\s+[A-Za-z_]",
+        r"\b(?:assert|assume|cover|restrict)\s+property\b"
+        r"|\b(?:property|sequence)\s+[A-Za-z_]"
+        r"|\$fatal\s*\("
+        r"|\bfor\s*\([^;\n]*;[^;\n]*;[^)\n]*(?:\+\+|--)[^)\n]*\)"
+        r"|(?<![\w$])\d+\s*'\s*\(",
         re.I,
     )
     for file_rel in files_to_check:
@@ -1519,7 +1523,7 @@ def _detect_language_for_files(
         try:
             with open(file_path, "r", encoding="utf-8", errors="ignore") as source:
                 if sva_pattern.search(_mask_sv_comments_strings(source.read())):
-                    print_blue(f"[LANG DETECT] SVA syntax found in {file_rel}; using SystemVerilog")
+                    print_blue(f"[LANG DETECT] SystemVerilog syntax found in {file_rel}; using SystemVerilog")
                     return "1800-2023"
         except OSError:
             continue

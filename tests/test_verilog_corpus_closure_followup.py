@@ -87,6 +87,22 @@ def test_comment_only_systemverilog_tokens_do_not_upgrade_verilog(tmp_path: Path
     assert _detect_language_for_files(str(tmp_path), ["rtl/top.v"], {}) == "1364-2005"
 
 
+def test_systemverilog_constructs_in_v_files_select_systemverilog(tmp_path: Path) -> None:
+    examples = (
+        'module top; initial $fatal("invalid parameter"); endmodule\n',
+        'module top; integer i; initial for (i=0; i<32; i++) $display(i); endmodule\n',
+        "module top; wire [4:0] x = 5'(7); endmodule\n",
+    )
+    for source in examples:
+        _put(tmp_path, "rtl/top.v", source)
+        assert _detect_language_for_files(str(tmp_path), ["rtl/top.v"], {}) == "1800-2023"
+
+
+def test_comment_only_new_sv_constructs_do_not_upgrade_verilog(tmp_path: Path) -> None:
+    _put(tmp_path, "rtl/top.v", "// $fatal(1); for(i=0;i<1;i++) 5'(1)\nmodule top; endmodule\n")
+    assert _detect_language_for_files(str(tmp_path), ["rtl/top.v"], {}) == "1364-2005"
+
+
 def test_sole_assignin_retry_records_waiver_and_preserves_other_errors(tmp_path: Path) -> None:
     _put(tmp_path, "rtl/top.sv", "module top(input logic x, output logic y); assign x=1'b0; assign y=x; endmodule\n")
     rc, _log, _files, cmd, flags = _lint(tmp_path, "rtl/top.sv")

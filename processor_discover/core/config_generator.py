@@ -1518,7 +1518,15 @@ def try_incremental_approach(
             # gates, branch units, and pipeline registers merely because they
             # instantiate one or two helpers.
             connected = _reachable_size(module_graph, candidate) >= 5
+            # A connected integration platform can outrank a CPU top while
+            # spending the entire bounded validation run on a test harness.
+            # Keep it only when its name also identifies the processor.
+            integration_scaffold = bool(re.search(
+                r"(?:^|_)(?:integration|platform)(?:_|$)", candidate.lower()
+            )) and not (core_named or repo_named)
             return (core_named or repo_named or repo_top_named or connected) and not (
+                integration_scaffold
+                or
                 _is_peripheral_like_name(candidate)
                 or _is_functional_unit_name(candidate)
                 or _is_micro_stage_name(candidate)
@@ -1559,6 +1567,25 @@ def try_incremental_approach(
                 + ", ".join(dropped)
             )
         top_candidates = filtered_candidates
+
+        # Once the strongest heuristic has been tried, give a connected
+        # *_top declared beside it in the CPU RTL directory a chance before
+        # unrelated wrappers consume the remaining candidate/time budget.
+        # This uses only source structure and graph evidence, never a
+        # reference configuration or a repository-specific module name.
+        if (not top_module_override and len(top_candidates) >= 3
+                and isinstance(top_candidates[0], tuple)):
+            first_dir = os.path.dirname(top_candidates[0][1])
+            directory_parts = {part.lower() for part in first_dir.replace("\\", "/").split("/")}
+            if {"cpu", "rtl"} <= directory_parts:
+                cpu_tops = [c for c in top_candidates[1:]
+                            if isinstance(c, tuple)
+                            and os.path.dirname(c[1]) == first_dir
+                            and c[0].lower().endswith("_top")
+                            and _reachable_size(module_graph, c[0]) >= 5]
+                if cpu_tops:
+                    top_candidates = ([top_candidates[0]] + cpu_tops
+                                      + [c for c in top_candidates[1:] if c not in cpu_tops])
 
     # A repeated top with the same build context is one attempted configuration.
     # Phase 3C: deduplicate by (name, file) pair instead of name only.
