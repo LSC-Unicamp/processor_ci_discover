@@ -820,7 +820,7 @@ class RunContext:
     selection_family: Optional[str] = None
     selection_catalog: Optional[Dict[str, Any]] = None
     selection_recipes: List[Dict[str, Any]] = field(default_factory=list)
-    maximize_attempts: int = 6
+    maximize_attempts: int = 7
     dry_run: bool = False
     seed: Optional[str] = None
     max_candidates: int = 3

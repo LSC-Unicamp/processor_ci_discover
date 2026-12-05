@@ -23,6 +23,7 @@ import select
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 from .hdl_resources import child_limits, exhaustion, CLEANUP_LIMITATION
 
@@ -612,7 +613,8 @@ def _parse_missing_defines(log_text: str) -> List[str]:
 
 
 def _find_header_with_define(
-    repo_root: str, define_name: str, module_graph: Dict[str, Dict]
+    repo_root: str, define_name: str, module_graph: Dict[str, Dict],
+    preferred_file: str | None = None,
 ) -> List[str]:
     """
     Find header files (.vh, .svh) that define a specific macro.
@@ -646,7 +648,8 @@ def _find_header_with_define(
 
         for file in files:
             if not (
-                file.endswith(".vh")
+                file.endswith((".h", ".H"))
+                or file.endswith(".vh")
                 or file.endswith(".svh")
                 or file.endswith(".v")
                 or file.endswith(".sv")
@@ -667,7 +670,27 @@ def _find_header_with_define(
             except Exception:
                 continue
 
-    return candidates
+    # A repository can contain testbench and alternate-variant definitions of
+    # the same macro.  Choose only an unambiguous provider closest to the
+    # selected top's directory; never concatenate conflicting configurations.
+    if preferred_file and candidates:
+        preferred_parts = Path(preferred_file).parts[:-1]
+
+        def shared_directory_depth(path: str) -> int:
+            depth = 0
+            for left, right in zip(preferred_parts, Path(path).parts[:-1]):
+                if left != right:
+                    break
+                depth += 1
+            return depth
+
+        best_depth = max(shared_directory_depth(path) for path in candidates)
+        closest = sorted(path for path in candidates if shared_directory_depth(path) == best_depth)
+        if len(closest) > 1:
+            print_yellow(f"[INCREMENTAL] Ambiguous macro provider for '{define_name}': {closest}")
+            return []
+        return closest
+    return sorted(candidates)
 
 
 def _find_package_including_file(
@@ -934,6 +957,49 @@ def _find_package_with_typedef(
     return list(found_packages)
 
 
+def _find_global_typedef_source(repo_root: str, typedef_name: str, preferred_file: str) -> str | None:
+    """Find one source in the selected tree declaring a compilation-unit type.
+
+    A type in a package cannot satisfy an unqualified ``decoded_instr`` use;
+    package-only matches therefore stay with package recovery instead.
+    """
+    if not re.fullmatch(r"[A-Za-z_]\w*", typedef_name):
+        return None
+    declaration = re.compile(
+        rf"\btypedef\s+(?:struct|union|enum)\b[\s\S]*?\}}\s*{re.escape(typedef_name)}\s*;"
+        rf"|\btypedef\b[^;{{}}]*\b{re.escape(typedef_name)}\s*;",
+        re.MULTILINE,
+    )
+    preferred_parts = Path(preferred_file).parts[:-1]
+    candidates: list[tuple[int, str]] = []
+    root_path = Path(repo_root).resolve()
+    for directory, dirs, files in os.walk(root_path):
+        dirs[:] = sorted(d for d in dirs if d not in {".git", "obj_dir", "build", "out"})
+        for name in sorted(files):
+            if not name.endswith((".sv", ".v")):
+                continue
+            source = Path(directory) / name
+            if source.is_symlink() or source.stat().st_size > 1024 * 1024:
+                continue
+            content = _mask_sv_comments_strings(source.read_text(encoding="utf-8", errors="ignore"))
+            if re.search(r"^\s*package\s+[A-Za-z_]\w*\s*;", content, re.MULTILINE):
+                continue
+            if not declaration.search(content):
+                continue
+            relative = source.relative_to(root_path).as_posix()
+            depth = 0
+            for left, right in zip(preferred_parts, Path(relative).parts[:-1]):
+                if left != right:
+                    break
+                depth += 1
+            candidates.append((depth, relative))
+    if not candidates:
+        return None
+    best_depth = max(depth for depth, _ in candidates)
+    nearest = [path for depth, path in candidates if depth == best_depth]
+    return nearest[0] if len(nearest) == 1 else None
+
+
 def _find_include_file(
     repo_root: str, include_name: str, current_includes: Set[str]
 ) -> Optional[str]:
@@ -1198,14 +1264,22 @@ def _order_sv_files(
     # As a final gentle nudge, ensure actual package-declaring files (by content)
     # appear as early as possible without violating the topo order: stable partition.
     # If we failed to read contents (empty provider set), fallback to filename heuristics.
+    config_headers = [f for f in ordered if str(f).lower().endswith(".h")]
+    ordered = [f for f in ordered if f not in config_headers]
     if not provider_files:
         pkg_like = [f for f in ordered if _is_pkg_file(f)]
         non_pkg = [f for f in ordered if not _is_pkg_file(f)]
-        return pkg_like + non_pkg
+        return config_headers + pkg_like + non_pkg
     else:
         pkg_like = [f for f in ordered if f in provider_files]
         non_pkg = [f for f in ordered if f not in provider_files]
-        return pkg_like + non_pkg
+        return config_headers + pkg_like + non_pkg
+
+
+def _mask_sv_comments_strings(source: str) -> str:
+    """Keep only HDL tokens when inferring language from source text."""
+    ignored = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"')
+    return ignored.sub(lambda match: re.sub(r"[^\n]", " ", match.group()), source)
 
 
 def _has_sv_keyword_as_identifier(repo_root: str, files: List[str]) -> bool:
@@ -1263,7 +1337,7 @@ def _has_sv_keyword_as_identifier(repo_root: str, files: List[str]) -> bool:
         )
         try:
             with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
-                content = f.read()
+                content = _mask_sv_comments_strings(f.read())
 
                 for pattern in identifier_patterns:
                     match = pattern.search(content)
@@ -1383,7 +1457,7 @@ def _detect_language_for_files(
         file_path = file_rel if os.path.isabs(file_rel) else os.path.join(repo_root, file_rel)
         try:
             with open(file_path, "r", encoding="utf-8", errors="ignore") as source:
-                if sva_pattern.search(source.read()):
+                if sva_pattern.search(_mask_sv_comments_strings(source.read())):
                     print_blue(f"[LANG DETECT] SVA syntax found in {file_rel}; using SystemVerilog")
                     return "1800-2023"
         except OSError:
@@ -1432,7 +1506,7 @@ def _detect_language_for_files(
         )
         try:
             with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
-                content = f.read()
+                content = _mask_sv_comments_strings(f.read())
 
                 # Check for SystemVerilog features
                 if sv_patterns["logic"].search(content):
@@ -1514,7 +1588,7 @@ def _build_verilator_cmd(
         cmd.extend(["--top-module", top_module])
 
     # Include directories
-    if preserve_order:
+    if preserve_order or isinstance(include_dirs, list):
         for inc_dir in include_dirs:
             cmd.append(f"-I{inc_dir}")
     else:
@@ -1525,9 +1599,10 @@ def _build_verilator_cmd(
     if extra_flags:
         cmd.extend(extra_flags)
 
-    # Files - filter out .h files (they should be in include dirs, not compiled directly)
-    # .h files in Verilog/SystemVerilog are typically config headers that need preprocessing
-    compilable_files = [f for f in files if not f.endswith(".h")]
+    # A selected HDL configuration header is a positional Verilator input:
+    # its macros must be defined before the RTL that consumes them.  Merely
+    # adding its directory to -I does not define those macros.
+    compilable_files = list(files)
 
     # Use topological sorting to ensure packages come before importers,
     # unless the manifest has already authored the correct order.
@@ -2402,7 +2477,7 @@ def compile_incremental(
     timeout: int = 300,
     context: RunContext | None = None,
     invocations: Optional[List["CandidateInvocationRecord"]] = None,
-) -> Tuple[int, str, List[str], Set[str], List[str]]:
+) -> Tuple[int, str, List[str], List[str], List[str]]:
     """
     Incrementally build the file list by starting with the top module
     and adding dependencies as Verilator reports them.
@@ -2480,6 +2555,11 @@ def compile_incremental(
         # Start with just the top module file
         current_files = [top_module_file]
 
+        # Local includes must resolve inside the selected source variant first.
+        # A repository may contain sibling implementations with identical
+        # include names (for example, a pipeline and a single-cycle core).
+        _add_include(os.path.dirname(top_module_file))
+
         if context is not None:
             for include_dir in context.include_dirs:
                 include_path = str(include_dir)
@@ -2546,11 +2626,11 @@ def compile_incremental(
 
         effective_timeout = context.command_timeout(timeout) if context else timeout
         if effective_timeout <= 0:
-            return 1, "[TIMEOUT] Run deadline exhausted", current_files, set(current_includes), invocations[-1].argv if invocations else []
+            return 1, "[TIMEOUT] Run deadline exhausted", current_files, list(current_includes), invocations[-1].argv if invocations else []
         rc, output = _run(cmd, repo_root, effective_timeout, invocations=invocations, source_files=current_files)
         last_log = output
         if context and invocations and context.note_invocation(invocations[-1], run_budget_limited=context.deadline is not None and effective_timeout < timeout):
-            return rc, output, current_files, set(current_includes), last_cmd
+            return rc, output, current_files, list(current_includes), last_cmd
 
         # Check for SystemVerilog keyword conflicts on first iteration
         # If detected and we're using SystemVerilog mode, retry with plain Verilog
@@ -2579,11 +2659,11 @@ def compile_incremental(
                     print_blue(f"[INCREMENTAL] Retrying with Verilog mode")
                     effective_timeout = context.command_timeout(timeout) if context else timeout
                     if effective_timeout <= 0:
-                        return 1, "[TIMEOUT] Run deadline exhausted", current_files, set(current_includes), invocations[-1].argv if invocations else []
+                        return 1, "[TIMEOUT] Run deadline exhausted", current_files, list(current_includes), invocations[-1].argv if invocations else []
                     rc, output = _run(cmd, repo_root, effective_timeout, invocations=invocations, source_files=current_files)
                     last_log = output
                     if context and invocations and context.note_invocation(invocations[-1], run_budget_limited=context.deadline is not None and effective_timeout < timeout):
-                        return rc, output, current_files, set(current_includes), last_cmd
+                        return rc, output, current_files, list(current_includes), last_cmd
 
         # Check if compilation is actually successful (rc==0 AND no errors in output)
         # Note: -Wno-fatal can make Verilator return 0 even with errors
@@ -2601,13 +2681,30 @@ def compile_incremental(
             # Order files topologically before returning (packages before importers),
             # unless a manifest has already authored the correct order.
             ordered_files = _order_sv_files(current_files, repo_root, preserve_order=use_manifest_order)
-            return 0, output, ordered_files, set(current_includes), last_cmd
+            return 0, output, ordered_files, list(current_includes), last_cmd
+
+        # Verilator exposes ASSIGNIN as a suppressible lint diagnostic.  Some
+        # otherwise compilable RTL assigns a port declared as input.  Retry
+        # only when this is the *sole* remaining error, record the explicit
+        # waiver in the final argv/config, and leave every other error fatal.
+        error_lines = [line for line in output.splitlines() if line.startswith("%Error")]
+        if (not use_manifest_order and error_lines
+                and all(line.startswith("%Error-ASSIGNIN:")
+                        or line.startswith("%Error: Exiting due to ")
+                        for line in error_lines)
+                and any(line.startswith("%Error-ASSIGNIN:") for line in error_lines)
+                and "-Wno-ASSIGNIN" not in (extra_flags or [])):
+            if extra_flags is None:
+                extra_flags = []
+            extra_flags.append("-Wno-ASSIGNIN")
+            print_yellow("[INCREMENTAL] Retrying sole ASSIGNIN diagnostic with explicit -Wno-ASSIGNIN")
+            continue
 
         # The explicit target's authored closure is complete. A failed lint is
         # evidence against that target; adding unrelated repository files would
         # silently change the requested build context.
         if use_manifest_order:
-            return (1 if has_errors and rc == 0 else rc), output, current_files, set(current_includes), last_cmd
+            return (1 if has_errors and rc == 0 else rc), output, current_files, list(current_includes), last_cmd
 
         # Parse errors to find missing dependencies
         missing_modules = _parse_missing_modules(output)
@@ -2718,7 +2815,7 @@ def compile_incremental(
                         invocations,
                     )
                     if context and context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted", "resource_limit"}:
-                        return 1, "[TIMEOUT] Run deadline exhausted" if context.stop_reason == "run_timeout" else invocations[-1].raw_log, current_files, set(current_includes), invocations[-1].argv
+                        return 1, "[TIMEOUT] Run deadline exhausted" if context.stop_reason == "run_timeout" else invocations[-1].raw_log, current_files, list(current_includes), invocations[-1].argv
                     if best_candidate and best_candidate not in current_files:
                         print_green(
                             f"[INCREMENTAL] + Adding import package file: {best_candidate} (provides '{pkg_name}')"
@@ -2745,6 +2842,21 @@ def compile_incremental(
                     f"[INCREMENTAL] ✗ Cannot find file for import package: {pkg_name}"
                 )
 
+        # A unique macro-bearing header adjacent to the selected top is its
+        # local configuration context.  Add it only after an actual undefined
+        # macro is observed, before looking for more distant providers.
+        if missing_defines:
+            top_header_dir = Path(repo_root) / os.path.dirname(top_module_file)
+            local_headers = []
+            for candidate in sorted(top_header_dir.glob("*.h")):
+                if candidate.is_symlink() or not candidate.is_file() or candidate.stat().st_size > 1024 * 1024:
+                    continue
+                if re.search(r"^\s*`define\s+\w+", candidate.read_text(encoding="utf-8", errors="ignore"), re.MULTILINE):
+                    local_headers.append(candidate.relative_to(repo_root).as_posix())
+            if len(local_headers) == 1 and local_headers[0] not in current_files:
+                current_files.insert(0, local_headers[0])
+                added_something = True
+
         # Add header files for missing defines
         for define_name in missing_defines:
             if (
@@ -2754,7 +2866,7 @@ def compile_incremental(
 
             attempted_packages.add(define_name)
             header_files = _find_header_with_define(
-                repo_root, define_name, module_graph
+                repo_root, define_name, module_graph, preferred_file=top_module_file
             )
 
             if header_files:
@@ -2763,7 +2875,11 @@ def compile_incremental(
                         print_green(
                             f"[INCREMENTAL] + Adding header file: {header_file} (defines '`{define_name}')"
                         )
-                        current_files.append(header_file)
+                        header_prefix = sum(
+                            1 for path in current_files
+                            if path.lower().endswith((".h", ".vh", ".svh"))
+                        )
+                        current_files.insert(header_prefix, header_file)
                         added_something = True
                         # Add the directory containing the header to includes
                         header_dir = os.path.dirname(header_file)
@@ -2798,6 +2914,14 @@ def compile_incremental(
                 continue
 
             attempted_packages.add(pkg_name)
+            global_typedef = _find_global_typedef_source(
+                repo_root, pkg_name, top_module_file
+            )
+            if global_typedef:
+                if global_typedef not in current_files:
+                    current_files.insert(0, global_typedef)
+                    added_something = True
+                continue
             pkg_files = _find_file_declaring_package(repo_root, pkg_name, module_graph)
 
             # If not found as a package declaration, it might be a typedef inside a package
@@ -2849,7 +2973,7 @@ def compile_incremental(
                 invocations,
             )
             if context and context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted", "resource_limit"}:
-                return 1, "[TIMEOUT] Run deadline exhausted" if context.stop_reason == "run_timeout" else invocations[-1].raw_log, current_files, set(current_includes), invocations[-1].argv
+                return 1, "[TIMEOUT] Run deadline exhausted" if context.stop_reason == "run_timeout" else invocations[-1].raw_log, current_files, list(current_includes), invocations[-1].argv
 
             # Use the best candidate
             if best_candidate and best_candidate not in current_files:
@@ -2974,7 +3098,7 @@ def compile_incremental(
                 invocations,
             )
             if context and context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted", "resource_limit"}:
-                return 1, "[TIMEOUT] Run deadline exhausted" if context.stop_reason == "run_timeout" else invocations[-1].raw_log, current_files, set(current_includes), invocations[-1].argv
+                return 1, "[TIMEOUT] Run deadline exhausted" if context.stop_reason == "run_timeout" else invocations[-1].raw_log, current_files, list(current_includes), invocations[-1].argv
 
             # Use the best candidate and its dependencies
             if best_candidate and best_candidate not in current_files:
@@ -3053,4 +3177,4 @@ def compile_incremental(
     # Order files topologically before returning (packages before importers),
     # unless a manifest has already authored the correct order.
     ordered_files = _order_sv_files(current_files, repo_root, preserve_order=use_manifest_order)
-    return rc, last_log, ordered_files, set(current_includes), last_cmd
+    return rc, last_log, ordered_files, list(current_includes), last_cmd

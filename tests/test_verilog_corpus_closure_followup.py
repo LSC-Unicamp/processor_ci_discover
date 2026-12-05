@@ -1,0 +1,88 @@
+"""Observed source/compile recovery cases from the native Verilog corpus."""
+
+from pathlib import Path
+
+from processor_discover.core.api import RunContext
+from processor_discover.runners.verilator_runner import (
+    _detect_language_for_files,
+    compile_incremental,
+)
+
+
+def _put(root: Path, name: str, source: str) -> None:
+    path = root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(source)
+
+
+def _lint(root: Path, top_file: str, *, includes=(), flags=None, iterations=7):
+    context = RunContext(repo_root=root, include_dirs=[root / p for p in includes])
+    selected_flags = list(flags if flags is not None else ["-Wno-fatal"])
+    rc, log, files, _dirs, cmd = compile_incremental(
+        str(root), "top", top_file, {}, extra_flags=selected_flags,
+        max_iterations=iterations, timeout=15, context=context,
+    )
+    return rc, log, files, cmd, selected_flags
+
+
+def test_selected_variant_include_directory_precedes_sibling(tmp_path: Path) -> None:
+    _put(tmp_path, "pipeline/dep.v", "module wrong( ; endmodule\n")
+    _put(tmp_path, "single/dep.v", "module dep; endmodule\n")
+    _put(tmp_path, "single/top.v", '`include "dep.v"\nmodule top; dep u(); endmodule\n')
+
+    rc, _log, _files, cmd, _flags = _lint(
+        tmp_path, "single/top.v", includes=("pipeline", "single"),
+    )
+    assert rc == 0
+    assert cmd.index("-Isingle") < cmd.index("-Ipipeline")
+
+
+def test_missing_define_uses_positional_local_hdl_header(tmp_path: Path) -> None:
+    _put(tmp_path, "rtl/cpu_cfig.h", "`define WIDTH 8\n")
+    _put(tmp_path, "rtl/top.v", "module top(output [`WIDTH-1:0] y); assign y=0; endmodule\n")
+
+    rc, _log, files, cmd, _flags = _lint(tmp_path, "rtl/top.v")
+    assert rc == 0
+    assert files.index("rtl/cpu_cfig.h") < files.index("rtl/top.v")
+    assert cmd.index("rtl/cpu_cfig.h") < cmd.index("rtl/top.v")
+
+
+def test_local_config_precedes_nearest_conditional_macro_provider(tmp_path: Path) -> None:
+    _put(tmp_path, "rtl/cpu/cpu_cfig.h", "`define MODE_A\n")
+    _put(tmp_path, "rtl/defs/width.h", "`ifdef MODE_A\n`define WIDTH 8\n`endif\n")
+    _put(tmp_path, "tests/width.vh", "`define WIDTH 4\nmodule broken( ;\n")
+    _put(tmp_path, "rtl/cpu/top.v", "module top(output [`WIDTH-1:0] y); assign y=0; endmodule\n")
+
+    rc, _log, files, _cmd, _flags = _lint(tmp_path, "rtl/cpu/top.v")
+    assert rc == 0
+    assert files[:2] == ["rtl/cpu/cpu_cfig.h", "rtl/defs/width.h"]
+    assert "tests/width.vh" not in files
+
+
+def test_unqualified_typedef_comes_from_selected_source_tree(tmp_path: Path) -> None:
+    _put(tmp_path, "rtl/types.sv", "typedef struct packed { logic a; } item_t;\n")
+    _put(tmp_path, "tb/types_pkg.sv", "package types_pkg; typedef struct packed { logic a; } item_t; endpackage\n")
+    _put(tmp_path, "rtl/top.sv", "module top(input item_t x, output logic y); assign y=x.a; endmodule\n")
+
+    rc, _log, files, _cmd, _flags = _lint(tmp_path, "rtl/top.sv")
+    assert rc == 0
+    assert files.index("rtl/types.sv") < files.index("rtl/top.sv")
+    assert "tb/types_pkg.sv" not in files
+
+
+def test_comment_only_systemverilog_tokens_do_not_upgrade_verilog(tmp_path: Path) -> None:
+    _put(tmp_path, "rtl/top.v", "// logic is a word in documentation\nmodule top; endmodule\n")
+    _put(tmp_path, "rtl/dep.v", 'reg [7:0] bit; // "interface"\n')
+    assert _detect_language_for_files(str(tmp_path), ["rtl/top.v"], {}) == "1364-2005"
+
+
+def test_sole_assignin_retry_records_waiver_and_preserves_other_errors(tmp_path: Path) -> None:
+    _put(tmp_path, "rtl/top.sv", "module top(input logic x, output logic y); assign x=1'b0; assign y=x; endmodule\n")
+    rc, _log, _files, cmd, flags = _lint(tmp_path, "rtl/top.sv")
+    assert rc == 0
+    assert "-Wno-ASSIGNIN" in cmd and "-Wno-ASSIGNIN" in flags
+
+    _put(tmp_path, "rtl/top.sv", "module top(input logic x); assign x=1'b0; bad syntax here; endmodule\n")
+    rc, _log, _files, cmd, flags = _lint(tmp_path, "rtl/top.sv", iterations=2)
+    assert rc != 0
+    assert "-Wno-ASSIGNIN" not in cmd and "-Wno-ASSIGNIN" not in flags
