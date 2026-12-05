@@ -81,3 +81,25 @@ def test_distinctive_repository_model_token_surfaces_hdl_wrapper(tmp_path):
                         ranking_records=generic_records)
     generic = next(row for row in generic_records if row["top_module"] == "openE902")
     assert not generic["score_components"].get("repository_match")
+
+
+def test_structural_processor_top_survives_generic_wrapper_penalty(tmp_path):
+    top = tmp_path / "src" / "riscv_soc_top.v"
+    top.parent.mkdir()
+    top.write_text("module riscv_soc_top(input clk, output ready); "
+                   "fetch_stage f(); decode_stage d(); execute_stage e(); endmodule\n")
+    core = tmp_path / "src" / "riscv_core.v"
+    core.write_text("module riscv_core(input clk); endmodule\n")
+    modules = [("riscv_soc_top", str(top)), ("riscv_core", str(core))]
+    graph = {"riscv_soc_top": ["fetch_stage", "decode_stage", "execute_stage"],
+             "riscv_core": [], "fetch_stage": [], "decode_stage": [], "execute_stage": []}
+    inverse = {"riscv_soc_top": [], "riscv_core": [],
+               "fetch_stage": ["riscv_soc_top"],
+               "decode_stage": ["riscv_soc_top"],
+               "execute_stage": ["riscv_soc_top"]}
+    records = []
+    ranked, _ = rank_top_candidates(graph, inverse, repo_name="processor-project",
+                                    modules=modules, ranking_records=records)
+    assert "riscv_soc_top" in ranked
+    row = next(item for item in records if item["top_module"] == "riscv_soc_top")
+    assert row["eligible"] and row["kind"] == "cpu_core"

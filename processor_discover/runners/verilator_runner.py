@@ -543,6 +543,62 @@ def _parse_included_files_with_errors(log_text: str, repo_root: str) -> List[str
     return list(files)
 
 
+def _autoloaded_unit_import_sources(
+    log_text: str, repo_root: str, current_files: List[str]
+) -> List[str]:
+    """Find autoloaded modules whose unit-scope import needs explicit order.
+
+    Verilator may find a module through an include directory while compiling
+    the selected top. A package imported before that module declaration can
+    then lose its compilation-unit context. Only promote a diagnostic-linked
+    in-repository module when its imported package is already an explicit
+    input and the error concerns a constant or unresolved imported name.
+    """
+    pattern = re.compile(
+        r"^%Error(?:-[A-Z0-9_]+)?:\s+([^:\n]+\.(?:sv|v)):\d+:\d+:\s*"
+        r"(?:Expecting expression to be constant|Can't convert defparam value to constant|"
+        r"Can't find definition of variable)", re.MULTILINE,
+    )
+    matches = list(pattern.finditer(log_text))
+    if not matches:
+        return []
+
+    root = Path(repo_root).resolve()
+    providers: set[str] = set()
+    for name in current_files:
+        source = root / name
+        if (not source.is_file() or source.is_symlink()
+                or not source.resolve().is_relative_to(root)
+                or source.stat().st_size > 1024 * 1024):
+            continue
+        content = _mask_sv_comments_strings(source.read_text(encoding="utf-8", errors="ignore"))
+        providers.update(re.findall(r"\bpackage\s+([A-Za-z_]\w*)\s*;", content))
+    if not providers:
+        return []
+
+    found: dict[str, None] = {}
+    for match in matches:
+        authored = Path(match.group(1))
+        if authored.is_absolute() or ".." in authored.parts:
+            continue
+        source = root / authored
+        resolved = source.resolve()
+        if (not resolved.is_relative_to(root) or not source.is_file()
+                or source.is_symlink() or source.stat().st_size > 1024 * 1024):
+            continue
+        relative = source.relative_to(root).as_posix()
+        if relative in current_files:
+            continue
+        content = _mask_sv_comments_strings(source.read_text(encoding="utf-8", errors="ignore"))
+        module = re.search(r"\bmodule\s+[A-Za-z_]\w*", content)
+        if module is None:
+            continue
+        imports = re.finditer(r"^\s*import\s+([A-Za-z_]\w*)::\*\s*;", content, re.MULTILINE)
+        if any(item.start() < module.start() and item.group(1) in providers for item in imports):
+            found[relative] = None
+    return list(found)
+
+
 def _parse_missing_interfaces(log_text: str) -> List[str]:
     """Extract missing interface names from Verilator errors."""
     missing = set()
@@ -2765,6 +2821,9 @@ def compile_incremental(
         included_files_with_errors = _parse_included_files_with_errors(
             output, repo_root
         )
+        autoloaded_unit_imports = _autoloaded_unit_import_sources(
+            output, repo_root, current_files
+        )
 
         # Also detect packages referenced with :: syntax (e.g., pkg_name::constant)
         package_scope_refs = _parse_package_scope_references(output)
@@ -2773,11 +2832,17 @@ def compile_incremental(
                 missing_import_packages.append(pkg_ref)
 
         print_yellow(
-            f"[INCREMENTAL] Missing: modules={len(missing_modules)} packages={len(missing_packages)} includes={len(missing_includes)} interfaces={len(missing_interfaces)} forward_decls={len(forward_decl_files)} import_pkgs={len(missing_import_packages)} defines={len(missing_defines)} included_files={len(included_files_with_errors)}"
+            f"[INCREMENTAL] Missing: modules={len(missing_modules)} packages={len(missing_packages)} includes={len(missing_includes)} interfaces={len(missing_interfaces)} forward_decls={len(forward_decl_files)} import_pkgs={len(missing_import_packages)} defines={len(missing_defines)} included_files={len(included_files_with_errors)} autoloaded_unit_imports={len(autoloaded_unit_imports)}"
         )
 
         # Track if we made any progress this iteration
         added_something = False
+
+        for source in autoloaded_unit_imports:
+            if source not in current_files:
+                current_files.append(source)
+                added_something = True
+                print_green(f"[INCREMENTAL] + Adding autoloaded unit-import source: {source}")
 
         # IMPORTANT: Process dependencies in order of specificity:
         # 0. Forward declaration files (files with type definitions that must come first)
@@ -3188,6 +3253,7 @@ def compile_incremental(
             + len(missing_import_packages)
             + len(missing_defines)
             + len(included_files_with_errors)
+            + len(autoloaded_unit_imports)
         )
 
         # Check if we're stuck (no files added AND error count didn't decrease)

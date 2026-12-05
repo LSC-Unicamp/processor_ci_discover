@@ -1273,9 +1273,11 @@ def rank_top_candidates(
                 pattern in name_lower for pattern in bus_wrapper_patterns
             )
 
-            # Always penalize top wrappers when core candidates exist, even if they have core/cpu/riscv in name
-            # (e.g., RISCV_TOP should be penalized in favor of RISCV)
-            if is_top_wrapper:
+            # Penalize deployment wrappers, while retaining a top whose
+            # declared ports and processor-stage children identify a CPU.
+            if (is_top_wrapper and _structural_kind(
+                    c, module_paths.get(c, (None, 0))[0], valid_modules,
+                    instantiates, instantiated_by)[0] != "cpu_core"):
                 # Apply a strong penalty to prefer cores over wrappers
                 score -= 15000  # Strong penalty to overcome structural advantage
                 components_by_name[c]["conditional"] = components_by_name[c].get("conditional", 0) - 15000

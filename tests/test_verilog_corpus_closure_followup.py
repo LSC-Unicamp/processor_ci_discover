@@ -137,3 +137,19 @@ def test_deep_source_backed_package_chain_extends_only_with_deadline(tmp_path: P
         timeout=10, context=extended,
     )
     assert rc == 0 and len(files) == 10
+
+
+def test_autoloaded_module_with_unit_import_becomes_ordered_source(tmp_path: Path) -> None:
+    _put(tmp_path, "pkg.sv", "package pkg; localparam int WIDTH=4; endpackage\n")
+    _put(tmp_path, "dep.sv", "import pkg::*; module dep #(parameter int N=WIDTH) (); endmodule\n")
+    _put(tmp_path, "top.v", "module top; dep u(); endmodule\n")
+    rc, _log, files, cmd, _flags = _lint(tmp_path, "top.v", includes=(".",))
+    assert rc == 0
+    assert files.index("pkg.sv") < files.index("dep.sv")
+    assert "dep.sv" in cmd
+
+    # A syntax error in a different autoloaded module is not an import-order
+    # reason to add that module as a compilation unit.
+    _put(tmp_path, "dep.sv", "module dep( ; endmodule\n")
+    rc, _log, files, _cmd, _flags = _lint(tmp_path, "top.v", includes=(".",))
+    assert rc != 0 and "dep.sv" not in files
