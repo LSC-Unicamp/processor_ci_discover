@@ -58,3 +58,26 @@ def test_bus_wrapper_with_processor_pipeline_remains_eligible(tmp_path):
     )
     assert "wb_vscale" in ranked
     assert next(row for row in records if row["top_module"] == "wb_vscale")["kind"] == "cpu_core"
+
+
+def test_distinctive_repository_model_token_surfaces_hdl_wrapper(tmp_path):
+    modules = []
+    for name in ("openE902", "cr_iu_top", "cr_had_top", "cr_clic_top",
+                 "cr_cp0_top", "cr_pmp_top", "cr_bmu_top"):
+        path = tmp_path / f"{name}.v"
+        path.write_text(f"module {name}(input clk); endmodule\n")
+        modules.append((name, str(path)))
+    graph = {name: [] for name, _ in modules}
+    inverse = {name: [] for name, _ in modules}
+    records = []
+    ranked, _ = rank_top_candidates(graph, inverse, repo_name="T-Head_E902",
+                                    modules=modules, ranking_records=records)
+    assert ranked.index("openE902") < 5
+    wrapper = next(row for row in records if row["top_module"] == "openE902")
+    assert wrapper["score_components"]["repository_match"] == 2500
+
+    generic_records = []
+    rank_top_candidates(graph, inverse, repo_name="vendor-rv32", modules=modules,
+                        ranking_records=generic_records)
+    generic = next(row for row in generic_records if row["top_module"] == "openE902")
+    assert not generic["score_components"].get("repository_match")

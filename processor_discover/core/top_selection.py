@@ -733,6 +733,14 @@ def rank_top_candidates(
     # Normalize repo name: remove hyphens and underscores for matching
     repo_normalized = repo_lower.replace("-", "").replace("_", "")
     repo_family = re.split(r"[-_]", repo_lower, maxsplit=1)[0]
+    # A repository may name a processor model alongside a vendor or family
+    # (for example, vendor-E902), while the HDL wrapper uses only that model.
+    # Require a distinctive model number so generic rv32/rv64 tokens do not
+    # outrank structural evidence for unrelated modules.
+    repo_model_tokens = tuple(
+        token for token in re.split(r"[^a-z0-9]+", repo_lower)
+        if re.fullmatch(r"[a-z]+\d{3,}[a-z0-9]*|\d{3,}[a-z]+", token)
+    )
 
     components_by_name = {}
     instantiation_analysis_by_file = {}
@@ -805,6 +813,10 @@ def rank_top_candidates(
                     add(30000)
                 elif clean_repo in clean_module or clean_module in clean_repo:
                     add(20000)
+
+        if (repo_model_tokens and repo_normalized not in name_normalized
+                and any(token in name_normalized for token in repo_model_tokens)):
+            add(2500)
 
         # SPECIAL CASE: "Top" module when repo name doesn't match any real module
         if name_lower == "top" and repo_lower:
