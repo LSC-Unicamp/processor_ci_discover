@@ -5,6 +5,7 @@ from pathlib import Path
 from processor_discover.core.api import RunContext
 from processor_discover.runners.verilator_runner import (
     _detect_language_for_files,
+    _find_global_typedef_source,
     compile_incremental,
 )
 
@@ -68,6 +69,16 @@ def test_unqualified_typedef_comes_from_selected_source_tree(tmp_path: Path) -> 
     assert rc == 0
     assert files.index("rtl/types.sv") < files.index("rtl/top.sv")
     assert "tb/types_pkg.sv" not in files
+
+
+def test_global_typedef_probe_does_not_read_linked_external_tree(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _put(repo, "rtl/top.sv", "module top(input item_t x); endmodule\n")
+    external = tmp_path / "external"
+    _put(external, "types.sv", "typedef struct packed { logic a; } item_t;\n")
+    (repo / "rtl" / "linked").symlink_to(external, target_is_directory=True)
+    assert _find_global_typedef_source(str(repo), "item_t", "rtl/top.sv") is None
 
 
 def test_comment_only_systemverilog_tokens_do_not_upgrade_verilog(tmp_path: Path) -> None:

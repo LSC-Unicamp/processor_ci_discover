@@ -974,12 +974,17 @@ def _find_global_typedef_source(repo_root: str, typedef_name: str, preferred_fil
     candidates: list[tuple[int, str]] = []
     root_path = Path(repo_root).resolve()
     for directory, dirs, files in os.walk(root_path):
-        dirs[:] = sorted(d for d in dirs if d not in {".git", "obj_dir", "build", "out"})
+        dirs[:] = sorted(
+            d for d in dirs
+            if d not in {".git", "obj_dir", "build", "out"}
+            and not (Path(directory) / d).is_symlink()
+        )
         for name in sorted(files):
             if not name.endswith((".sv", ".v")):
                 continue
             source = Path(directory) / name
-            if source.is_symlink() or source.stat().st_size > 1024 * 1024:
+            if (source.is_symlink() or not source.resolve().is_relative_to(root_path)
+                    or source.stat().st_size > 1024 * 1024):
                 continue
             content = _mask_sv_comments_strings(source.read_text(encoding="utf-8", errors="ignore"))
             if re.search(r"^\s*package\s+[A-Za-z_]\w*\s*;", content, re.MULTILINE):
