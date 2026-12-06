@@ -6,6 +6,7 @@ from processor_discover.core.api import RunContext
 from processor_discover.runners.verilator_runner import (
     _detect_language_for_files,
     _find_global_typedef_source,
+    _selected_sources_have_literal_delay,
     _source_parameter_macro_default,
     compile_incremental,
 )
@@ -41,6 +42,21 @@ def test_macro_default_requires_unambiguous_literal_top_declaration(tmp_path: Pa
          "module top #(parameter WIDTH = UNKNOWN)(); endmodule\n")
     assert _source_parameter_macro_default(str(tmp_path), "rtl/top.v", "top", "WIDTH") is None
     assert _source_parameter_macro_default(str(tmp_path), "rtl/top.v", "other", "WIDTH") == "8"
+
+
+def test_literal_delay_selects_timing_and_is_saved_in_candidate_flags(tmp_path: Path) -> None:
+    _put(tmp_path, "rtl/top.v", "module top(input clk, output reg q); "
+         "always @(posedge clk) q <= #1 1'b1; endmodule\n")
+    rc, _log, _files, cmd, flags = _lint(tmp_path, "rtl/top.v")
+    assert rc == 0
+    assert "--timing" in cmd and "--no-timing" not in cmd
+    assert "--timing" in flags
+
+
+def test_comments_strings_and_parameter_overrides_do_not_select_timing(tmp_path: Path) -> None:
+    _put(tmp_path, "rtl/top.v", 'module top; // #20\n'
+         'initial $display("#30"); child #(.WIDTH(8)) c(); endmodule\n')
+    assert not _selected_sources_have_literal_delay(str(tmp_path), ["rtl/top.v"])
 
 
 def test_selected_variant_include_directory_precedes_sibling(tmp_path: Path) -> None:

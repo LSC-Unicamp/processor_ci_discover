@@ -1650,12 +1650,13 @@ def _build_verilator_cmd(
     topologically re-ordered.  Include directories are also emitted
     in the caller's order rather than sorted.
     """
+    timing_mode = "--timing" if "--timing" in (extra_flags or []) else "--no-timing"
     cmd = [
         "verilator",
         "--lint-only",
         "-Wall",
         "-Wno-fatal",
-        "--no-timing",
+        timing_mode,
         "-Wno-PROCASSWIRE",
         "--relative-includes",
     ]
@@ -1689,7 +1690,7 @@ def _build_verilator_cmd(
 
     # Extra flags
     if extra_flags:
-        cmd.extend(extra_flags)
+        cmd.extend(flag for flag in extra_flags if flag not in {"--timing", "--no-timing"})
 
     # A selected HDL configuration header is a positional Verilator input:
     # its macros must be defined before the RTL that consumes them.  Merely
@@ -2558,6 +2559,31 @@ def build_verilator_diagnostics(
     return diagnostics
 
 
+def _selected_sources_have_literal_delay(repo_root: str, files: Iterable[str]) -> bool:
+    """Detect explicit HDL delays in selected files without reading outside root.
+
+    Comments and quoted strings are masked; parameter overrides beginning
+    with ``#(`` do not count as delay evidence.  Unreadable or large sources
+    remain unknown and leave the caller's timing mode unchanged.
+    """
+    from ..core.phase7_sv_parameters import _mask
+
+    root = Path(repo_root).resolve()
+    for name in files:
+        source = root / name
+        if (source.is_symlink() or not source.is_file()
+                or not source.resolve().is_relative_to(root)
+                or source.stat().st_size > 1024 * 1024):
+            continue
+        try:
+            code = _mask(source.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError):
+            continue
+        if re.search(r"#\s*(?:\d|\.\d)", code):
+            return True
+    return False
+
+
 def compile_incremental(
     repo_root: str,
     top_module: str,
@@ -2708,6 +2734,17 @@ def compile_incremental(
         # Order files before compilation to ensure packages come before importers,
         # unless a manifest has already authored the correct order.
         current_files = _order_sv_files(current_files, repo_root, preserve_order=use_manifest_order)
+
+        # --no-timing suppresses literal # delays, including delayed flop
+        # assignments.  Use --timing only when a selected source demonstrates
+        # the construct; preserve an explicit caller timing choice.
+        if ("--timing" not in (extra_flags or [])
+                and "--no-timing" not in (extra_flags or [])
+                and _selected_sources_have_literal_delay(repo_root, current_files)):
+            if extra_flags is None:
+                extra_flags = []
+            extra_flags.append("--timing")
+            print_yellow("[INCREMENTAL] Selected RTL has a literal delay; using --timing")
 
         # Build and run Verilator command
         cmd = _build_verilator_cmd(
