@@ -4,6 +4,28 @@ import json
 import shutil
 from pathlib import Path
 
+from processor_discover.runners.ghdl_runner import _local_vhdl_filelist
+
+
+def test_local_vhdl_filelist_preserves_authored_order(tmp_path: Path) -> None:
+    rtl = tmp_path / "rtl"
+    rtl.mkdir()
+    (rtl / "top.vhd").write_text("entity top is end;\n")
+    (rtl / "dep.vhd").write_text("entity dep is end;\n")
+    (rtl / "Filelist").write_text("# Ordered source list\ndep.vhd\ntop.vhd\n")
+    assert _local_vhdl_filelist(str(tmp_path), "rtl/top.vhd") == ["rtl/dep.vhd", "rtl/top.vhd"]
+
+
+def test_local_vhdl_filelist_rejects_unsafe_or_incomplete_input(tmp_path: Path) -> None:
+    rtl = tmp_path / "rtl"
+    rtl.mkdir()
+    (rtl / "top.vhd").write_text("entity top is end;\n")
+    (rtl / "dep.vhd").write_text("entity dep is end;\n")
+    manifest = rtl / "Filelist"
+    for contents in ("dep.vhd\n", "../outside.vhd\ntop.vhd\n", "dep.vhd\ndep.vhd\ntop.vhd\n"):
+        manifest.write_text(contents)
+        assert _local_vhdl_filelist(str(tmp_path), "rtl/top.vhd") is None
+
 import pytest
 
 from processor_discover.core.config_generator import generate_processor_config

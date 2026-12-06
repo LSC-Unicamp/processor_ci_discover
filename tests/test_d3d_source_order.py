@@ -201,6 +201,31 @@ def test_vhdl_package_use_orders_package_before_entity(
     assert edge.kind == "vhdl_package_use"
 
 
+def test_vhdl_direct_entity_instantiation_orders_provider_before_consumer(tmp_path: Path) -> None:
+    (tmp_path / "rtl").mkdir()
+    (tmp_path / "rtl/top.vhd").write_text(
+        "entity top is end; architecture rtl of top is begin "
+        "child: entity work.worker port map(); end;\n"
+    )
+    (tmp_path / "rtl/worker.vhd").write_text("entity worker is end; architecture rtl of worker is begin end;\n")
+    plan = order_sources(str(tmp_path), ["rtl/top.vhd", "rtl/worker.vhd"])
+    assert plan.effective_files == ("rtl/worker.vhd", "rtl/top.vhd")
+    assert [(e.prerequisite, e.consumer, e.kind) for e in plan.edges] == [
+        ("rtl/worker.vhd", "rtl/top.vhd", "vhdl_direct_entity")
+    ]
+
+
+def test_vhdl_comments_and_strings_do_not_invent_entity_edges(tmp_path: Path) -> None:
+    (tmp_path / "rtl").mkdir()
+    (tmp_path / "rtl/a.vhd").write_text(
+        'entity top is end; architecture rtl of top is begin '
+        'report "entity work.worker"; -- entity work.worker\n end;\n'
+    )
+    (tmp_path / "rtl/z.vhd").write_text("entity worker is end;\n")
+    plan = order_sources(str(tmp_path), ["rtl/a.vhd", "rtl/z.vhd"])
+    assert not any(edge.kind == "vhdl_direct_entity" for edge in plan.edges)
+
+
 def test_no_edges_when_no_packages_present(
     tmp_path: Path,
 ) -> None:

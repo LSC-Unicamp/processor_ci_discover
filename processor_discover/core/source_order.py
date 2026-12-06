@@ -120,6 +120,43 @@ _VHD_PKG_BODY_RE = re.compile(
 _VHD_USE_RE = re.compile(
     r"\buse\s+work\.([\w][\w\d_]*)\s*(?:\.\w+)?\s*;", re.IGNORECASE
 )
+_VHD_ENTITY_DECL_RE = re.compile(
+    r"\bentity\s+([A-Za-z][A-Za-z0-9_]*)\s+is\b", re.IGNORECASE
+)
+_VHD_DIRECT_ENTITY_RE = re.compile(
+    r"\bentity\s+work\.([A-Za-z][A-Za-z0-9_]*)\b", re.IGNORECASE
+)
+
+
+def _vhdl_code(content: str) -> str:
+    """Mask VHDL comments and strings before identifying dependencies."""
+    result = list(content)
+    index = 0
+    while index < len(content):
+        if content.startswith("--", index):
+            end = content.find("\n", index)
+            end = len(content) if end < 0 else end
+            for position in range(index, end):
+                result[position] = " "
+            index = end
+        elif content[index] == '"':
+            end = index + 1
+            while end < len(content):
+                if content[end] == '"':
+                    if end + 1 < len(content) and content[end + 1] == '"':
+                        end += 2
+                    else:
+                        end += 1
+                        break
+                else:
+                    end += 1
+            for position in range(index, min(end, len(content))):
+                if content[position] != "\n":
+                    result[position] = " "
+            index = end
+        else:
+            index += 1
+    return "".join(result)
 
 # Include directive: `` `include "path" `` or `` `include <path> ``
 _INCLUDE_DIRECTIVE_RE = re.compile(
@@ -380,6 +417,8 @@ def order_sources(
     pkg_decl_file: dict[str, str] = {}
     # Map file -> set of package names it imports/uses
     pkg_imports: dict[str, set[str]] = {}
+    entity_declarations: dict[str, set[str]] = {}
+    direct_entity_uses: dict[str, set[str]] = {}
 
     for f, content in contents.items():
         lang = _language(f)
@@ -394,7 +433,8 @@ def order_sources(
             if imported:
                 pkg_imports[f] = imported
         elif lang == "vhd":
-            declared, used = _extract_vhdl_packages(content)
+            code = _vhdl_code(content)
+            declared, used = _extract_vhdl_packages(code)
             for pkg in sorted(declared):
                 if pkg in pkg_decl_file and pkg_decl_file[pkg] != f:
                     diagnostics.append(Diagnostic("ambiguous_package", f, f"{pkg} also declared in {pkg_decl_file[pkg]}"))
@@ -402,6 +442,11 @@ def order_sources(
                     pkg_decl_file[pkg] = f
             if used:
                 pkg_imports[f] = used
+            for match in _VHD_ENTITY_DECL_RE.finditer(code):
+                entity_declarations.setdefault(match.group(1).lower(), set()).add(f)
+            direct_entity_uses[f] = {
+                match.group(1).lower() for match in _VHD_DIRECT_ENTITY_RE.finditer(code)
+            }
 
     # Build edges: import/used -> declaring file
     for f, pkgs in pkg_imports.items():
@@ -414,6 +459,21 @@ def order_sources(
                     kind="sv_package_import" if _language(f) == "sv" else "vhdl_package_use",
                     evidence=f"{pkg!r} declared in {decl}, imported/used in {f}",
                 ))
+
+    # Direct entity instantiations require the provider to be analyzed first.
+    # A duplicate entity name has no safe static provider; the compiler can
+    # still diagnose that candidate without silently choosing one here.
+    for consumer, names in direct_entity_uses.items():
+        for name in sorted(names):
+            providers = entity_declarations.get(name, set())
+            if len(providers) == 1:
+                provider = next(iter(providers))
+                if provider != consumer:
+                    edges_list.append(Edge(
+                        prerequisite=provider, consumer=consumer,
+                        kind="vhdl_direct_entity",
+                        evidence=f"entity work.{name} in {consumer}",
+                    ))
 
     # -- topological sort -------------------------------------------------
     sorted_files, has_cycle = _topo_sort(

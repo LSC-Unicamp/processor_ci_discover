@@ -483,6 +483,49 @@ def _build_plan_file_list(
     return plan_files, False
 
 
+def _local_vhdl_filelist(repo_root: str, top_entity_file: str) -> list[str] | None:
+    """Read a top-local, literal VHDL Filelist in its authored order.
+
+    The file list is repository evidence, not a reference configuration.  An
+    incomplete or ambiguous list is ignored so the ordinary planner can run.
+    """
+    from pathlib import Path, PurePosixPath
+
+    root = Path(repo_root).resolve()
+    top = (root / top_entity_file).resolve()
+    if not top.is_relative_to(root) or not top.is_file():
+        return None
+    manifest = top.parent / "Filelist"
+    if manifest.is_symlink() or not manifest.is_file() or manifest.stat().st_size > 65536:
+        return None
+    try:
+        lines = manifest.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return None
+    if len(lines) > 4096:
+        return None
+    files: list[str] = []
+    seen: set[str] = set()
+    for line in lines:
+        value = line.strip()
+        if not value or value.startswith(("#", "--")):
+            continue
+        part = PurePosixPath(value)
+        if (part.is_absolute() or ".." in part.parts or "\\" in value
+                or any(ord(char) < 32 for char in value)
+                or part.suffix.lower() not in {".vhd", ".vhdl"}):
+            return None
+        candidate = (manifest.parent / value).resolve()
+        if not candidate.is_relative_to(root) or not candidate.is_file():
+            return None
+        relative = candidate.relative_to(root).as_posix()
+        if relative in seen:
+            return None
+        seen.add(relative)
+        files.append(relative)
+    return files if top_entity_file in files else None
+
+
 def _parse_missing_entities(log_text: str) -> List[str]:
     """Parse GHDL output for missing entity errors.
 
@@ -1304,6 +1347,10 @@ def compile_incremental(
         plan_files, strict_mode = _build_plan_file_list(
             top_entity_file, source_plan or {}, has_dependency_target
         )
+        if not has_dependency_target:
+            authored_files = _local_vhdl_filelist(repo_root, top_entity_file)
+            if authored_files is not None:
+                plan_files, strict_mode = authored_files, True
         if has_dependency_target and not plan_files:
             reason = "selected manifest has no matching VHDL top source"
             if invocations is not None:
