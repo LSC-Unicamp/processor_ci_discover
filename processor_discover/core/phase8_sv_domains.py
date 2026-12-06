@@ -48,6 +48,36 @@ _LITERAL_RE = re.compile(
     r"\d+'[sS]?[bBoOdDhH][0-9a-fA-F_]+|\d+(?:\.\d+(?:[eE][+-]?\d+)?)?)|"
     r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")\Z"
 )
+_SIZED_INTEGER_RE = re.compile(
+    r"(?P<width>\d+)'(?P<signed>[sS]?)(?P<base>[bBoOdDhH])(?P<digits>[0-9a-fA-F_]+)\Z"
+)
+
+
+def _parse_integer_literal(value: str) -> int | None:
+    """Decode an exact, known Verilog integer literal into its effective value.
+
+    Sized literals are truncated to their declared width; signed literals are
+    then sign extended. Unknown-bit literals and expressions stay unknown.
+    """
+    cleaned = value.replace("_", "")
+    sized = _SIZED_INTEGER_RE.fullmatch(cleaned)
+    if sized:
+        width = int(sized.group("width"))
+        if not 1 <= width <= 4096:
+            return None
+        base = {"b": 2, "o": 8, "d": 10, "h": 16}[sized.group("base").lower()]
+        try:
+            number = int(sized.group("digits"), base) & ((1 << width) - 1)
+        except ValueError:
+            return None
+        if sized.group("signed") and number & (1 << (width - 1)):
+            number -= 1 << width
+        return number
+    if re.fullmatch(r"-?\d+", cleaned):
+        return int(cleaned, 10)
+    if re.fullmatch(r"-?0[xX][0-9a-fA-F]+|-?0[bB][01]+|-?0[oO][0-7]+", cleaned):
+        return int(cleaned, 0)
+    return None
 
 
 def _is_single_bit_literal(value: str) -> bool:
@@ -58,6 +88,8 @@ def _is_single_bit_literal(value: str) -> bool:
     if re.fullmatch(r"'[bB]0", cleaned):
         return True
     if re.fullmatch(r"'[bB]1", cleaned):
+        return True
+    if re.fullmatch(r"1'[bB][01]", cleaned):
         return True
     return False
 
@@ -168,15 +200,11 @@ def _infer_value_type(decl: ParameterDeclaration) -> tuple[str, str | None]:
 
     # --- integer inference ---
     if default is not None and _LITERAL_RE.fullmatch(default):
-        # Check if it's a plain integer literal (not a hex/binary with width)
-        cleaned = default.replace("_", "")
-        # Skip hex/binary literals that are clearly not simple ints
-        if re.fullmatch(r"-?\d+", cleaned):
-            try:
-                int(cleaned)
-                return "int", None
-            except ValueError:
-                pass
+        # Packed vectors retain the older fail-closed treatment for sized
+        # literals: a numeric default does not establish scalar semantics.
+        if _parse_integer_literal(default) is not None and not (
+                _is_range_type(type_text) and "'" in default):
+            return "int", None
 
     # A packed width limits representation, not legal parameter values.
     if _is_range_type(type_text):
@@ -199,14 +227,18 @@ def _build_candidates(
         # in stable order; the source literal is retained as seed.
         return (False, True)
     if value_type == "int" and default is not None:
-        cleaned = default.replace("_", "")
-        try:
-            int_val = int(cleaned)
-            # Include the value itself plus a small adjacent window
-            window = _adjacent_window(int_val)
-            return window
-        except ValueError:
-            pass
+        int_val = _parse_integer_literal(default)
+        if int_val is not None:
+            # Sized and prefixed numeric literals establish the default,
+            # but do not justify adjacent address or bit-mask proposals.
+            if "'" in default or re.match(r"-?0[xXbBoO]", default):
+                return (int_val,)
+            # A source default of 0 or 1 supports those two trial choices,
+            # but no arbitrary negative or greater-than-one neighbor.
+            # This is a proposal limit, not a claimed legal-value interval.
+            if int_val in (0, 1):
+                return (0, 1)
+            return _adjacent_window(int_val)
     if value_type == "range" and default is not None:
         cleaned = default.replace("_", "")
         try:
@@ -339,13 +371,9 @@ def infer_sv_domain_evidence(
         if decl.default is not None and decl.disposition == "known" and value_type != "unknown":
             seed_evidence_ref = evidence_ref
             if value_type == "bool":
-                seed = decl.default == "1" or decl.default == "'b1"
+                seed = decl.default.replace("_", "") in ("1", "'b1", "'B1", "1'b1", "1'B1")
             else:
-                try:
-                    cleaned = decl.default.replace("_", "")
-                    seed = int(cleaned)
-                except ValueError:
-                    seed = decl.default
+                seed = _parse_integer_literal(decl.default)
 
         source_sha = _source_sha256(repo_root, decl.file_path)
         if source_sha is None:

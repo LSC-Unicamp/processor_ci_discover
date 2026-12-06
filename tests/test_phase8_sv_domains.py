@@ -12,6 +12,7 @@ from processor_discover.core.phase8_sv_domains import (
     _source_sha256,
     _adjacent_window,
     _infer_value_type,
+    _parse_integer_literal,
 )
 from processor_discover.core.phase7_sv_parameters import (
     extract_sv_parameters,
@@ -25,11 +26,28 @@ from processor_discover.core.phase8_domain import DomainEvidence
 
 
 class TestHelperFunctions:
+    @pytest.mark.parametrize("literal,expected", [
+        ("32'h80000000", 2147483648),
+        ("32'h8fff_ffff", 2415919103),
+        ("8'b1010_0101", 165),
+        ("8'o377", 255),
+        ("8'd300", 44),
+        ("8'shff", -1),
+        ("0x20", 32),
+        ("-3", -3),
+        ("8'hxx", None),
+        ("WIDTH + 1", None),
+    ])
+    def test_integer_literal_decoding(self, literal, expected):
+        assert _parse_integer_literal(literal) == expected
+
     def test_single_bit_literal_true(self):
         assert _is_single_bit_literal("0") is True
         assert _is_single_bit_literal("1") is True
         assert _is_single_bit_literal("'b0") is True
         assert _is_single_bit_literal("'b1") is True
+        assert _is_single_bit_literal("1'b0") is True
+        assert _is_single_bit_literal("1'b1") is True
         assert _is_single_bit_literal("00") is False
         assert _is_single_bit_literal("'b10") is False
 
@@ -199,6 +217,42 @@ def test_integer_parameter_domain(tmp_path):
     assert ev.range_min is None
     assert ev.range_max is None
     assert ev.range_step is None
+
+
+def test_binary_defaults_offer_only_binary_trial_values(tmp_path):
+    path = tmp_path / "rtl.v"
+    path.write_text(
+        "module mytop #(parameter SUPPORT_A = 0, parameter SUPPORT_B = 1)(); endmodule\n",
+        encoding="utf-8",
+    )
+    result = infer_sv_domain_evidence(
+        ["rtl.v"], repo_root=str(tmp_path), top_name="mytop", family="sv"
+    )
+    by_name = {ev.name: ev for ev in result.evidence}
+    for name, seed in (("SUPPORT_A", 0), ("SUPPORT_B", 1)):
+        ev = by_name[name]
+        assert ev.value_type == "int"
+        assert ev.seed == seed
+        assert ev.candidates == (0, 1)
+        assert ev.range_min is None and ev.range_max is None
+
+
+def test_sized_hex_defaults_are_searchable_seeds_without_guessed_neighbors(tmp_path):
+    path = tmp_path / "rtl.v"
+    path.write_text(
+        "module mytop #(parameter MIN = 32'h80000000, "
+        "parameter MAX = 32'h8fff_ffff)(); endmodule\n",
+        encoding="utf-8",
+    )
+    result = infer_sv_domain_evidence(
+        ["rtl.v"], repo_root=str(tmp_path), top_name="mytop", family="sv"
+    )
+    by_name = {ev.name: ev for ev in result.evidence}
+    assert by_name["MIN"].disposition == "searchable"
+    assert by_name["MIN"].seed == 2147483648
+    assert by_name["MIN"].candidates == (2147483648,)
+    assert by_name["MAX"].seed == 2415919103
+    assert by_name["MAX"].candidates == (2415919103,)
 
 
 # ---------------------------------------------------------------------------
