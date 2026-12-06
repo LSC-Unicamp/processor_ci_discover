@@ -23,9 +23,10 @@ SCHEMA = "rvbench-discover-vhdl-evaluation-v1"
 VHDL_SUFFIXES = {".vhd", ".vhdl"}
 
 
-def source_entry(entry: object) -> tuple[str, str] | None:
+def source_entry(entry: object) -> tuple[str, str | None] | None:
     if isinstance(entry, str):
-        return (entry, "work")
+        # A flat reference path does not assert an effective GHDL library.
+        return (entry, None)
     if (isinstance(entry, dict) and isinstance(entry.get("file"), str)
             and isinstance(entry.get("library"), str)):
         return (entry["file"], entry["library"])
@@ -97,9 +98,15 @@ def comparison(row: dict, run: dict) -> dict:
     if any(item is None for item in found):
         found = []
     reference = [source_entry(item) for item in row["native_files"]]
-    ref_count, found_count = Counter(reference), Counter(found)
+    ref_paths = [path for path, _ in reference]
+    found_paths = [path for path, _ in found]
+    ref_count, found_count = Counter(ref_paths), Counter(found_paths)
     missing = list((ref_count - found_count).elements())
     extra = list((found_count - ref_count).elements())
+    explicit_reference_libraries = [(path, library) for path, library in reference
+                                    if library is not None]
+    found_libraries = Counter(found)
+    missing_library_bindings = list((Counter(explicit_reference_libraries) - found_libraries).elements())
     reference_top = row["native_top"]
     selected_top = (config.get("elaboration") or {}).get("top")
     report_path = result.get("report_path")
@@ -122,9 +129,11 @@ def comparison(row: dict, run: dict) -> dict:
         "all_candidates": candidates,
         "reference_sources": reference, "selected_sources": found,
         "reference_source_count": len(reference), "selected_source_count": len(found),
-        "ordered_sources_and_libraries_match": found == reference if found else None,
-        "source_library_multiset_match": not missing and not extra if found else None,
+        "ordered_source_paths_match": found_paths == ref_paths if found else None,
+        "explicit_reference_libraries_match": not missing_library_bindings if found else None,
+        "source_library_multiset_match": not missing and not extra and not missing_library_bindings if found else None,
         "missing_reference_sources": missing, "extra_selected_sources": extra,
+        "missing_explicit_library_bindings": missing_library_bindings,
         "reference_selected_parameters": row.get("native_params") or {},
         "discovered_selected_parameters": (config.get("design") or {}).get("selected_values") or {},
         "missing_reference_flags_in_final_job": [flag for flag in required_flags
