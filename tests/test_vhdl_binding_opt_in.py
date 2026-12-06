@@ -3,6 +3,7 @@ import shutil
 import contextlib
 import io
 import json
+import subprocess
 from pathlib import Path
 
 import jsonschema
@@ -47,16 +48,34 @@ def test_bound_package_and_invalid_override(tmp_path: Path):
     assert "vhdl_binding_evidence" not in bad.cache
 
 
-def test_legacy_ordered_argv_baseline():
+def test_default_ordered_argv_keeps_binding_warnings_nonfatal():
     from processor_discover.runners.ghdl_runner import _build_ghdl_cmd, _build_elab_cmd
-    # Exact default command arrays captured from pre-4B revision e219bff.
     workdir = "/tmp/ghdl_work_BASELINE"
     assert _build_ghdl_cmd(["pkg.vhd", "top.vhd"], "Cpu", workdir) == [
         "ghdl", "-a", "--std=08", "--workdir=/tmp/ghdl_work_BASELINE",
-        "--warn-error=binding", "-Wno-hide", "pkg.vhd", "top.vhd"]
+        "-Wno-hide", "pkg.vhd", "top.vhd"]
     assert _build_elab_cmd("Cpu", workdir) == [
         "ghdl", "-e", "--std=08", "--workdir=/tmp/ghdl_work_BASELINE",
-        "--warn-error=binding", "-Wno-hide", "Cpu"]
+        "-Wno-hide", "Cpu"]
+    assert "--warn-error=binding" not in _build_elab_cmd(
+        "Cpu", workdir, ["--warn-error=binding"]
+    )
+
+
+@pytest.mark.skipif(shutil.which("ghdl") is None, reason="GHDL unavailable")
+def test_unbound_component_is_a_saved_warning_not_an_elaboration_failure(tmp_path):
+    from processor_discover.runners.ghdl_runner import _build_ghdl_cmd, _build_elab_cmd
+    (tmp_path / "top.vhd").write_text(
+        "entity Cpu is end; architecture rtl of Cpu is "
+        "component Missing is end component; begin u: Missing; end;\n"
+    )
+    analyze = subprocess.run(_build_ghdl_cmd(["top.vhd"], "Cpu", str(tmp_path)),
+                             cwd=tmp_path, text=True, capture_output=True)
+    assert analyze.returncode == 0, analyze.stderr
+    elaborate = subprocess.run(_build_elab_cmd("Cpu", str(tmp_path)),
+                               cwd=tmp_path, text=True, capture_output=True)
+    assert elaborate.returncode == 0, elaborate.stderr
+    assert "is not bound" in elaborate.stderr
 
 
 @pytest.mark.skipif(shutil.which("ghdl") is None, reason="GHDL unavailable")

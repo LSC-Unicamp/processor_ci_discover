@@ -1124,19 +1124,14 @@ def _validation_flags(
     """
     Return flags for proper validation:
     - keep relaxed parsing (-frelaxed) for VHDL features
-    - treat binding warnings as errors (--warn-error=binding) to catch missing entities
+    - keep unbound component diagnostics as warnings, as in RV-Bench validation
     - add -fsynopsys if Synopsys packages are detected
     - disable hide warnings (-Wno-hide) to avoid signal/port naming conflicts
     """
-    base = list(ghdl_extra_flags or [])
-
-    # Keep -frelaxed for shared variables and other VHDL relaxations
-    # But add --warn-error=binding to catch missing entities/components
-    has_warn_binding = any(
-        (f.startswith("--warn-error=") and "binding" in f) for f in base
-    )
-    if not has_warn_binding:
-        base.append("--warn-error=binding")
+    # Analyze/elaborate still fail for missing units and source errors.
+    # A stale binding-only fatal override must not turn technology component
+    # warnings into failures under Discover's default validation policy.
+    base = [flag for flag in (ghdl_extra_flags or []) if flag != "--warn-error=binding"]
 
     # Disable hide warnings to avoid signal/port naming conflicts (common in VHDL designs)
     has_no_hide = any(f == "-Wno-hide" for f in base)
@@ -1179,7 +1174,7 @@ def _build_ghdl_cmd(
     if work_library and work_library != "work":
         cmd.append(f"--work={work_library}")
 
-    # Use validation flags to ensure --warn-error=binding is included
+    # Apply the common validation flags.
     flags = _validation_flags(ghdl_extra_flags, files, repo_root)
     if flags:
         cmd.extend(flags)
