@@ -55,6 +55,10 @@ def cohort(bench: Path, requested: set[str] | None = None) -> list[dict]:
         revision = base.git_revision(source)
         tree = subprocess.run(["git", "-C", str(source), "rev-parse", "HEAD^{tree}"],
                               text=True, capture_output=True, check=True).stdout.strip()
+        committed_files = set(subprocess.run(
+            ["git", "-C", str(source), "ls-tree", "-r", "-z", "--name-only", revision],
+            capture_output=True, check=True,
+        ).stdout.decode("utf-8", errors="surrogateescape").split("\0"))
         origin = subprocess.run(["git", "-C", str(source), "remote", "get-url", "origin"],
                                 text=True, capture_output=True)
         native_files = _paths(native.get("files"))
@@ -81,8 +85,8 @@ def cohort(bench: Path, requested: set[str] | None = None) -> list[dict]:
             "authored_scala_files": [path for path in authored if Path(path).suffix.lower() == ".scala"],
             "missing_authored_scala_files": [path for path in authored
                                               if Path(path).suffix.lower() == ".scala"
-                                              and not (source / path).is_file()],
-            "generated_files": [path for path in native_files if not (source / path).is_file()],
+                                              and path not in committed_files],
+            "generated_files": [path for path in native_files if path not in committed_files],
             "preparation_required": bool(recipe or patch_file),
             "generator_recipe_sha256": hashlib.sha256(recipe.encode()).hexdigest()
                                        if isinstance(recipe, str) else None,

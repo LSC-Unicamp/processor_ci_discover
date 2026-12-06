@@ -27,6 +27,8 @@ def test_release_scala_cohort_preserves_variants_and_preparation_pins() -> None:
     assert all(row["authored_scala_files"] for row in rows)
     assert by_key["vexriscv_minimal"]["revision"] == by_key["VexRiscv"]["revision"]
     assert by_key["vexriscv_minimal"]["native_config_sha256"] != by_key["VexRiscv"]["native_config_sha256"]
+    assert "VexRiscv.v" in by_key["VexRiscv"]["generated_files"]
+    assert "VexRiscv.v" in by_key["vexriscv_minimal"]["generated_files"]
     assert "NOEL-V" not in by_key
 
 
