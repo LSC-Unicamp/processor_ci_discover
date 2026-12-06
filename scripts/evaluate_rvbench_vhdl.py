@@ -67,6 +67,14 @@ def cohort(bench: Path, requested: set[str] | None = None) -> list[dict]:
         origin = subprocess.run(["git", "-C", str(source), "remote", "get-url", "origin"],
                                 text=True, capture_output=True)
         files = native["files"]
+        patch_file = native.get("patch")
+        if patch_file is not None:
+            patch_path = (bench / patch_file).resolve()
+            if not patch_path.is_relative_to(bench) or not patch_path.is_file():
+                raise ValueError(f"{key}: unavailable or escaping benchmark patch")
+            patch_sha256 = base.sha256(patch_path)
+        else:
+            patch_sha256 = None
         rows.append({
             "key": key, "native_config_sha256": base.sha256(path),
             "source": str(source), "revision": base.git_revision(source),
@@ -81,7 +89,9 @@ def cohort(bench: Path, requested: set[str] | None = None) -> list[dict]:
             "native_simulation_flags": native.get("simulation_extra_flags"),
             "native_language_version": native.get("language_version"),
             "native_include_dirs": native.get("include_dirs"),
-            "preparation_required": bool(native.get("pre_script")),
+            "preparation_required": bool(native.get("pre_script") or patch_file),
+            "benchmark_patch": patch_file,
+            "benchmark_patch_sha256": patch_sha256,
             "generated_files": [file for file in files
                                 if not (source / source_entry(file)[0]).is_file()],
         })
@@ -147,6 +157,8 @@ def comparison(row: dict, run: dict) -> dict:
 def run_one(row: dict, output: Path, discover: Path, timeout: float,
             max_candidates: int, guided: bool) -> dict:
     record = base.run_one(row, output, discover, timeout, max_candidates, guided)
+    record["benchmark_patch"] = row["benchmark_patch"]
+    record["benchmark_patch_sha256"] = row["benchmark_patch_sha256"]
     for mode, run in record["runs"].items():
         if run.get("outcome") not in {"source_unavailable", "runner_failure"}:
             run["vhdl_comparison"] = comparison(row, run)
@@ -193,7 +205,7 @@ def main() -> int:
         "discover_tree_sha256": base.tree_digest(discover),
         "harness_sha256": base.sha256(Path(__file__)),
         "frontend_versions": base.frontend_versions(),
-        "selected_pins": [{key: row[key] for key in ("key", "revision", "source_tree_digest", "native_config_sha256")}
+        "selected_pins": [{key: row[key] for key in ("key", "revision", "source_tree_digest", "native_config_sha256", "benchmark_patch_sha256")}
                           for row in rows],
         "timeout": args.timeout, "jobs": args.jobs,
         "max_candidates": args.max_candidates, "guided": args.guided,

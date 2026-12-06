@@ -24,10 +24,23 @@ in the failed candidate evidence. The GRLIB-style route uses a single
 effective VHDL-93 command standard; its first saved run exposed and then
 corrected a duplicate `--std=08` flag.
 
-The NOEL-V/ReonV results establish the original library and overbroad-source
-planning gap as repaired at the analyze boundary. They do not establish a
-validated equivalent configuration: the strict binding rule also rejects the
-reference file lists, and the selected closures are smaller. ReonV candidate
-ranking is an independent remaining gap. These cases need a separate
-validation-policy and source-equivalence review; this follow-up did not relax
-binding checks or claim behavioral correctness.
+Both GRLIB configurations declare benchmark patches: NOEL-V patches
+`noelvcpu.vhd` to provide generic defaults and adjusts `cctrlnv.vhd`;
+ReonV patches `iu3.vhd` and a GRLIB reset setting. The evaluator exported
+pristine commits and did not apply either patch. Its original
+`preparation_required` field mistakenly checked only `pre_script`; the
+evaluator now records the patch path and digest as preparation inputs.
+RV-Bench's `validate` command materializes private patched copies, and a
+2026-12-06 invocation passed for both cores. That validator uses the authored
+VHDL-93c source/library list and reports unbound technology components as
+warnings. Discover's `--warn-error=binding` turns those warnings into errors.
+The strict replay of the pristine reference file lists confirms this policy
+difference; it does not contradict RV-Bench's patched, warning-tolerant pass.
+
+The NOEL-V/ReonV reruns repair the original missing-library and overbroad-source
+planning error at the analyze boundary. They do not establish a validated
+equivalent configuration: the strict binding rule rejects the reference file
+lists too, and the selected closures are smaller. ReonV candidate ranking is
+an independent remaining gap. A prepared-source comparison and a separate
+validation-policy/source-equivalence review are still needed; this follow-up
+did not relax binding checks or claim behavioral correctness.

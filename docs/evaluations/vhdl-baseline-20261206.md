@@ -8,6 +8,10 @@ files exist at their pinned source revisions. No source preparation or MCP
 assistant was used. Discover received a pristine Git checkout, repository URL,
 and configuration key, with no reference top, files, libraries, flags, or
 parameters. Separate guided diagnostics supplied only the reference top.
+Several VHDL reference configurations declare RV-Bench patches. Those patches
+were absent from this pristine baseline; see the
+[source-planning follow-up](vhdl-source-planning-followup-20261206.md) for the
+NOEL-V/ReonV patched-validation comparison and corrected evaluator metadata.
 
 The reusable evaluator is `scripts/evaluate_rvbench_vhdl.py`. It preserves
 reports, candidates, configs, and logs under two bounded runs:
