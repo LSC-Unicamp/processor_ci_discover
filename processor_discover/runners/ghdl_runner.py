@@ -1303,8 +1303,12 @@ def _compile_manifest_libraries(repo_root, top_entity, flags, timeout,
     }
     log = ""
     last_cmd = []
+    # The generic Discover runner supplies --std=08. These repository
+    # manifests include VHDL-93 sources (including simulation packages that
+    # are invalid under 08), so keep one effective standard in each command.
+    effective_flags = [flag for flag in (flags or []) if not flag.startswith("--std=")]
     for path in files:
-        cmd = _build_ghdl_cmd([path], top_entity, workdir, flags,
+        cmd = _build_ghdl_cmd([path], top_entity, workdir, effective_flags,
                               plan.libraries[path], repo_root)
         cmd[2] = "--std=93c"
         cmd.insert(4, f"-P{workdir}")
@@ -1317,7 +1321,7 @@ def _compile_manifest_libraries(repo_root, top_entity, flags, timeout,
         log += output
         if context.note_invocation(invocations[-1], run_budget_limited=context.deadline is not None and limit < timeout) or rc:
             return rc or 1, log, files, [], last_cmd
-    cmd = _build_elab_cmd(top_entity, workdir, flags, plan.top_library,
+    cmd = _build_elab_cmd(top_entity, workdir, effective_flags, plan.top_library,
                           files, repo_root)
     cmd[2] = "--std=93c"
     cmd.insert(4, f"-P{workdir}")
@@ -1372,6 +1376,8 @@ def compile_incremental(
     workdir = tempfile.mkdtemp(prefix="ghdl_work_", dir=repo_root)
 
     try:
+        if context is not None:
+            context.cache.pop("vhdl_binding_evidence", None)
         if context is not None and "vhdl_source_contract" in context.cache:
             return _compile_bound_vhdl(repo_root, top_entity, top_entity_file,
                                        ghdl_extra_flags, timeout, context,
