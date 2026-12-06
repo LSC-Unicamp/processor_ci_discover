@@ -1,7 +1,8 @@
 """Repository-authored VHDL library and source closure planning.
 
 Recognizes the common lib/<library>/dirs.txt and per-directory vhdlsyn.txt
-layout. Only literal files from those manifests can enter the result.
+layout. Manifest files take priority; uniquely referenced source files under
+the same library layout can complete an otherwise incomplete manifest.
 """
 
 from __future__ import annotations
