@@ -274,7 +274,12 @@ def compare(row: dict, result: dict | None, config: dict | None, report: dict | 
                      else "canonical_config" if isinstance(config_files, list) else None)
     source_match = discovered_files == native_files if isinstance(discovered_files, list) else None
     base_source_match = discovered_files == native_base_files if isinstance(discovered_files, list) else None
-    parameter_match = params == row.get("native_params") if config_available else None
+    # An absent selection and an empty selection both mean that no variant was
+    # requested.  Named RV-Bench selections remain distinct from defaults.
+    native_params = row.get("native_params")
+    parameter_match = ((params if params is not None else {}) ==
+                       (native_params if native_params is not None else {})
+                       if config_available else None)
     native_include_dirs = row.get("native_include_dirs") or []
     invocation_includes = selected_invocation.get("include_dirs") if isinstance(selected_invocation, dict) else None
     discovered_include_dirs = (invocation_includes if isinstance(invocation_includes, list)
@@ -288,13 +293,15 @@ def compare(row: dict, result: dict | None, config: dict | None, report: dict | 
     include_required_order_match = (not missing_include_dirs and
                                     [x for x in discovered_include_dirs if x in native_include_dirs] == native_include_dirs
                                     if isinstance(discovered_include_dirs, list) else None)
-    native_flags = (row.get("native_flags") or []) + (row.get("native_simulation_flags") or [])
+    # The selected invocation is Discover's RTL validation job. RV-Bench's
+    # RTL validator consumes extra_flags; simulation_extra_flags go to Wrapper
+    # and the separate defines field goes to synthesis. Neither later stage
+    # has a final job in this evaluation, so do not compare it to lint argv.
+    native_flags = row.get("native_flags") or []
     missing_required_flags = ([flag for flag in native_flags if flag not in actual_argv]
                               if isinstance(actual_argv, list) else None)
     required_flags_present = missing_required_flags == [] if missing_required_flags is not None else None
-    required_defines = list(row.get("native_defines") or [])
-    required_defines += [flag[2:] for flag in native_flags if isinstance(flag, str) and flag.startswith("-D")]
-    required_defines = list(dict.fromkeys(required_defines))
+    required_defines = list(dict.fromkeys(argv_defines(native_flags) or []))
     selected_defines = argv_defines(actual_argv)
     missing_required_defines = (list_difference(required_defines, selected_defines)
                                 if selected_defines is not None else None)
@@ -338,6 +345,9 @@ def compare(row: dict, result: dict | None, config: dict | None, report: dict | 
         "parameter_match": parameter_match,
         "native_sim_files": row.get("native_sim_files"),
         "native_defines": row.get("native_defines"),
+        "comparison_stage": "rtl_validation",
+        "uncompared_synthesis_defines": row.get("native_defines") or [],
+        "uncompared_wrapper_flags": row.get("native_simulation_flags") or [],
         "discovered_simulation_defines": defines,
         "selected_validation_defines": selected_defines,
         "required_defines": required_defines,

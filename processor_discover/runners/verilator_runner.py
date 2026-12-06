@@ -668,6 +668,32 @@ def _parse_missing_defines(log_text: str) -> List[str]:
     return list(missing)
 
 
+def _source_parameter_macro_default(
+    repo_root: str, top_file: str, top_module: str, macro_name: str,
+) -> str | None:
+    """Find one literal top parameter default for an undefined same-name macro.
+
+    This is a narrow source-backed recovery for RTL which passes a top
+    parameter through a preprocessor macro.  Unknown and conflicting defaults
+    remain unresolved, as do values outside a simple decimal integer form.
+    """
+    from ..core.phase7_sv_parameters import extract_sv_parameters
+
+    root = Path(repo_root).resolve()
+    source = root / top_file
+    if source.is_symlink() or not source.is_file() or source.stat().st_size > 1024 * 1024:
+        return None
+    if not source.resolve().is_relative_to(root):
+        return None
+    declarations = extract_sv_parameters([top_file], repo_root=repo_root).declarations
+    matches = [item for item in declarations
+               if item.module_name == top_module and item.name == macro_name]
+    if len(matches) != 1 or matches[0].disposition != "known":
+        return None
+    value = matches[0].default
+    return value if isinstance(value, str) and re.fullmatch(r"[0-9]{1,10}", value) else None
+
+
 def _find_header_with_define(
     repo_root: str, define_name: str, module_graph: Dict[str, Dict],
     preferred_file: str | None = None,
@@ -3017,9 +3043,24 @@ def compile_incremental(
                                 f"[INCREMENTAL] + Adding include dir: {header_dir} (for define '`{define_name}')"
                             )
             else:
-                print_yellow(
-                    f"[INCREMENTAL] ! Cannot find header file defining: `{define_name}"
-                )
+                # A same-name, literal parameter default in this exact top
+                # file can supply a missing preprocessor value.  The normal
+                # strict define mode still requires explicit caller evidence.
+                value = (None if context and context.cache.get("define_mode") == "strict"
+                         else _source_parameter_macro_default(
+                             repo_root, top_module_file, top_module, define_name))
+                if value is not None:
+                    if extra_flags is None:
+                        extra_flags = []
+                    token = f"-D{define_name}={value}"
+                    if token not in extra_flags:
+                        extra_flags.append(token)
+                        added_something = True
+                        print_green(f"[INCREMENTAL] + Source-backed macro default: {token}")
+                else:
+                    print_yellow(
+                        f"[INCREMENTAL] ! Cannot find header or literal top parameter for: `{define_name}"
+                    )
 
         # Add files for missing packages
         # Strategy: First add all unique packages (single file), then test duplicates with better context

@@ -6,6 +6,7 @@ from processor_discover.core.api import RunContext
 from processor_discover.runners.verilator_runner import (
     _detect_language_for_files,
     _find_global_typedef_source,
+    _source_parameter_macro_default,
     compile_incremental,
 )
 
@@ -24,6 +25,22 @@ def _lint(root: Path, top_file: str, *, includes=(), flags=None, iterations=7):
         max_iterations=iterations, timeout=15, context=context,
     )
     return rc, log, files, cmd, selected_flags
+
+
+def test_undefined_macro_recovers_literal_same_name_top_parameter(tmp_path: Path) -> None:
+    _put(tmp_path, "rtl/top.v", "module top #(parameter WIDTH = 8)(output [WIDTH-1:0] y); "
+         "assign y = `WIDTH; endmodule\n")
+    rc, _log, files, cmd, flags = _lint(tmp_path, "rtl/top.v")
+    assert rc == 0
+    assert files == ["rtl/top.v"]
+    assert "-DWIDTH=8" in cmd and "-DWIDTH=8" in flags
+
+
+def test_macro_default_requires_unambiguous_literal_top_declaration(tmp_path: Path) -> None:
+    _put(tmp_path, "rtl/top.v", "module other #(parameter WIDTH = 8)(); endmodule\n"
+         "module top #(parameter WIDTH = UNKNOWN)(); endmodule\n")
+    assert _source_parameter_macro_default(str(tmp_path), "rtl/top.v", "top", "WIDTH") is None
+    assert _source_parameter_macro_default(str(tmp_path), "rtl/top.v", "other", "WIDTH") == "8"
 
 
 def test_selected_variant_include_directory_precedes_sibling(tmp_path: Path) -> None:

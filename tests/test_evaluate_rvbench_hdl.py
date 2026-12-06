@@ -155,8 +155,9 @@ def test_nerv_language_revision_mismatch_and_known_alias():
 
 def test_extra_includes_order_flags_and_defines_are_explicit():
     row = {"native_top": "cpu", "native_files": ["cpu.sv"],
-           "native_include_dirs": ["inc_a", "inc_b"], "native_defines": ["MODE=1"],
-           "native_flags": ["-Wno-PROCASSWIRE"], "native_params": None}
+           "native_include_dirs": ["inc_a", "inc_b"], "native_defines": ["SYNTH_ONLY"],
+           "native_flags": ["-Wno-PROCASSWIRE", "-DMODE=1"],
+           "native_simulation_flags": ["-DSIM_ONLY"], "native_params": None}
     report = {"candidates": [{"candidate_id": "c1", "top_module": "cpu",
                "invocations": [{"outcome": "success", "source_files": ["cpu.sv"],
                                 "include_dirs": ["inc_b", "inc_a", "inc_extra"],
@@ -167,10 +168,32 @@ def test_extra_includes_order_flags_and_defines_are_explicit():
     assert match["extra_include_dirs"] == ["inc_extra"]
     assert match["include_required_order_match"] is False
     assert match["include_match"] is False
-    assert match["missing_required_flags"] == ["-Wno-PROCASSWIRE"]
+    assert match["missing_required_flags"] == ["-Wno-PROCASSWIRE", "-DMODE=1"]
     assert match["missing_required_defines"] == ["MODE=1"]
     assert match["extra_defines"] == ["MODE=10", "EXTRA"]
+    assert match["uncompared_synthesis_defines"] == ["SYNTH_ONLY"]
+    assert match["uncompared_wrapper_flags"] == ["-DSIM_ONLY"]
+    assert match["comparison_stage"] == "rtl_validation"
     assert match["strict_reference_match"] is False
+
+
+def test_stage_only_inputs_are_not_rtl_lint_mismatches():
+    row = {"native_top": "cpu", "native_files": ["cpu.sv"],
+           "native_include_dirs": [], "native_defines": ["SYNTH=1"],
+           "native_flags": [], "native_simulation_flags": ["-DSIM=1"],
+           "native_params": {}}
+    result = {"selected_candidate_id": "c1", "validation_level": "lint"}
+    report = {"candidates": [{"candidate_id": "c1", "top_module": "cpu",
+               "invocations": [{"outcome": "success", "source_files": ["cpu.sv"],
+                                "include_dirs": [], "argv": ["verilator", "cpu.sv"]}]}]}
+    config = {"elaboration": {"top": "cpu"}, "source_sets": {"files": ["cpu.sv"]}}
+    match = evaluation.compare(row, result, config, report, "validated")
+    assert match["parameter_match"] is True  # {} and omitted mean no selection
+    assert match["required_flags_present"] is True
+    assert match["required_defines_present"] is True
+    assert match["strict_reference_match"] is True
+    assert match["uncompared_synthesis_defines"] == ["SYNTH=1"]
+    assert match["uncompared_wrapper_flags"] == ["-DSIM=1"]
 
 
 def test_comparison_metrics_keep_unknown_evidence_visible():

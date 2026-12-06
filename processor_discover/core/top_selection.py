@@ -2,6 +2,7 @@
 
 import os
 import re
+from pathlib import Path
 from typing import List
 
 from .graph import find_module_instances
@@ -139,10 +140,41 @@ def _board_deployment_path(path: str) -> bool:
     } for index in range(len(parts) - 1))
 
 
-def _candidate_source_priority(path: str, repo_name: str | None = None) -> tuple:
+def _readme_source_roots(repo_root: str) -> tuple[str, ...]:
+    """Return existing source trees linked by the repository's root README.
+
+    These are weak, authored ranking clues for same-name declarations.  They
+    never select a source by themselves or supply build inputs.
+    """
+    root = Path(repo_root).resolve()
+    roots = []
+    for name in ("README.md", "README.rst", "README"):
+        readme = root / name
+        if not readme.is_file() or readme.is_symlink() or readme.stat().st_size > 256 * 1024:
+            continue
+        text = readme.read_text(encoding="utf-8", errors="ignore")
+        for match in re.finditer(r"https?://[^)\s]+/tree/[^/\s)]+/([^\s)#?]+)", text):
+            relative = match.group(1).strip("/")
+            if not relative or any(part in {".", ".."} for part in Path(relative).parts):
+                continue
+            source = root / relative
+            if source.is_dir() and not source.is_symlink() and source.resolve().is_relative_to(root):
+                path = source.resolve().as_posix()
+                if path not in roots:
+                    roots.append(path)
+        break
+    return tuple(roots)
+
+
+def _candidate_source_priority(
+    path: str, repo_name: str | None = None, preferred_source_roots: tuple[str, ...] = (),
+) -> tuple:
     normalized = str(path).replace("\\", "/")
     parts = {part.lower() for part in normalized.split("/")[:-1]}
     historical = {"attic", "archive", "archived", "obsolete", "tutorial", "tutorials", "testdrive"}
+    readme_rank = next((index for index, root in enumerate(preferred_source_roots)
+                        if normalized.startswith(root.rstrip("/") + "/")),
+                       len(preferred_source_roots))
     variant = re.split(r"[-_]", (repo_name or "").lower(), maxsplit=1)
     variant_token = variant[1] if len(variant) == 2 else ""
     variant_match = (len(variant_token) >= 4
@@ -156,7 +188,7 @@ def _candidate_source_priority(path: str, repo_name: str | None = None) -> tuple
             for part in normalized.split("/")
             if (match := re.fullmatch(r"lab(\d+)(?:-(\d+))?(?:[-_].*)?", part, re.I))]
     lab_major, lab_minor = max(labs, default=(0, 0))
-    return (len(parts & historical), 0 if variant_match else 1,
+    return (len(parts & historical), readme_rank, 0 if variant_match else 1,
             int("gl" in parts and "rtl" not in parts),
             -lab_major, -lab_minor, normalized)
 
@@ -505,7 +537,8 @@ def _find_cpu_core_in_soc(top_module: str, module_graph: dict, modules: list) ->
 
 
 def rank_top_candidates(
-    module_graph, module_graph_inverse, repo_name=None, modules=None, ranking_records=None
+    module_graph, module_graph_inverse, repo_name=None, modules=None, ranking_records=None,
+    preferred_source_roots=(),
 ):
     """
     Rank module candidates to identify the best top module.
@@ -527,7 +560,7 @@ def rank_top_candidates(
              | {name for name, _ in (modules or [])})
     sorted_declarations = sorted(
         enumerate(modules or []),
-        key=lambda item: (*_candidate_source_priority(item[1][1], repo_name), item[0]),
+        key=lambda item: (*_candidate_source_priority(item[1][1], repo_name, preferred_source_roots), item[0]),
     )
     declaration_order = [(order, declaration) for order, (_, declaration) in enumerate(sorted_declarations)]
     has_non_board_source = any(not _board_deployment_path(path)

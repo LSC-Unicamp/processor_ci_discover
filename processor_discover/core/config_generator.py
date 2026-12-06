@@ -84,6 +84,7 @@ from .top_selection import (
     _find_cpu_core_in_soc,
     _is_fpga_path,
     _candidate_source_priority,
+    _readme_source_roots,
     _is_functional_unit_name,
     _is_interface_module_name,
     _is_micro_stage_name,
@@ -2098,10 +2099,11 @@ def interactive_simulate_and_minimize(
             f"[FILTER] Excluded Verification/UnitTest files -> non-tb:{dropped_cf} tb:{dropped_tb}"
         )
     # Rank candidates using existing heuristics
+    preferred_source_roots = _readme_source_roots(repo_root)
     ranking_records = []
     candidates, cpu_core_matches = rank_top_candidates(
         module_graph, module_graph_inverse, repo_name=repo_name, modules=modules,
-        ranking_records=ranking_records,
+        ranking_records=ranking_records, preferred_source_roots=preferred_source_roots,
     )
     if context is not None:
         context.cache["ranking"] = ranking_records
@@ -2133,7 +2135,7 @@ def interactive_simulate_and_minimize(
     _seen_pairs: set[tuple[str, str]] = set()
     for _name in candidates:
         for _file in sorted(set(module_to_file.get(_name, [])),
-                            key=lambda path: _candidate_source_priority(path, repo_name)):
+                            key=lambda path: _candidate_source_priority(path, repo_name, preferred_source_roots)):
             relative_file = os.path.relpath(_file, repo_root) if os.path.isabs(_file) else _file
             _pair = (_name, relative_file)
             if _pair not in _seen_pairs:

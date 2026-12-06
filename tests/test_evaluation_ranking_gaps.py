@@ -2,6 +2,7 @@
 
 from processor_discover.core.top_selection import (
     _candidate_source_priority,
+    _readme_source_roots,
     rank_top_candidates,
 )
 
@@ -32,6 +33,28 @@ def test_latest_numbered_lab_source_is_first_same_name_variant():
     ordered = sorted(paths, key=_candidate_source_priority)
     assert ordered[0] == "Lab4/lab4-2-Srccode/Core.v"
     assert ordered[-1] == "Lab2/SourceCode/Core.v"
+
+
+def test_root_readme_link_prioritizes_authored_same_name_source(tmp_path):
+    preferred = tmp_path / "rtl" / "linux"
+    alternative = tmp_path / "rtl" / "mcycle"
+    preferred.mkdir(parents=True)
+    alternative.mkdir(parents=True)
+    (tmp_path / "README.md").write_text(
+        "[Linux core](https://example.org/project/tree/main/rtl/linux)\n")
+    linux_file = preferred / "CpuCore.v"
+    other_file = alternative / "CpuCore.v"
+    for file in (linux_file, other_file):
+        file.write_text("module CpuCore(input clk); endmodule\n")
+    roots = _readme_source_roots(str(tmp_path))
+    assert roots == (preferred.as_posix(),)
+    assert sorted([str(other_file), str(linux_file)],
+                  key=lambda path: _candidate_source_priority(path, "project", roots))[0] == str(linux_file)
+    records = []
+    rank_top_candidates({"CpuCore": []}, {"CpuCore": []}, repo_name="project",
+                        modules=[("CpuCore", str(other_file)), ("CpuCore", str(linux_file))],
+                        ranking_records=records, preferred_source_roots=roots)
+    assert records[0]["top_file"] == str(linux_file)
 
 
 def test_board_shell_remains_available_when_it_is_the_only_top(tmp_path):
