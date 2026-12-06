@@ -1292,6 +1292,46 @@ def _compile_bound_vhdl(repo_root, top_entity, top_entity_file, flags, timeout,
     return rc, log + output, files, [], last_cmd
 
 
+def _compile_manifest_libraries(repo_root, top_entity, flags, timeout,
+                                context, invocations, workdir, plan):
+    """Compile a source-owned VHDL closure in its declared libraries."""
+    files = list(plan.files)
+    context.cache["vhdl_binding_evidence"] = {
+        "files": files, "libraries": dict(plan.libraries),
+        "top_library": plan.top_library,
+        "source_origin": "repository_vhdl_manifests",
+    }
+    log = ""
+    last_cmd = []
+    for path in files:
+        cmd = _build_ghdl_cmd([path], top_entity, workdir, flags,
+                              plan.libraries[path], repo_root)
+        cmd[2] = "--std=93c"
+        cmd.insert(4, f"-P{workdir}")
+        last_cmd = cmd
+        limit = context.command_timeout(timeout)
+        if limit <= 0:
+            return 1, log + "\n[TIMEOUT] Run deadline exhausted", files, [], last_cmd
+        rc, output = _run(cmd, repo_root, limit, invocations=invocations,
+                          source_files=[path])
+        log += output
+        if context.note_invocation(invocations[-1], run_budget_limited=context.deadline is not None and limit < timeout) or rc:
+            return rc or 1, log, files, [], last_cmd
+    cmd = _build_elab_cmd(top_entity, workdir, flags, plan.top_library,
+                          files, repo_root)
+    cmd[2] = "--std=93c"
+    cmd.insert(4, f"-P{workdir}")
+    cmd = _selected_generic_cmd(cmd, top_entity, context)
+    last_cmd = cmd
+    limit = context.command_timeout(timeout)
+    if limit <= 0:
+        return 1, log + "\n[TIMEOUT] Run deadline exhausted", files, [], last_cmd
+    rc, output = _run(cmd, repo_root, limit, invocations=invocations,
+                      source_files=files)
+    context.note_invocation(invocations[-1], run_budget_limited=context.deadline is not None and limit < timeout)
+    return rc, log + output, files, [], last_cmd
+
+
 def compile_incremental(
     repo_root: str,
     repo_name: str,
@@ -1336,6 +1376,15 @@ def compile_incremental(
             return _compile_bound_vhdl(repo_root, top_entity, top_entity_file,
                                        ghdl_extra_flags, timeout, context,
                                        invocations if invocations is not None else [], workdir)
+        if context is not None and not context.dependency_target:
+            from ..core.vhdl_library_plan import plan_vhdl_libraries
+            library_plan = plan_vhdl_libraries(repo_root, top_entity_file)
+            if library_plan is not None:
+                return _compile_manifest_libraries(
+                    repo_root, top_entity, ghdl_extra_flags, timeout, context,
+                    invocations if invocations is not None else [], workdir,
+                    library_plan,
+                )
         # --- source-plan integration (D3-D) --------------------------------
         source_plan: Dict[str, object] | None = None
         if context is not None:
