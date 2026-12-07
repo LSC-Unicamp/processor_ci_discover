@@ -483,6 +483,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--define", action="append", default=[], metavar="NAME[=VALUE]",
         help="Explicit preprocessor define for strict mode; repeat to preserve order",
     )
+    parser.add_argument(
+        "--generator-tools", metavar="FILE", default=None,
+        help="Opt-in JSON with digest-pinned offline Scala generator tools",
+    )
+    parser.add_argument(
+        "--generator-make-var", action="append", default=[], metavar="NAME=VALUE",
+        help="Explicit source Makefile variant selection for Scala generation",
+    )
 
     return parser
 
@@ -583,6 +591,18 @@ def main(argv: list[str] | None = None) -> int | None:
         )
         from processor_discover.core.api import RunContext
 
+        generator_tools = json.loads(Path(args.generator_tools).read_text()) if args.generator_tools else None
+        make_vars = {}
+        for item in args.generator_make_var:
+            if "=" not in item:
+                raise ValueError("generator Make variable must be NAME=VALUE")
+            name, value = item.split("=", 1)
+            if (not re.fullmatch(r"[A-Z][A-Z0-9_]*", name)
+                    or not re.fullmatch(r"[A-Za-z0-9_./-]+", value)
+                    or name in make_vars):
+                raise ValueError("invalid or duplicate generator Make variable")
+            make_vars[name] = value
+
         run_context: RunContext | None = None
         if args.output_mode != "legacy" or selection is not None:
             run_context = RunContext(
@@ -609,6 +629,8 @@ def main(argv: list[str] | None = None) -> int | None:
                     run_timeout=args.run_timeout,
                     define_mode=args.define_mode,
                     explicit_defines=args.define,
+                    generator_tools=generator_tools,
+                    generator_make_vars=make_vars,
                     **({"selected_values": selection["selected_values"],
                         "selection_family": selection["family"],
                         "selection_catalog": selection["catalog"]} if selection else {}),
@@ -628,6 +650,8 @@ def main(argv: list[str] | None = None) -> int | None:
                 run_timeout=args.run_timeout,
                 define_mode=args.define_mode,
                 explicit_defines=args.define,
+                generator_tools=generator_tools,
+                generator_make_vars=make_vars,
                 **({"selected_values": selection["selected_values"],
                     "selection_family": selection["family"],
                     "selection_catalog": selection["catalog"]} if selection else {}),

@@ -1520,15 +1520,26 @@ def find_build_file(
     """
     # First check for Mill (build.sc)
     mill_files = glob.glob(f"{directory}/**/build.sc", recursive=True)
+    mill_files += glob.glob(f"{directory}/**/build.mill", recursive=True)
 
     # Then check for SBT (build.sbt)
     sbt_files = glob.glob(f"{directory}/**/build.sbt", recursive=True)
 
     # Prefer root-level build files
     root_mill = os.path.join(directory, "build.sc")
+    root_mill_new = os.path.join(directory, "build.mill")
     root_sbt = os.path.join(directory, "build.sbt")
 
-    # Strategy 1: Check for Mill first (simpler, newer)
+    # A source-owned version pin resolves an otherwise ambiguous dual-build
+    # checkout. An unpinned build.sc is not evidence to override pinned SBT.
+    if (os.path.isfile(root_sbt) and os.path.isfile(root_mill)
+            and os.path.isfile(os.path.join(directory, "project", "build.properties"))
+            and not os.path.isfile(os.path.join(directory, ".mill-version"))):
+        return (root_sbt, "sbt")
+
+    # Strategy 1: Check for Mill first when it is the sole or pinned build.
+    if os.path.exists(root_mill_new):
+        return (root_mill_new, "mill")
     if os.path.exists(root_mill):
         print(f"[INFO] Found Mill build file: {root_mill}")
         return (root_mill, "mill")
@@ -1701,6 +1712,10 @@ def emit_verilog(
     repo_root: str | None = None,
     context=None,
     execution_runner=None,
+    make_vars: dict[str, str] | None = None,
+    mill_interactive: bool = False,
+    selected_top: str | None = None,
+    pinned_tools: bool = False,
 ) -> Tuple[bool, str, str]:
     """Run SBT or Mill to emit Verilog from the main App.
 
@@ -1720,7 +1735,9 @@ def emit_verilog(
     import time
 
     # Use override if provided, otherwise extract from file
-    if main_class_override:
+    if build_tool == "make":
+        main_class = "verilog"
+    elif main_class_override:
         main_class = main_class_override
     else:
         # Extract the main class name from the App file
@@ -1749,37 +1766,48 @@ def emit_verilog(
         return False, "", ""
 
     # Construct the appropriate command for the build tool
-    if build_tool == "mill":
+    if build_tool == "make":
+        command_name = "make"
+        argv = ["verilog", *(f"{name}={value}" for name, value in (make_vars or {}).items())]
+    elif build_tool == "mill":
         # Mill command: mill <module>.runMain package.ClassName
         # Try to detect the module name from build.sc
         mill_module = "design"  # Default
 
         # Try to find build.sc and parse module name
-        build_sc = os.path.join(directory, "build.sc")
-        if os.path.exists(build_sc):
+        build_sc = next((os.path.join(directory, name) for name in ("build.sc", "build.mill")
+                         if os.path.isfile(os.path.join(directory, name))), None)
+        if build_sc and os.path.isfile(build_sc):
             try:
                 with open(build_sc, "r", encoding="utf-8") as f:
                     content = f.read()
 
                 # Find all modules that extend appropriate base classes
-                module_matches = re.findall(
-                    r"object\s+(\w+)\s+extends\s+(?:\w+(?:Module|NS))", content
-                )
+                module_matches = re.findall(r"object\s+(\w+)\s+extends\s+\w+", content)
                 if module_matches:
-                    # Prefer the last module (usually the main one that depends on others)
-                    # or look for 'generator', 'design', 'main' as common names
-                    for preferred in ["generator", "design", "main"]:
-                        if preferred in module_matches:
-                            mill_module = preferred
-                            break
+                    # A project source directory matching a declared Mill object
+                    # is stronger evidence than a generic 'design' name.
+                    source_parts = Path(main_app).relative_to(directory).parts if Path(main_app).is_relative_to(directory) else ()
+                    matching_parts = [part for part in source_parts if part in module_matches]
+                    if matching_parts:
+                        mill_module = matching_parts[0]
                     else:
-                        mill_module = module_matches[-1]  # Take the last one
+                        # Prefer common generator module names when no source
+                        # directory identifies the Mill module.
+                        for preferred in ["generator", "design", "main"]:
+                            if preferred in module_matches:
+                                mill_module = preferred
+                                break
+                        else:
+                            mill_module = module_matches[-1]
                     print(f"[INFO] Detected Mill module: {mill_module}")
             except Exception as e:
                 print(f"[WARNING] Could not parse build.sc: {e}")
 
         command_name = "mill"
-        argv = [f"{mill_module}.runMain", main_class]
+        argv = (["-i"] if mill_interactive else []) + [f"{mill_module}.runMain", main_class]
+        if "emitSystemVerilogFile" in Path(main_app).read_text(encoding="utf-8", errors="replace"):
+            argv += ["--target-dir", "generated", "--split-verilog"]
         print(f"[INFO] Running Mill to generate Verilog (main class: {main_class})...")
     else:
         # SBT command: sbt "runMain package.ClassName"
@@ -1787,7 +1815,7 @@ def emit_verilog(
         argv = [f"runMain {main_class}"]
         # A coordinator-pinned JDK is an effective build input. Keep it in
         # the inner argv so the saved command replays with the same runtime.
-        java_home = os.environ.get("DISCOVER_CHISEL_JAVA_HOME")
+        java_home = None if pinned_tools else os.environ.get("DISCOVER_CHISEL_JAVA_HOME")
         if java_home:
             argv = ["-java-home", java_home, *argv]
         print(f"[INFO] Running SBT to generate Verilog (main class: {main_class})...")
@@ -1809,7 +1837,9 @@ def emit_verilog(
     main_app_path = main_app if os.path.isabs(main_app) else os.path.join(directory, main_app)
     input_rel = os.path.relpath(main_app_path, repo_root or directory).replace(os.sep, "/")
     input_files = [input_rel]
-    build_inputs = [Path(directory) / ("build.sc" if build_tool == "mill" else "build.sbt")]
+    build_inputs = [Path(directory) / ("Makefile" if build_tool == "make" else
+                                       ("build.mill" if (Path(directory) / "build.mill").is_file() else "build.sc")
+                                       if build_tool == "mill" else "build.sbt")]
     if build_tool == "sbt":
         build_inputs.append(Path(directory) / "project" / "build.properties")
     for build_input in build_inputs:
@@ -1831,12 +1861,13 @@ def emit_verilog(
     if execution_runner is not None:
         try:
             result = execution_runner(full_argv, directory, effective_timeout)
+            effective_argv = getattr(result, "effective_argv", full_argv)
             log_output = result.output.decode("utf-8", errors="replace")
             outcome = result.outcome if result.sandbox_started or result.outcome == "unavailable" else "blocked"
             if context is not None and outcome in {"timeout", "output_limit"}:
                 context.stop_reason = "run_timeout" if run_budget_limited and outcome == "timeout" else outcome
             if invocation_evidence is not None:
-                _record(invocation_evidence, command_name, full_argv, directory,
+                _record(invocation_evidence, command_name, effective_argv, directory,
                         log_output, result.exit_code, outcome,
                         "generation command completed" if outcome == "success" else f"{command_name} {outcome}", input_files)
                 invocation_evidence[-1].update(
@@ -1854,8 +1885,42 @@ def emit_verilog(
                 return False, "", log_output
             locations = [directory] + [os.path.join(directory, name) for name in
                                        ("rtl", "generated", "build", "verilog", "target")]
-            candidates = [path for location in locations for path in glob.glob(os.path.join(location, "*.v"))]
+            if hasattr(result, "generated_paths"):
+                candidates = list(result.generated_paths)
+            else:
+                candidates = [path for location in locations for suffix in ("*.v", "*.sv")
+                              for path in glob.glob(os.path.join(location, "**", suffix), recursive=True)
+                              if os.path.isfile(path) and not os.path.islink(path)]
+            candidates = list(dict.fromkeys(candidates))
             candidates.sort(key=lambda path: os.path.relpath(path, repo_root or directory))
+            if selected_top:
+                from ..core.file_manager import analyze_file_dependencies
+                declarations: dict[str, str] = {}
+                ambiguous = False
+                for candidate in candidates:
+                    for name in re.findall(r"(?m)^\s*module\s+(\w+)",
+                                           Path(candidate).read_text(encoding="utf-8", errors="replace")):
+                        if name in declarations and declarations[name] != candidate:
+                            ambiguous = True
+                        declarations[name] = candidate
+                if not ambiguous and selected_top in declarations:
+                    needed: set[str] = set()
+                    pending = [selected_top]
+                    while pending:
+                        name = pending.pop()
+                        if name in needed:
+                            continue
+                        needed.add(name)
+                        selected_file = declarations.get(name)
+                        if selected_file:
+                            pending.extend(sorted(analyze_file_dependencies(selected_file) - needed))
+                    selected = {declarations[name] for name in needed if name in declarations}
+                    if selected and selected != set(candidates):
+                        if invocation_evidence is not None and invocation_evidence:
+                            invocation_evidence[-1]["all_generated_files"] = [
+                                os.path.relpath(path, repo_root or directory).replace(os.sep, "/")
+                                for path in candidates]
+                        candidates = [path for path in candidates if path in selected]
             if candidates and invocation_evidence is not None and invocation_evidence:
                 invocation_evidence[-1]["generated_files"] = [
                     os.path.relpath(path, repo_root or directory).replace(os.sep, "/")
@@ -1966,6 +2031,9 @@ def process_chisel_project(
     context=None,
     execution_runner=None,
     reviewed_sbt_recipe=None,
+    make_vars: dict[str, str] | None = None,
+    pinned_tools: bool = False,
+    top_module_override: str | None = None,
 ) -> Dict:
     """Process a Chisel/SpinalHDL project end-to-end.
 
@@ -2005,10 +2073,29 @@ def process_chisel_project(
         print("[ERROR] Could not identify top module")
         return None
 
+    if top_module_override is not None:
+        if top_module_override in {name for name, _ in modules}:
+            top_module = top_module_override
+
     print(f"[INFO] Top module: {top_module}")
 
     # Step 5: Configure build file (build.sbt or build.sc) - passing modules to find correct build file
-    build_file, build_tool = configure_build_file(directory, top_module, modules)
+    makefile = Path(directory) / "Makefile"
+    if ((Path(directory) / "build.mill").is_file() and makefile.is_file()
+            and re.search(r"(?m)^verilog\s*:", makefile.read_text(errors="replace"))):
+        build_file, build_tool = str(makefile), "make"
+    else:
+        build_file, build_tool = configure_build_file(directory, top_module, modules)
+    if make_vars:
+        if build_tool != "make":
+            raise ValueError("generator Make variables require an authored Make verilog target")
+        make_text = makefile.read_text(encoding="utf-8", errors="replace")
+        for name, value in make_vars.items():
+            if (not isinstance(name, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]*", name)
+                    or not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_./-]+", value)
+                    or (not re.search(rf"(?m)^\s*{re.escape(name)}\s*(?:[?:+]?=)", make_text)
+                        and f"$({name})" not in make_text)):
+                raise ValueError("generator Make variable is not safely declared by source")
     if reviewed_sbt_recipe is not None:
         import hashlib
         sbt_file = Path(directory) / "build.sbt"
@@ -2032,7 +2119,9 @@ def process_chisel_project(
     print(f"[INFO] Build tool: {build_tool}")
 
     # Step 7: Try to find existing main Apps (get ALL candidates)
-    app_candidates = find_all_main_apps(directory, top_module, hdl_type, repo_name)
+    app_candidates = ([(0, str(makefile), "verilog", "verilog", top_module)]
+                      if build_tool == "make" else
+                      find_all_main_apps(directory, top_module, hdl_type, repo_name))
     if reviewed_sbt_recipe is not None:
         app_candidates = [candidate for candidate in app_candidates
                           if candidate[2] == reviewed_sbt_recipe["main_class"]]
@@ -2070,6 +2159,10 @@ def process_chisel_project(
                 repo_root=directory,
                 context=context,
                 execution_runner=execution_runner,
+                make_vars=make_vars,
+                mill_interactive=pinned_tools,
+                selected_top=top_module if build_tool == "make" else None,
+                pinned_tools=pinned_tools,
             )
 
             if success:
@@ -2103,6 +2196,8 @@ def process_chisel_project(
         if context is not None and context.stop_reason in {"run_timeout", "command_timeout"}:
             return None
         print(f"[INFO] Generating new main App for {top_module}")
+        if build_tool == "make":
+            return None  # an authored Make target failed; do not invent a Scala app
         main_app = generate_main_app(directory, top_module, modules, hdl_type)
         success, verilog_file, log = emit_verilog(
             build_directory, main_app, build_tool=build_tool,
@@ -2110,6 +2205,9 @@ def process_chisel_project(
             repo_root=directory,
             context=context,
             execution_runner=execution_runner,
+            mill_interactive=pinned_tools,
+            selected_top=top_module if build_tool == "make" else None,
+            pinned_tools=pinned_tools,
         )
 
         if not success:
@@ -2150,7 +2248,9 @@ def process_chisel_project(
     # Generate appropriate pre_script based on build tool
     pre_script = None
     if final_main_class:
-        if build_tool == "mill":
+        if build_tool == "make":
+            pre_script = "make verilog" + "".join(f" {k}={v}" for k, v in (make_vars or {}).items())
+        elif build_tool == "mill":
             # Detect mill module from build.sc
             mill_module = "design"
             build_sc = os.path.join(directory, "build.sc")

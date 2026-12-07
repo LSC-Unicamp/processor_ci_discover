@@ -2677,6 +2677,8 @@ def generate_processor_config(
     reviewed_chisel_sbt: dict | None = None,
     phase7_cache: dict | None = None,
     stage_define_values: dict[str, bool | int] | None = None,
+    generator_tools: dict | None = None,
+    generator_make_vars: dict[str, str] | None = None,
 ) -> dict:
     """
     Main function to generate a processor configuration.
@@ -2740,6 +2742,19 @@ def generate_processor_config(
         top_module_override = projection["top_module"]
     else:
         projection = None
+    if generator_tools is not None:
+        from .generator_tools import validate_generator_tools
+        generator_tools = validate_generator_tools(generator_tools)
+    if generator_make_vars:
+        if not isinstance(generator_make_vars, dict) or any(
+            not isinstance(name, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]*", name)
+            or not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_./-]+", value)
+            for name, value in generator_make_vars.items()
+        ):
+            raise ValueError("invalid generator Make variable selection")
+        pinned_firtool = (generator_tools or {}).get("executables", {}).get("firtool")
+        if "FIRTOOL" in generator_make_vars and pinned_firtool and generator_make_vars["FIRTOOL"] != pinned_firtool:
+            raise ValueError("generator FIRTOOL selection conflicts with pinned executable")
     if reviewed_chisel_sbt is not None:
         import subprocess
         if not local_repo or not core_name or not isinstance(reviewed_chisel_sbt, dict):
@@ -3398,23 +3413,46 @@ def generate_processor_config(
             protected_config = Path(config_path) if Path(config_path).is_dir() else Path(destination_path)
 
             def execute_chisel(argv, cwd, timeout):
-                if not shutil.which(argv[0], path="/usr/bin:/bin"):
+                selected = generator_tools["executables"] if generator_tools else {}
+                if argv[0] in selected:
+                    actual_argv = [selected[argv[0]], *argv[1:]]
+                    if argv[0] == "sbt":
+                        repositories = generator_tools["sbt_repositories"]
+                        if repositories is None:
+                            raise ValueError("pinned SBT requires offline repository config")
+                        actual_argv[1:1] = [f"-Dsbt.repository.config={repositories}",
+                                           "-Dsbt.override.build.repos=true"]
+                else:
+                    actual_argv = list(argv)
+                if not shutil.which(actual_argv[0], path="/usr/bin:/bin"):
                     return SimpleNamespace(
                         outcome="unavailable", exit_code=None, output=b"",
                         output_bytes_seen=0, elapsed_seconds=0.0,
-                        sandbox_started=False,
+                        sandbox_started=False, effective_argv=actual_argv,
                     )
+                if generator_tools:
+                    (stage / "machine-sbtopts").write_text("")
+                def _rtl_snapshot():
+                    return {path.relative_to(stage).as_posix(): (path.stat().st_size, path.stat().st_mtime_ns)
+                            for suffix in ("*.v", "*.sv") for path in stage.rglob(suffix)
+                            if path.is_file() and not path.is_symlink()}
                 for location in (Path(cwd), *(Path(cwd) / name for name in
                                                 ("rtl", "generated", "build", "verilog", "target"))):
                     if location.is_dir() and not location.is_symlink():
-                        for stale in location.glob("*.v"):
+                        for stale in (*location.glob("*.v"), *location.glob("*.sv")):
                             if not stale.is_symlink() and stale.is_file():
                                 stale.unlink()
+                before_rtl = _rtl_snapshot()
                 result = run_preparation_command(
-                    argv, repo_root=Path(destination_path), config_root=protected_config,
+                    actual_argv, repo_root=Path(destination_path), config_root=protected_config,
                     scratch_root=stage, work_dir=Path(cwd),
-                    timeout_seconds=max(float(timeout), 0.001), output_limit_bytes=1024 * 1024)
-                launched_recipes.append((list(argv), result.sandbox_started))
+                    timeout_seconds=max(float(timeout), 0.001), output_limit_bytes=1024 * 1024,
+                    bwrap_path="/usr/bin/bwrap" if generator_tools else None,
+                    generator_tools=generator_tools)
+                launched_recipes.append((list(actual_argv), result.sandbox_started))
+                after_rtl = _rtl_snapshot()
+                produced = sorted(str(stage / name) for name, stat_pair in after_rtl.items()
+                                  if before_rtl.get(name) != stat_pair)
                 partial: Dict[str, Any] = {}
                 if result.outcome != "success" and result.sandbox_started:
                     _capture_staged_artifacts(stage, Path(destination_path), partial, (".v", ".sv"))
@@ -3422,12 +3460,23 @@ def generate_processor_config(
                     outcome=result.outcome, exit_code=result.exit_code, output=result.output,
                     output_bytes_seen=result.output_bytes_seen, elapsed_seconds=result.elapsed_seconds,
                     sandbox_started=result.sandbox_started,
+                    effective_argv=actual_argv,
+                    generated_paths=produced,
                     artifact_digests=partial.get("artifact_digests", {}),
                 )
 
+            makefile = Path(stage) / "Makefile"
+            is_make_generator = ((Path(stage) / "build.mill").is_file() and makefile.is_file()
+                                 and bool(re.search(r"(?m)^verilog\s*:", makefile.read_text(errors="replace"))))
+            selected_make_vars = dict(generator_make_vars or {})
+            if is_make_generator and generator_tools and "firtool" in generator_tools["executables"]:
+                selected_make_vars["FIRTOOL"] = generator_tools["executables"]["firtool"]
             config = process_chisel_project(
                 str(stage), repo_name, invocation_evidence=invocation_evidence,
                 execution_runner=execute_chisel,
+                **({"pinned_tools": True} if generator_tools else {}),
+                **({"top_module_override": top_module_override} if top_module_override else {}),
+                **({"make_vars": selected_make_vars} if selected_make_vars else {}),
                 **({"reviewed_sbt_recipe": {key: reviewed_chisel_sbt[key] for key in
                     ("build_sbt_sha256", "build_properties_sha256", "main_class", "provenance")}}
                     if reviewed_chisel_sbt is not None else {}),
@@ -3627,6 +3676,12 @@ def generate_processor_config(
                 report.generated_lineage = lineage.to_dict() if lineage else None
                 report.stop_reason = run_context.stop_reason
                 _reviewed_sbt_report_provenance(report, reviewed_chisel_sbt, invocation_evidence)
+                if generator_tools:
+                    report.provenance["generator_tool_pins"] = dict(generator_tools["pins"])
+                    report.provenance["offline_maven_repository"] = generator_tools["maven_repository"]
+                    if generator_tools["sbt_repositories"]:
+                        report.provenance["sbt_repositories_sha256"] = hashlib.sha256(
+                            Path(generator_tools["sbt_repositories"]).read_bytes()).hexdigest()
                 _save_report_with_context(report, os.path.join(config_path, "discovery", repo_name), repo_name, run_context)
             except Exception as exc:
                 print(f"[ERROR] Failed to save discovery report: {exc}", file=sys.stderr)
@@ -3746,6 +3801,12 @@ def generate_processor_config(
             report.generated_lineage = lineage.to_dict() if lineage else None
             report.stop_reason = run_context.stop_reason
             _reviewed_sbt_report_provenance(report, reviewed_chisel_sbt, invocation_evidence)
+            if generator_tools:
+                report.provenance["generator_tool_pins"] = dict(generator_tools["pins"])
+                report.provenance["offline_maven_repository"] = generator_tools["maven_repository"]
+                if generator_tools["sbt_repositories"]:
+                    report.provenance["sbt_repositories_sha256"] = hashlib.sha256(
+                        Path(generator_tools["sbt_repositories"]).read_bytes()).hexdigest()
             _save_report_with_context(report, os.path.join(config_path, "discovery", repo_name), repo_name, run_context, canonical_config_path=config_file)
         except Exception:
             pass

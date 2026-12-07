@@ -130,12 +130,11 @@ def _parse_info_bytes(raw: bytes) -> int | None:
     return child_pid
 
 
-def _bound_child_resources(timeout_seconds: float) -> None:
+def _bound_child_resources(timeout_seconds: float, address_space_limit_bytes: int) -> None:
     """Apply finite CPU and virtual-memory limits before executing Bubblewrap."""
     cpu_seconds = max(1, math.ceil(timeout_seconds))
     resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds))
-    address_bytes = 4 * 1024 * 1024 * 1024
-    resource.setrlimit(resource.RLIMIT_AS, (address_bytes, address_bytes))
+    resource.setrlimit(resource.RLIMIT_AS, (address_space_limit_bytes, address_space_limit_bytes))
 
 
 # ---------------------------------------------------------------------------
@@ -152,6 +151,7 @@ def run_preparation_command(
     output_limit_bytes: int,
     bwrap_path: str | None = None,
     work_dir: Path | None = None,
+    generator_tools: dict | None = None,
 ) -> PreparationCommandResult:
     """Run an actual inner command inside the preparation Bubblewrap sandbox.
 
@@ -222,6 +222,7 @@ def run_preparation_command(
         outer_argv = build_preparation_sandbox_argv(
             inner_argv, repo_root, config_root, scratch_root,
             bwrap_path=bwrap_path, work_dir=work_dir,
+            generator_tools=generator_tools,
         )
     except IsolationUnavailable:
         return _make_blocked()
@@ -254,7 +255,8 @@ def run_preparation_command(
             outer_argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, pass_fds=(info_write_fd,),
             start_new_session=True, close_fds=True,
-            preexec_fn=lambda: _bound_child_resources(timeout_seconds),
+            preexec_fn=lambda: _bound_child_resources(
+                timeout_seconds, 12 * 1024**3 if generator_tools else 4 * 1024**3),
         )
     except (OSError, subprocess.SubprocessError):
         return _make_blocked(argv_tuple)

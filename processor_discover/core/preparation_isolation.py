@@ -240,6 +240,7 @@ def build_preparation_sandbox_argv(
     *,
     bwrap_path: str | None = None,
     work_dir: Path | None = None,
+    generator_tools: dict | None = None,
 ) -> list[str]:
     """Build an argv list that runs *argv* inside a Bubblewrap sandbox.
 
@@ -431,7 +432,26 @@ def build_preparation_sandbox_argv(
         "XDG_CACHE_HOME",
         str(scratch_resolved / "cache"),
     ]
-    if Path(argv[0]).name in {"sbt", "mill"}:
+    if generator_tools is not None:
+        # The trusted caller validated paths and digests before repository access.
+        tools = generator_tools["executables"]
+        tool_dirs = list(dict.fromkeys(str(Path(path).parent) for path in tools.values()))
+        path_index = result.index("PATH")
+        result[path_index + 1] = ":".join([*tool_dirs, "/usr/bin", "/bin"])
+        env = {
+            "JAVA_HOME": generator_tools["java_home"],
+            "COURSIER_REPOSITORIES": generator_tools["maven_repository"],
+            "LC_ALL": "C", "TZ": "UTC",
+            "SBT_OPTS": " ".join(f"-Dsbt.{key}={scratch_resolved / name}" for key, name in
+                                 (("boot.directory", "boot"), ("ivy.home", "ivy"),
+                                  ("global.base", "global"))),
+            "SBT_ETC_FILE": str(scratch_resolved / "machine-sbtopts"),
+        }
+        if "firtool" in tools:
+            env["CHISEL_FIRTOOL_PATH"] = str(Path(tools["firtool"]).parent)
+        for key, value in env.items():
+            result.extend(["--setenv", key, value])
+    if Path(argv[0]).name in {"sbt", "mill"} or (generator_tools and Path(argv[0]).name == "make"):
         result.extend([
             "--setenv", "COURSIER_CACHE", str(scratch_resolved / "cache" / "coursier" / "v1"),
             "--setenv", "JAVA_TOOL_OPTIONS",

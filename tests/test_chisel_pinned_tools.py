@@ -1,0 +1,104 @@
+"""Focused evidence for explicit offline Scala generator inputs."""
+
+import hashlib
+
+import pytest
+
+from processor_discover.core.generator_tools import validate_generator_tools
+from processor_discover.core.preparation_isolation import build_preparation_sandbox_argv
+from processor_discover.lang.chisel_manager import emit_verilog, find_build_file
+
+
+def _bundle(tmp_path):
+    home = tmp_path / "jdk"
+    (home / "bin").mkdir(parents=True)
+    java = home / "bin/java"
+    java.write_bytes(b"java")
+    mirror = tmp_path / "mirror"
+    mirror.mkdir()
+    return {"executables": {"java": {"path": str(java),
+                                      "sha256": hashlib.sha256(java.read_bytes()).hexdigest()}},
+            "java_home": str(home), "maven_repository": mirror.as_uri(),
+            "sbt_repositories": None}
+
+
+def test_pinned_tool_bundle_rejects_changed_executable(tmp_path):
+    bundle = _bundle(tmp_path)
+    assert validate_generator_tools(bundle)["executables"]["java"] == bundle["executables"]["java"]["path"]
+    (tmp_path / "jdk/bin/java").write_bytes(b"changed")
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        validate_generator_tools(bundle)
+
+
+def test_pinned_make_passes_java_and_offline_mirror_into_sandbox(tmp_path):
+    bundle = validate_generator_tools(_bundle(tmp_path))
+    repo, config, scratch = (tmp_path / name for name in ("repo", "config", "scratch"))
+    for path in (repo, config, scratch):
+        path.mkdir()
+    argv = build_preparation_sandbox_argv(["make", "verilog"], repo, config, scratch,
+                                          bwrap_path="/usr/bin/bwrap", generator_tools=bundle)
+    assert argv[argv.index("JAVA_HOME") + 1] == bundle["java_home"]
+    assert argv[argv.index("COURSIER_REPOSITORIES") + 1] == bundle["maven_repository"]
+    assert argv[argv.index("PATH") + 1].startswith(str(tmp_path / "jdk/bin"))
+    assert argv[argv.index("JAVA_TOOL_OPTIONS") + 1].startswith("-Duser.home=")
+
+
+def test_dual_build_uses_source_owned_version_pin(tmp_path):
+    (tmp_path / "build.sc").write_text("object design extends ScalaModule\n")
+    (tmp_path / "build.sbt").write_text('scalaVersion := "2.13.10"\n')
+    (tmp_path / "project").mkdir()
+    (tmp_path / "project/build.properties").write_text("sbt.version=1.6.0\n")
+    assert find_build_file(str(tmp_path))[1] == "sbt"
+    (tmp_path / ".mill-version").write_text("0.11.7\n")
+    assert find_build_file(str(tmp_path))[1] == "mill"
+
+
+def test_mill_source_module_and_chisel_emitter_arguments(tmp_path):
+    (tmp_path / "build.sc").write_text("object chiselv extends BaseProject {}\n")
+    app = tmp_path / "chiselv/src/CorpusCpuEmit.scala"
+    app.parent.mkdir(parents=True)
+    app.write_text("object CorpusCpuEmit { def main(args: Array[String]): Unit = "
+                   "ChiselStage.emitSystemVerilogFile(new Cpu, args) }\n")
+    seen = []
+
+    def runner(argv, cwd, timeout):
+        seen.append(argv)
+        from types import SimpleNamespace
+        (tmp_path / "generated").mkdir()
+        output = tmp_path / "generated/Cpu.sv"
+        output.write_text("module Cpu; endmodule\n")
+        return SimpleNamespace(outcome="success", exit_code=0, output=b"ok", output_bytes_seen=2,
+                               elapsed_seconds=0.1, sandbox_started=True,
+                               effective_argv=argv, generated_paths=[str(output)])
+
+    evidence = []
+    result = emit_verilog(str(tmp_path), str(app), main_class_override="chiselv.CorpusCpuEmit",
+                          build_tool="mill", repo_root=str(tmp_path), execution_runner=runner,
+                          invocation_evidence=evidence, mill_interactive=True)
+    assert result[0]
+    assert seen[0] == ["mill", "-i", "chiselv.runMain", "chiselv.CorpusCpuEmit",
+                       "--target-dir", "generated", "--split-verilog"]
+    assert evidence[0]["generated_files"] == ["generated/Cpu.sv"]
+
+
+def test_generated_sv_closure_selects_requested_core(tmp_path):
+    app = tmp_path / "Makefile"
+    app.write_text("verilog:\n\t@true\n")
+    evidence = []
+
+    def runner(argv, cwd, timeout):
+        from types import SimpleNamespace
+        generated = tmp_path / "build/rtl"
+        generated.mkdir(parents=True)
+        (generated / "Cpu.sv").write_text("module Cpu;\n  Unit u();\nendmodule\n")
+        (generated / "Unit.sv").write_text("module Unit; endmodule\n")
+        (generated / "Board.sv").write_text("module Board; Cpu c(); endmodule\n")
+        return SimpleNamespace(outcome="success", exit_code=0, output=b"ok", output_bytes_seen=2,
+                               elapsed_seconds=0.1, sandbox_started=True,
+                               generated_paths=[str(path) for path in generated.glob("*.sv")])
+
+    ok, _, _ = emit_verilog(str(tmp_path), str(app), build_tool="make", selected_top="Cpu",
+                            execution_runner=runner, invocation_evidence=evidence, repo_root=str(tmp_path))
+    assert ok
+    assert evidence[0]["generated_files"] == ["build/rtl/Cpu.sv", "build/rtl/Unit.sv"]
+    assert len(evidence[0]["all_generated_files"]) == 3
