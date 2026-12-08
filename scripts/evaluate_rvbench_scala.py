@@ -91,19 +91,65 @@ def cohort(bench: Path, requested: set[str] | None = None) -> list[dict]:
             "generator_recipe_sha256": hashlib.sha256(recipe.encode()).hexdigest()
                                        if isinstance(recipe, str) else None,
             "benchmark_patch_sha256": base.sha256(patch_path) if patch_path else None,
+            "benchmark_patch_path": str(patch_path) if patch_path else None,
         })
     if requested is not None and {row["key"] for row in rows} != requested:
         raise ValueError(f"requested keys are not Scala-source configurations: {sorted(requested - {r['key'] for r in rows})}")
     return rows
 
 
+def pinned_generator_tools(bench: Path, key: str) -> dict:
+    """Select host tools and the existing offline mirror, without a generator recipe."""
+    toolchain = bench / "toolchain"
+    maps = {name: json.loads((bench / "config/generators" / f"{name}.json").read_text())["configurations"]
+            for name in ("sbt", "mill", "firtool")}
+    selected = [(name, maps[name][key]) for name in ("sbt", "mill") if key in maps[name]]
+    if len(selected) != 1:
+        raise ValueError(f"{key}: no unique pinned host generator tool")
+    kind, entry = selected[0]
+    artifact_key = Path(entry["artifact_lock"]).stem
+    mirrors = list((bench / "work/_generator_artifacts" / artifact_key).glob("*/repo.maven.apache.org/maven2"))
+    if len(mirrors) != 1:
+        raise ValueError(f"{key}: no unique offline Maven mirror")
+    mirror = mirrors[0]
+    java_home = (toolchain / "jdk8" if key in {"mr1", "SiFive_Freedom_E310"}
+                 else toolchain / "jdk-17.0.20.1+1")
+    paths = {"java": java_home / "bin/java", "make": Path("/usr/bin/make")}
+    paths[kind] = (toolchain / "sbt-launcher/bin/sbt" if kind == "sbt"
+                   else toolchain / f"mill-{entry['version']}" / "mill")
+    if key in maps["firtool"]:
+        paths["firtool"] = toolchain / f"firtool-{maps['firtool'][key]['version']}" / "bin/firtool"
+    for name, path in paths.items():
+        if not path.is_file():
+            raise FileNotFoundError(f"{key}: pinned {name} unavailable: {path}")
+    repositories = mirror.parents[1] / "sbt.repositories"
+    return {"executables": {name: {"path": str(path.resolve()), "sha256": base.sha256(path)}
+                            for name, path in paths.items()},
+            "java_home": str(java_home.resolve()), "maven_repository": mirror.resolve().as_uri(),
+            "sbt_repositories": str(repositories.resolve()) if kind == "sbt" and repositories.is_file() else None}
+
+
 def run_one(row: dict, output: Path, discover: Path, timeout: float,
-            max_candidates: int, guided: bool) -> dict:
-    record = base.run_one(row, output, discover, timeout, max_candidates, guided)
+            max_candidates: int, guided: bool, prepared: bool = False) -> dict:
+    extra = []
+    patch = None
+    if prepared:
+        tools = row.get("pinned_generator_tools")
+        if tools is None:
+            return {"key": row["key"], "evaluation_outcome": "frontend_or_environment_limitation",
+                    "runs": {"autonomous": {"outcome": "tool_preflight_unavailable",
+                                            "error": row.get("tool_preflight_error")}}}
+        tool_file = output / "cases" / row["key"] / "generator-tools.json"
+        base.write_json(tool_file, tools)
+        extra = ["--generator-tools", str(tool_file)]
+        patch = Path(row["benchmark_patch_path"]) if row["benchmark_patch_path"] else None
+    record = base.run_one(row, output, discover, timeout, max_candidates, guided,
+                          extra_cli_args=extra, source_patch=patch)
     record["authored_scala_files"] = row["authored_scala_files"]
     record["missing_authored_scala_files"] = row["missing_authored_scala_files"]
     record["generator_recipe_sha256"] = row["generator_recipe_sha256"]
     record["benchmark_patch_sha256"] = row["benchmark_patch_sha256"]
+    record["source_preparation"] = "benchmark_patch_applied" if patch else "pristine_git_checkout"
     auto = record["runs"].get("autonomous", {})
     assessment = auto.get("assessment") or {}
     if auto.get("outcome") == "validated":
@@ -130,6 +176,8 @@ def main() -> int:
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--max-candidates", type=int, default=4)
     parser.add_argument("--guided", action="store_true")
+    parser.add_argument("--pinned-generator-tools", action="store_true",
+                        help="host-provision offline tools and apply declared benchmark patches")
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
     if args.timeout <= 0 or args.jobs < 1 or args.max_candidates < 1:
@@ -140,6 +188,12 @@ def main() -> int:
     requested = set(args.keys.split(",")) if args.keys else None
     rows = cohort(bench, requested)
     all_rows = cohort(bench)
+    if args.pinned_generator_tools:
+        for row in rows:
+            try:
+                row["pinned_generator_tools"] = pinned_generator_tools(bench, row["key"])
+            except (OSError, ValueError, KeyError) as exc:
+                row["tool_preflight_error"] = str(exc)
     identity = {
         "schema": SCHEMA,
         "bench_revision": base.git_revision(bench),
@@ -155,7 +209,10 @@ def main() -> int:
         "timeout": args.timeout, "jobs": args.jobs,
         "max_candidates": args.max_candidates, "guided": args.guided,
         "mcp_assistance": "disabled", "agent_fallback": "disabled",
-        "source_preparation": "pristine_git_checkout",
+        "source_preparation": "declared_benchmark_patch_if_any" if args.pinned_generator_tools else "pristine_git_checkout",
+        "pinned_generator_tools": args.pinned_generator_tools,
+        "generator_tool_inputs": {row["key"]: row.get("pinned_generator_tools", row.get("tool_preflight_error"))
+                                  for row in rows} if args.pinned_generator_tools else {},
     }
     manifest_path, snapshot = output / "manifest.json", output / "discover_snapshot"
     if args.resume:
@@ -176,7 +233,7 @@ def main() -> int:
     pending = [row for row in rows if row["key"] not in manifest["cases"]]
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         futures = {pool.submit(run_one, row, output, snapshot, args.timeout,
-                               args.max_candidates, args.guided): row["key"] for row in pending}
+                               args.max_candidates, args.guided, args.pinned_generator_tools): row["key"] for row in pending}
         for future in as_completed(futures):
             key = futures[future]
             try:

@@ -466,7 +466,8 @@ def comparison_metrics(cases: dict[str, dict]) -> dict[str, dict[str, int]]:
 
 
 def run_one(row: dict, output: Path, discover: Path, timeout: float,
-            max_candidates: int, guided: bool) -> dict:
+            max_candidates: int, guided: bool, *, extra_cli_args: list[str] | None = None,
+            source_patch: Path | None = None) -> dict:
     key = row["key"]
     root = output / "cases" / key
     root.mkdir(parents=True, exist_ok=True)
@@ -486,11 +487,15 @@ def run_one(row: dict, output: Path, discover: Path, timeout: float,
         try:
             export_git(Path(row["source"]), row["revision"], source)
             staged = True
+            if source_patch is not None:
+                subprocess.run(["git", "apply", str(source_patch)], cwd=source,
+                               capture_output=True, text=True, check=True)
             command = [sys.executable, "-m", "processor_discover.cli",
                        "--processor-url", row["repository"], "--local-repo", str(source),
                        "--core-name", key, "--config-path", str(run_dir / "config"),
                        "--max-candidates", str(max_candidates), "--run-timeout", str(timeout),
                        "--output-mode", "json", "--result-version", "1.0"]
+            command += extra_cli_args or []
             if mode == "guided" and isinstance(row["native_top"], str) and row["native_top"]:
                 command += ["--top-module", row["native_top"]]
             elif mode == "guided":
