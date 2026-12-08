@@ -139,12 +139,25 @@ def run_one(row: dict, output: Path, discover: Path, timeout: float,
             return {"key": row["key"], "evaluation_outcome": "frontend_or_environment_limitation",
                     "runs": {"autonomous": {"outcome": "tool_preflight_unavailable",
                                             "error": row.get("tool_preflight_error")}}}
+        tools = json.loads(json.dumps(tools))
+        if tools["sbt_repositories"]:
+            original = Path(tools["sbt_repositories"])
+            repository_text = original.read_text()
+            old_prefix = "file:///mnt/rvbench/"
+            if old_prefix in repository_text:
+                bench_root = Path(row["source"]).parents[1]
+                repository_text = repository_text.replace(old_prefix, bench_root.as_uri() + "/")
+                normalized = output / "cases" / row["key"] / "sbt.repositories"
+                normalized.parent.mkdir(parents=True, exist_ok=True)
+                normalized.write_text(repository_text)
+                tools["sbt_repositories"] = str(normalized)
         tool_file = output / "cases" / row["key"] / "generator-tools.json"
         base.write_json(tool_file, tools)
         extra = ["--generator-tools", str(tool_file)]
         patch = Path(row["benchmark_patch_path"]) if row["benchmark_patch_path"] else None
     record = base.run_one(row, output, discover, timeout, max_candidates, guided,
-                          extra_cli_args=extra, source_patch=patch)
+                          extra_cli_args=extra, source_patch=patch,
+                          stage_local_submodules=prepared)
     record["authored_scala_files"] = row["authored_scala_files"]
     record["missing_authored_scala_files"] = row["missing_authored_scala_files"]
     record["generator_recipe_sha256"] = row["generator_recipe_sha256"]

@@ -151,6 +151,32 @@ def export_git(source: Path, revision: str, destination: Path) -> None:
         raise RuntimeError("staged source revision changed")
 
 
+def materialize_local_submodules(source: Path, destination: Path) -> None:
+    """Stage only locally available submodule commits at their pinned Git IDs."""
+    listing = subprocess.run(["git", "-C", str(destination), "ls-files", "--stage", "-z"],
+                             capture_output=True, check=True).stdout
+    for item in listing.split(b"\0"):
+        if not item or not item.startswith(b"160000 "):
+            continue
+        metadata, name = item.split(b"\t", 1)
+        revision = metadata.split()[1].decode("ascii")
+        relative = Path(name.decode("utf-8", errors="surrogateescape"))
+        if relative.is_absolute() or ".." in relative.parts:
+            raise ValueError("unsafe pinned submodule path")
+        original, staged = source / relative, destination / relative
+        if not original.is_dir() or git_revision(original) != revision:
+            raise FileNotFoundError(f"pinned submodule unavailable: {relative}")
+        if staged.exists():
+            if not staged.is_dir() or any(staged.iterdir()):
+                raise ValueError(f"submodule destination is not empty: {relative}")
+            staged.rmdir()
+        subprocess.run(["git", "clone", "--shared", "--no-checkout", "--quiet",
+                        str(original), str(staged)], capture_output=True, text=True, check=True)
+        subprocess.run(["git", "-C", str(staged), "checkout", "--quiet", "--detach", revision],
+                       capture_output=True, text=True, check=True)
+        materialize_local_submodules(original, staged)
+
+
 def invoke(command: list[str], cwd: Path, timeout: float, stdout: Path, stderr: Path,
            discover: Path) -> tuple[int | None, bool]:
     env = {key: value for key, value in os.environ.items()
@@ -467,7 +493,7 @@ def comparison_metrics(cases: dict[str, dict]) -> dict[str, dict[str, int]]:
 
 def run_one(row: dict, output: Path, discover: Path, timeout: float,
             max_candidates: int, guided: bool, *, extra_cli_args: list[str] | None = None,
-            source_patch: Path | None = None) -> dict:
+            source_patch: Path | None = None, stage_local_submodules: bool = False) -> dict:
     key = row["key"]
     root = output / "cases" / key
     root.mkdir(parents=True, exist_ok=True)
@@ -487,9 +513,13 @@ def run_one(row: dict, output: Path, discover: Path, timeout: float,
         try:
             export_git(Path(row["source"]), row["revision"], source)
             staged = True
+            if stage_local_submodules:
+                materialize_local_submodules(Path(row["source"]), source)
             if source_patch is not None:
-                subprocess.run(["git", "apply", str(source_patch)], cwd=source,
-                               capture_output=True, text=True, check=True)
+                applied = subprocess.run(["git", "apply", str(source_patch)], cwd=source,
+                                         capture_output=True, text=True)
+                if applied.returncode:
+                    raise RuntimeError(f"benchmark patch failed: {applied.stderr.strip()[:500]}")
             command = [sys.executable, "-m", "processor_discover.cli",
                        "--processor-url", row["repository"], "--local-repo", str(source),
                        "--core-name", key, "--config-path", str(run_dir / "config"),
