@@ -1620,6 +1620,40 @@ def find_build_file(
     return None
 
 
+def generated_rtl_closure(files: List[str], top_module: str) -> List[str]:
+    """Select an emitted module's ordered dependency closure, or return no claim.
+
+    Duplicate declarations make the selected top ambiguous. The caller still
+    validates the resulting closure with the actual HDL frontend.
+    """
+    from ..core.file_manager import analyze_file_dependencies
+
+    declarations: dict[str, str] = {}
+    for path in files:
+        source = Path(path)
+        if not source.is_file() or source.is_symlink():
+            return []
+        for name in re.findall(r"(?m)^\s*module\s+(\w+)",
+                               source.read_text(encoding="utf-8", errors="replace")):
+            if name in declarations and declarations[name] != path:
+                return []
+            declarations[name] = path
+    if top_module not in declarations:
+        return []
+    needed: set[str] = set()
+    pending = [top_module]
+    while pending:
+        name = pending.pop()
+        if name in needed:
+            continue
+        needed.add(name)
+        selected_file = declarations.get(name)
+        if selected_file:
+            pending.extend(sorted(analyze_file_dependencies(selected_file) - needed))
+    selected = {declarations[name] for name in needed if name in declarations}
+    return [path for path in files if path in selected]
+
+
 def configure_build_file(
     directory: str, top_module: str = None, modules: List[Tuple[str, str]] = None
 ) -> Tuple[str, str]:
@@ -1894,33 +1928,13 @@ def emit_verilog(
             candidates = list(dict.fromkeys(candidates))
             candidates.sort(key=lambda path: os.path.relpath(path, repo_root or directory))
             if selected_top:
-                from ..core.file_manager import analyze_file_dependencies
-                declarations: dict[str, str] = {}
-                ambiguous = False
-                for candidate in candidates:
-                    for name in re.findall(r"(?m)^\s*module\s+(\w+)",
-                                           Path(candidate).read_text(encoding="utf-8", errors="replace")):
-                        if name in declarations and declarations[name] != candidate:
-                            ambiguous = True
-                        declarations[name] = candidate
-                if not ambiguous and selected_top in declarations:
-                    needed: set[str] = set()
-                    pending = [selected_top]
-                    while pending:
-                        name = pending.pop()
-                        if name in needed:
-                            continue
-                        needed.add(name)
-                        selected_file = declarations.get(name)
-                        if selected_file:
-                            pending.extend(sorted(analyze_file_dependencies(selected_file) - needed))
-                    selected = {declarations[name] for name in needed if name in declarations}
-                    if selected and selected != set(candidates):
-                        if invocation_evidence is not None and invocation_evidence:
-                            invocation_evidence[-1]["all_generated_files"] = [
-                                os.path.relpath(path, repo_root or directory).replace(os.sep, "/")
-                                for path in candidates]
-                        candidates = [path for path in candidates if path in selected]
+                selected = generated_rtl_closure(candidates, selected_top)
+                if selected and set(selected) != set(candidates):
+                    if invocation_evidence is not None and invocation_evidence:
+                        invocation_evidence[-1]["all_generated_files"] = [
+                            os.path.relpath(path, repo_root or directory).replace(os.sep, "/")
+                            for path in candidates]
+                    candidates = selected
             if candidates and invocation_evidence is not None and invocation_evidence:
                 invocation_evidence[-1]["generated_files"] = [
                     os.path.relpath(path, repo_root or directory).replace(os.sep, "/")

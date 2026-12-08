@@ -6,7 +6,7 @@ import pytest
 
 from processor_discover.core.generator_tools import validate_generator_tools
 from processor_discover.core.preparation_isolation import build_preparation_sandbox_argv
-from processor_discover.lang.chisel_manager import emit_verilog, find_build_file
+from processor_discover.lang.chisel_manager import emit_verilog, find_build_file, generated_rtl_closure
 
 
 def _bundle(tmp_path):
@@ -102,3 +102,27 @@ def test_generated_sv_closure_selects_requested_core(tmp_path):
     assert ok
     assert evidence[0]["generated_files"] == ["build/rtl/Cpu.sv", "build/rtl/Unit.sv"]
     assert len(evidence[0]["all_generated_files"]) == 3
+
+
+def test_generated_scala_core_is_validated_as_bounded_alternative(tmp_path):
+    from processor_discover.core.api import RunContext
+    from processor_discover.core.config_generator import _generated_scala_alternatives
+
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/NutCore.scala").write_text("class NutCore extends Module\n")
+    (tmp_path / "Core.sv").write_text("module NutCore;\n  Unit u();\nendmodule\n")
+    (tmp_path / "Unit.sv").write_text("module Unit; endmodule\n")
+    (tmp_path / "Soc.sv").write_text("module NutShell;\n  NutCore c();\nendmodule\n")
+    assert generated_rtl_closure([str(tmp_path / name) for name in ("Core.sv", "Soc.sv", "Unit.sv")],
+                                 "NutCore") == [str(tmp_path / "Core.sv"), str(tmp_path / "Unit.sv")]
+    config = {"name": "NutShell", "top_module": "NutShell", "files": ["Core.sv", "Soc.sv", "Unit.sv"],
+              "sim_files": ["Core.sv", "Soc.sv", "Unit.sv"], "is_simulable": True}
+    context = RunContext(repo_root=tmp_path, max_candidates=2)
+    alternatives = _generated_scala_alternatives(config, str(tmp_path), context)
+    assert len(alternatives) == 1
+    alt_config, candidate = alternatives[0]
+    assert candidate.top_module == "NutCore" and candidate.status == "compilation_success"
+    assert candidate.files == ["Core.sv", "Unit.sv"]
+    assert candidate.invocations[0].command == "verilator"
+    assert candidate.invocations[0].outcome == "success"
+    assert alt_config["discovery"]["validation_gate"]["passed"]

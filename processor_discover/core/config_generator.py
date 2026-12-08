@@ -75,7 +75,7 @@ from .graph import plot_processor_graph, build_module_graph
 from .output import create_output_json, build_discovery_report, save_discovery_report
 from .candidate_export import candidate_identity, export_candidates, select_validated_candidate
 from ..lang.bluespec_manager import find_bsv_files
-from ..lang.chisel_manager import find_scala_files
+from ..lang.chisel_manager import find_scala_files, extract_chisel_modules, generated_rtl_closure
 from ..utils.log import print_green, print_red, print_yellow
 from .api import RunContext, CandidateResult, CandidateInvocationRecord
 from .generated_lineage import build_lineage
@@ -357,7 +357,8 @@ def _save_report_with_context(
             # A verified generator's authored inputs are provenance only; its
             # emitted RTL is the candidate's base closure.
             job_files, job_includes = _selected_hdl_job(candidate)
-            base = generated if generated else (
+            base = (candidate.files if generated and set(candidate.files).issubset(set(generated))
+                    else generated) if generated else (
                 (job_files or planned) if planned else candidate.files
             )
             # A lint closure is not a simulation-stage selection. Without an
@@ -1239,6 +1240,52 @@ def normalize_generated_config(
         "validation_gate": {"passed": success, "level": "verilator_lint" if command else "none", "command": command, "evidence": evidence},
     }
     return config
+
+
+def _generated_scala_alternatives(config: dict, repo_root: str, context: RunContext) -> list[tuple[dict, CandidateResult]]:
+    """Lint bounded source-declared processor tops in one generated RTL set."""
+    from copy import deepcopy
+
+    remaining = max(0, context.max_candidates - 1)
+    if not remaining or context.stop_reason != "none" or context.remaining() == 0:
+        return []
+    base = list(config.get("sim_files") or [])
+    if not base:
+        return []
+    source_tops = {name for name, _ in extract_chisel_modules(find_scala_files(repo_root))
+                   if re.search(r"(?:Core|CPU|Cpu|Processor)$", name) and name != config.get("top_module")}
+    results: list[tuple[dict, CandidateResult]] = []
+    for name in sorted(source_tops):
+        if len(results) >= remaining or context.stop_reason != "none" or context.remaining() == 0:
+            break
+        closure = generated_rtl_closure([str(Path(repo_root) / path) for path in base], name)
+        if not closure:
+            continue
+        selected = [str(Path(path).relative_to(repo_root)) for path in closure]
+        alternative = deepcopy(config)
+        alternative.update(top_module=name, files=selected, sim_files=selected, is_simulable=True)
+        lint_evidence: list[dict] = []
+        normalize_generated_config(alternative, repo_root, invocation_sink=lint_evidence, context=context)
+        gate = alternative["discovery"]["validation_gate"]
+        invocations = [CandidateInvocationRecord(
+            command=item["command"], argv=list(item["argv"]), input_files=list(item["input_files"]),
+            source_files=list(item["input_files"]), include_dirs=list(item.get("include_dirs", [])),
+            raw_log=item.get("raw_log", ""), exit_code=item.get("exit_code"),
+            outcome=item.get("outcome", "failure"), reason=item.get("reason", ""), cwd=item.get("cwd"),
+        ) for item in lint_evidence]
+        candidate = CandidateResult(
+            top_module=name, top_file="", roles=["fallback"], heuristic_rank=len(results) + 2,
+            status=alternative["discovery"]["candidate_status"], files=selected,
+            include_dirs=list(alternative.get("include_dirs", [])),
+            extra_flags=list(alternative.get("extra_flags", [])), parameters={},
+            build_context={"generated_from": config.get("top_module", "")},
+            compile_command=list(gate["command"]),
+            exit_code=invocations[-1].exit_code if invocations else None,
+            errors=[] if gate["passed"] else [gate["evidence"]], log_path=None,
+            invocations=invocations,
+        )
+        results.append((alternative, candidate))
+    return results
 
 
 def _recheck_generated_cache_before_publication(config: dict, context: RunContext,
@@ -3698,6 +3745,8 @@ def generate_processor_config(
             phase7_cache=phase7_cache,
         )
         _recheck_generated_cache_before_publication(config, run_context, phase7_cache)
+        alternative_results = (_generated_scala_alternatives(config, destination_path, run_context)
+                               if top_module_override is None else [])
         config["discovery"]["max_candidates"] = run_context.max_candidates
 
         # Save configuration
@@ -3712,6 +3761,17 @@ def generate_processor_config(
                 str(config_path), config, repo_name,
                 top_module=config.get("top_module"), roles=["first_heuristic"],
             )
+        for index, (alternative, candidate) in enumerate(alternative_results, 2):
+            if candidate.status == "compilation_success":
+                save_successful_candidate_config(
+                    str(config_path), alternative, repo_name,
+                    top_module=candidate.top_module, roles=["fallback"],
+                )
+            else:
+                save_failed_candidate_config(
+                    str(config_path), alternative, repo_name,
+                    top_module=candidate.top_module, attempt_index=index,
+                )
 
         config_file = save_usable_config(
             config_path, config, repo_name,
@@ -3792,7 +3852,7 @@ def generate_processor_config(
             report = build_discovery_report(
                 repo_name=repo_name,
                 repository_url=url,
-                candidates=[candidate_result],
+                candidates=[candidate_result, *(item[1] for item in alternative_results)],
                 successful_candidate=candidate_result if config["discovery"]["has_successful_candidate"] else None,
                 output_json=config,
                 repo_root=destination_path,
