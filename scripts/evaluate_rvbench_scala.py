@@ -126,7 +126,8 @@ def pinned_generator_tools(bench: Path, key: str) -> dict:
     return {"executables": {name: {"path": str(path.resolve()), "sha256": base.sha256(path)}
                             for name, path in paths.items()},
             "java_home": str(java_home.resolve()), "maven_repository": mirror.resolve().as_uri(),
-            "sbt_repositories": str(repositories.resolve()) if kind == "sbt" and repositories.is_file() else None}
+            "sbt_repositories": str(repositories.resolve()) if kind == "sbt" and repositories.is_file() else None,
+            "sbt_version": entry["version"] if kind == "sbt" else None}
 
 
 def run_one(row: dict, output: Path, discover: Path, timeout: float,

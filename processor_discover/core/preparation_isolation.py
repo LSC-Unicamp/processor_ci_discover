@@ -452,6 +452,8 @@ def build_preparation_sandbox_argv(
                                   ("global.base", "global"))),
             "SBT_ETC_FILE": str(scratch_resolved / "machine-sbtopts"),
         }
+        if generator_tools.get("sbt_version"):
+            env["SBT_OPTS"] += f" -Dsbt.version={generator_tools['sbt_version']}"
         if "firtool" in tools:
             env["CHISEL_FIRTOOL_PATH"] = str(Path(tools["firtool"]).parent)
         for key, value in env.items():

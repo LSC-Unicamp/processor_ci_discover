@@ -70,6 +70,27 @@ def test_system_make_does_not_shadow_pinned_mill_in_sandbox_path(tmp_path):
     assert shutil.which("mill", path=argv[argv.index("PATH") + 1]) == str(mill)
 
 
+def test_host_pinned_sbt_version_reaches_isolated_launcher(tmp_path):
+    bundle = _bundle(tmp_path)
+    sbt = tmp_path / "sbt/bin/sbt"
+    sbt.parent.mkdir(parents=True)
+    sbt.write_bytes(b"sbt")
+    bundle["executables"]["sbt"] = {
+        "path": str(sbt), "sha256": hashlib.sha256(sbt.read_bytes()).hexdigest(),
+    }
+    bundle["sbt_version"] = "1.1.1"
+    checked = validate_generator_tools(bundle)
+    repo, config, scratch = (tmp_path / name for name in ("repo", "config", "scratch"))
+    for path in (repo, config, scratch):
+        path.mkdir()
+    argv = build_preparation_sandbox_argv(["sbt", "run"], repo, config, scratch,
+                                          bwrap_path="/usr/bin/bwrap", generator_tools=checked)
+    assert argv[argv.index("SBT_OPTS") + 1].endswith("-Dsbt.version=1.1.1")
+    bundle["sbt_version"] = "1.1.1 -Dunsafe=true"
+    with pytest.raises(ValueError, match="invalid pinned SBT version"):
+        validate_generator_tools(bundle)
+
+
 def test_dual_build_uses_source_owned_version_pin(tmp_path):
     (tmp_path / "build.sc").write_text("object design extends ScalaModule\n")
     (tmp_path / "build.sbt").write_text('scalaVersion := "2.13.10"\n')
