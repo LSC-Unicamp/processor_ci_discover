@@ -435,7 +435,12 @@ def build_preparation_sandbox_argv(
     if generator_tools is not None:
         # The trusted caller validated paths and digests before repository access.
         tools = generator_tools["executables"]
-        tool_dirs = list(dict.fromkeys(str(Path(path).parent) for path in tools.values()))
+        # Generic system tools (for example make) must not put /usr/bin ahead
+        # of a separately pinned generator with the same command name.
+        tool_dirs = list(dict.fromkeys(
+            directory for path in tools.values()
+            if (directory := str(Path(path).parent)) not in {"/usr/bin", "/bin"}
+        ))
         path_index = result.index("PATH")
         result[path_index + 1] = ":".join([*tool_dirs, "/usr/bin", "/bin"])
         env = {

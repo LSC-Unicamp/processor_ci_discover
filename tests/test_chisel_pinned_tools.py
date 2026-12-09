@@ -1,6 +1,8 @@
 """Focused evidence for explicit offline Scala generator inputs."""
 
 import hashlib
+import shutil
+from pathlib import Path
 
 import pytest
 
@@ -44,6 +46,28 @@ def test_pinned_make_passes_java_and_offline_mirror_into_sandbox(tmp_path):
     assert argv[argv.index("COURSIER_REPOSITORIES") + 1] == bundle["maven_repository"]
     assert argv[argv.index("PATH") + 1].startswith(str(tmp_path / "jdk/bin"))
     assert argv[argv.index("JAVA_TOOL_OPTIONS") + 1].startswith("-Duser.home=")
+
+
+def test_system_make_does_not_shadow_pinned_mill_in_sandbox_path(tmp_path):
+    bundle = _bundle(tmp_path)
+    mill = tmp_path / "mill/bin/mill"
+    mill.parent.mkdir(parents=True)
+    mill.write_bytes(b"pinned mill")
+    mill.chmod(0o755)
+    bundle["executables"]["make"] = {
+        "path": "/usr/bin/make",
+        "sha256": hashlib.sha256(Path("/usr/bin/make").read_bytes()).hexdigest(),
+    }
+    bundle["executables"]["mill"] = {
+        "path": str(mill), "sha256": hashlib.sha256(mill.read_bytes()).hexdigest(),
+    }
+    checked = validate_generator_tools(bundle)
+    repo, config, scratch = (tmp_path / name for name in ("repo", "config", "scratch"))
+    for path in (repo, config, scratch):
+        path.mkdir()
+    argv = build_preparation_sandbox_argv(["make", "verilog"], repo, config, scratch,
+                                          bwrap_path="/usr/bin/bwrap", generator_tools=checked)
+    assert shutil.which("mill", path=argv[argv.index("PATH") + 1]) == str(mill)
 
 
 def test_dual_build_uses_source_owned_version_pin(tmp_path):
