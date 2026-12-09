@@ -2219,15 +2219,20 @@ def process_chisel_project(
     # Step 7: Try to find existing main Apps (get ALL candidates)
     app_candidates = ([(0, str(makefile), "verilog", "verilog", top_module)]
                       if build_tool == "make" else
-                      find_all_main_apps(
-                          directory, top_module, hdl_type, repo_name,
-                          include_test_sources=(build_tool == "mill" and
-                              bool(re.search(r"\bobject\s+test\s+extends\s+\w*ModuleTests\b",
-                                  Path(build_file).read_text(encoding="utf-8", errors="replace")))),
-                      ))
+                      find_all_main_apps(directory, top_module, hdl_type, repo_name))
     if pinned_tools and build_tool != "make":
         app_candidates = [candidate for candidate in app_candidates
                           if _app_belongs_to_build_project(candidate[1], build_file)]
+    if (build_tool == "mill" and pinned_tools
+            and re.search(r"\bobject\s+test\s+extends\s+\w*ModuleTests\b",
+                          Path(build_file).read_text(encoding="utf-8", errors="replace"))):
+        # Keep ordinary source generators first. Authored Mill test entry
+        # points are a bounded fallback when the build explicitly exposes one.
+        known = {candidate[1] for candidate in app_candidates}
+        app_candidates += [candidate for candidate in find_all_main_apps(
+            directory, top_module, hdl_type, repo_name, include_test_sources=True)
+            if candidate[1] not in known and "/src/test/scala/" in candidate[1]
+            and _app_belongs_to_build_project(candidate[1], build_file)]
     if reviewed_sbt_recipe is not None:
         app_candidates = [candidate for candidate in app_candidates
                           if candidate[2] == reviewed_sbt_recipe["main_class"]]
