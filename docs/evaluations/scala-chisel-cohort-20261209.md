@@ -1,5 +1,17 @@
 # Scala/Chisel deterministic cohort, 2026-12-09
 
+## Focused preparation follow-up
+
+Three focused deterministic reruns followed the cohort audit; MCP and agent fallback stayed disabled. The [preparation receipt](/home/gabcro/orca/evaluations/discover-scala/preparation-receipt-20261209.json) records downloaded artifact hashes and SiFive gitlink commits. These results are preparation dispositions, not new matching-top validations.
+
+| Configuration | Preparation resolved | Latest observed boundary |
+| --- | --- | --- |
+| NutShell | The isolated Make job now resolves the SHA-pinned Mill before `/usr/bin/mill`. The [rerun](/home/gabcro/orca/evaluations/discover-scala/three-preparation-fixes-20261209/manifest.json) compiled the Scala generator and entered Chisel elaboration. | The source-owned `env.sh` exports `NOOP_HOME=$(pwd)`; the isolated job did not apply that environment preparation and failed with `NoSuchElementException: NOOP_HOME`. |
+| riscv-boom | Exact `mill-contrib-bloop_2.13:0.11.12` and `bloop-config_2.13:1.5.5` POM/JAR bytes were added to the offline mirror and hashed. The [rerun](/home/gabcro/orca/evaluations/discover-scala/boom-sifive-prepared-20261209/manifest.json) passed both missing-artifact points. | The standalone source `build.sc` then requested seven further dependencies, including five RocketChip `1.6-snapshot` modules absent from the mirror. The checked `diplomacy-6.5.0_2.13:1.6-snapshot` coordinate also returned 404 from Maven Central. Its README says the repository is not self-running and points to the pinned Chipyard integration. This remains a source/dependency preparation gap. |
+| SiFive_Freedom_E310 | The missing `riscv-qemu`, `riscv-openocd`, `torture`, and `torture/env` gitlinks were cloned at exact pinned commits. Scala evaluation now stages these local gitlinks while avoiding irrelevant recursive QEMU firmware dependencies. The host profile also passes the recorded SBT 1.1.1 version to the launcher. | The [latest rerun](/home/gabcro/orca/evaluations/discover-scala/sifive-pinned-sbt-20261209/manifest.json) reached SBT dependency resolution, then lacked Scala 2.11.12, `firrtl_2.11:1.2-SNAPSHOT`, and Paradise artifacts in the offline mirror. |
+
+The NutShell PATH change is Discover commit `0204479`; Scala submodule staging is `2a97cd5`; the host-pinned SBT version route is `30ce35f`. Focused pinned-tool and evaluator checks passed (33 tests). None of these reruns establishes a validated reference-top configuration for the three cases.
+
 This checkpoint covers all 29 Scala-source configurations in RV-Bench's 202-key release selection. Discover ran without MCP, an LLM fallback, a reference top, a reference file list, or a reference generator command. The evaluation caller supplied SHA-pinned offline host tools and applied a declared RV-Bench patch where one exists. The original RV-Bench configurations and source checkouts were not edited. Results prove the recorded frontend lint gate, not processor behavior or variant equivalence beyond the explicitly checked top and source evidence.
 
 ## NutCore alternative
