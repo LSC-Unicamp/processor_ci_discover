@@ -157,7 +157,8 @@ def run_one(row: dict, output: Path, discover: Path, timeout: float,
         patch = Path(row["benchmark_patch_path"]) if row["benchmark_patch_path"] else None
     record = base.run_one(row, output, discover, timeout, max_candidates, guided,
                           extra_cli_args=extra, source_patch=patch,
-                          stage_local_submodules=prepared)
+                          stage_local_submodules=prepared,
+                          recurse_submodules_if_suffix=".scala")
     record["authored_scala_files"] = row["authored_scala_files"]
     record["missing_authored_scala_files"] = row["missing_authored_scala_files"]
     record["generator_recipe_sha256"] = row["generator_recipe_sha256"]

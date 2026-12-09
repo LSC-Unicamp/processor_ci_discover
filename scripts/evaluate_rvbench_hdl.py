@@ -151,7 +151,8 @@ def export_git(source: Path, revision: str, destination: Path) -> None:
         raise RuntimeError("staged source revision changed")
 
 
-def materialize_local_submodules(source: Path, destination: Path) -> None:
+def materialize_local_submodules(source: Path, destination: Path,
+                                 recurse_if_suffix: str | None = None) -> None:
     """Stage only locally available submodule commits at their pinned Git IDs."""
     listing = subprocess.run(["git", "-C", str(destination), "ls-files", "--stage", "-z"],
                              capture_output=True, check=True).stdout
@@ -174,7 +175,16 @@ def materialize_local_submodules(source: Path, destination: Path) -> None:
                         str(original), str(staged)], capture_output=True, text=True, check=True)
         subprocess.run(["git", "-C", str(staged), "checkout", "--quiet", "--detach", revision],
                        capture_output=True, text=True, check=True)
-        materialize_local_submodules(original, staged)
+        # Scala evaluation needs the immediate pinned gitlink, but firmware and
+        # toolchain submodules without Scala sources need no recursive checkout.
+        if recurse_if_suffix is None or any(
+            path.endswith(recurse_if_suffix.encode())
+            for path in subprocess.run(
+                ["git", "-C", str(staged), "ls-files", "-z"],
+                capture_output=True, check=True,
+            ).stdout.split(b"\0")
+        ):
+            materialize_local_submodules(original, staged, recurse_if_suffix)
 
 
 def invoke(command: list[str], cwd: Path, timeout: float, stdout: Path, stderr: Path,
@@ -511,7 +521,8 @@ def comparison_metrics(cases: dict[str, dict]) -> dict[str, dict[str, int]]:
 
 def run_one(row: dict, output: Path, discover: Path, timeout: float,
             max_candidates: int, guided: bool, *, extra_cli_args: list[str] | None = None,
-            source_patch: Path | None = None, stage_local_submodules: bool = False) -> dict:
+            source_patch: Path | None = None, stage_local_submodules: bool = False,
+            recurse_submodules_if_suffix: str | None = None) -> dict:
     key = row["key"]
     root = output / "cases" / key
     root.mkdir(parents=True, exist_ok=True)
@@ -532,7 +543,8 @@ def run_one(row: dict, output: Path, discover: Path, timeout: float,
             export_git(Path(row["source"]), row["revision"], source)
             staged = True
             if stage_local_submodules:
-                materialize_local_submodules(Path(row["source"]), source)
+                materialize_local_submodules(Path(row["source"]), source,
+                                             recurse_submodules_if_suffix)
             if source_patch is not None:
                 applied = subprocess.run(["git", "apply", str(source_patch)], cwd=source,
                                          capture_output=True, text=True)
