@@ -491,6 +491,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--generator-make-var", action="append", default=[], metavar="NAME=VALUE",
         help="Explicit source Makefile variant selection for Scala generation",
     )
+    parser.add_argument(
+        "--bsc-selection", metavar="FILE", default=None,
+        help="Explicit BSC defines and ordered source paths for a selected Bluespec variant",
+    )
 
     return parser
 
@@ -571,7 +575,7 @@ def main(argv: list[str] | None = None) -> int | None:
     if args.variant_request:
         if args.output_mode != "json":
             parser.error("--variant-request requires --output-mode json")
-        if (args.selected_bindings or args.top_module or args.top_file or
+        if (args.selected_bindings or args.bsc_selection or args.top_module or args.top_file or
                 args.dependency_target or args.add_to_config):
             parser.error("--variant-request cannot be combined with single-core selectors or --add-to-config")
         return _run_variant_batch(args)
@@ -592,6 +596,7 @@ def main(argv: list[str] | None = None) -> int | None:
         from processor_discover.core.api import RunContext
 
         generator_tools = json.loads(Path(args.generator_tools).read_text()) if args.generator_tools else None
+        bsc_selection = json.loads(Path(args.bsc_selection).read_text()) if args.bsc_selection else None
         make_vars = {}
         for item in args.generator_make_var:
             if "=" not in item:
@@ -631,6 +636,7 @@ def main(argv: list[str] | None = None) -> int | None:
                     explicit_defines=args.define,
                     generator_tools=generator_tools,
                     generator_make_vars=make_vars,
+                    bsc_selection=bsc_selection,
                     **({"selected_values": selection["selected_values"],
                         "selection_family": selection["family"],
                         "selection_catalog": selection["catalog"]} if selection else {}),
@@ -652,6 +658,7 @@ def main(argv: list[str] | None = None) -> int | None:
                 explicit_defines=args.define,
                 generator_tools=generator_tools,
                 generator_make_vars=make_vars,
+                bsc_selection=bsc_selection,
                 **({"selected_values": selection["selected_values"],
                     "selection_family": selection["family"],
                     "selection_catalog": selection["catalog"]} if selection else {}),

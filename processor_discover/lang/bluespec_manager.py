@@ -1173,6 +1173,9 @@ def _try_compile_with_iterations(
     invocation_evidence: Optional[List[Dict[str, Any]]] = None,
     context=None,
     execution_runner=None,
+    initial_defines: List[str] | None = None,
+    strict_selection: bool = False,
+    demote_errors: List[str] | None = None,
 ) -> Tuple[bool, str, str, str, List[str], List[str], str]:
     """Try to compile a specific candidate file with full iterative dependency resolution.
 
@@ -1212,19 +1215,19 @@ def _try_compile_with_iterations(
         except ValueError:
             pass
 
-    # Build initial search path (top-down approach)
-    # Start with minimal paths and add more as we discover dependencies
-    search_path_components = []
+    # An explicit BSC selection is the complete ordered source path. The
+    # ordinary heuristic route remains unchanged when no selection is given.
+    search_path_components = list(search_paths or []) if strict_selection else []
 
     # Add top module directory first (highest priority)
-    if top_module_rel_dir:
+    if top_module_rel_dir and not strict_selection:
         search_path_components.append(top_module_rel_dir)
 
     # Add common library directories upfront (for projects using export-style files)
     # Some Bluespec projects (like riscy-OOO) use export statements instead of package declarations,
     # so we can't detect packages via the traditional pattern. Add common lib directories preemptively.
     common_lib_patterns = ["lib", "src", "common", "core"]
-    for bsv_dir in sorted(bsv_directories):
+    for bsv_dir in sorted(bsv_directories) if not strict_selection else []:
         dir_parts = bsv_dir.split(os.sep)
         # Add if it's a direct lib directory or contains lib in path
         if any(pattern in dir_parts for pattern in common_lib_patterns):
@@ -1232,11 +1235,12 @@ def _try_compile_with_iterations(
                 search_path_components.append(bsv_dir)
 
     # Add user-provided search paths
-    if search_paths:
+    if search_paths and not strict_selection:
         search_path_components.extend(search_paths)
 
     # Add standard library
-    search_path_components.append("%/Libraries")
+    if not strict_selection:
+        search_path_components.append("%/Libraries")
 
     # Store all available BSV directories for later dependency resolution
     # We'll add these incrementally as needed, not all at once
@@ -1245,6 +1249,11 @@ def _try_compile_with_iterations(
     # path in every recorded argv so a saved invocation can replay it.
     bsc_executable = os.environ.get("DISCOVER_BSC_EXECUTABLE") or "bsc"
     cmd = [bsc_executable, "-no-show-timestamps", "-verilog", "-g", top_module, "-u", "-aggressive-conditions"]
+    if demote_errors:
+        cmd.extend(["-demote-errors", ":".join(demote_errors)])
+
+    for define in initial_defines or []:
+        cmd.extend(["-D", define])
 
     # Join all paths with colon
     full_search_path = ":".join(search_path_components)
@@ -1254,7 +1263,7 @@ def _try_compile_with_iterations(
     # Iterative compilation: try to resolve missing packages (like Verilator's incremental)
     added_paths = set(search_path_components)
     attempted_packages = set()
-    defines = []  # Track compiler defines (-D flags)
+    defines = list(initial_defines or [])  # Track compiler defines (-D flags)
     last_log = ""
 
     # Normalise bsv_files to repo-relative paths (may arrive absolute from callers)
@@ -1269,6 +1278,8 @@ def _try_compile_with_iterations(
             normalised_files.append(bf)  # already relative – preserve as-is
 
     for iteration in range(max_iterations):
+        if strict_selection and defines != list(initial_defines or []):
+            return False, "", "BSC requires an unselected preprocessor define", " ".join(cmd), defines, list(added_paths), ""
         cmd_str = " ".join(cmd)
         remaining = context.remaining() if context else None
         if context is not None and (remaining == 0 or context.stop_reason in {"run_timeout", "command_timeout", "output_limit", "interrupted"}):
@@ -1334,6 +1345,11 @@ def _try_compile_with_iterations(
                 if invocation_evidence is not None and evidence_record is not None:
                     invocation_evidence.append(evidence_record)
                 return False, "", log_output, cmd_str, defines, list(added_paths), ""
+
+            if strict_selection:
+                if invocation_evidence is not None and evidence_record is not None:
+                    invocation_evidence.append(evidence_record)
+                return False, "", log_output, cmd_str, defines, list(search_path_components), ""
 
             # Parse errors to find missing dependencies
             errors = parse_bsc_errors(log_output)
@@ -1824,6 +1840,9 @@ def compile_to_verilog(
     invocation_evidence: Optional[List[Dict[str, Any]]] = None,
     context=None,
     execution_runner=None,
+    initial_defines: List[str] | None = None,
+    strict_selection: bool = False,
+    demote_errors: List[str] | None = None,
 ) -> Tuple[bool, str, str, str, List[str], List[str], str]:
     """Compile Bluespec to Verilog using bsc compiler.
 
@@ -1925,6 +1944,9 @@ def compile_to_verilog(
                 invocation_evidence=invocation_evidence,
                 context=context,
                 execution_runner=execution_runner,
+                initial_defines=initial_defines,
+                strict_selection=strict_selection,
+                demote_errors=demote_errors,
             )
 
             if invocation_evidence and invocation_evidence[-1].get("outcome") in {"blocked", "unavailable", "timeout", "output_limit", "resource_limit", "skipped"}:
@@ -1976,6 +1998,9 @@ def compile_to_verilog(
         invocation_evidence=invocation_evidence,
         context=context,
         execution_runner=execution_runner,
+        initial_defines=initial_defines,
+        strict_selection=strict_selection,
+        demote_errors=demote_errors,
     )
 
 
@@ -1985,6 +2010,7 @@ def process_bluespec_project(
     invocation_evidence: Optional[List[Dict[str, Any]]] = None,
     context=None,
     execution_runner=None,
+    bsc_selection: dict | None = None,
 ) -> Dict:
     """Process a Bluespec project end-to-end.
 
@@ -2030,7 +2056,11 @@ def process_bluespec_project(
     # Step 6: Compile to Verilog
     success, verilog_file, log, final_cmd, defines, search_paths, top_module_rel_dir = (
         compile_to_verilog(directory, top_module, bsv_files, invocation_evidence=invocation_evidence, context=context,
-                           execution_runner=execution_runner)
+                           execution_runner=execution_runner,
+                           search_paths=bsc_selection["search_paths"] if bsc_selection else None,
+                           initial_defines=bsc_selection["defines"] if bsc_selection else None,
+                           strict_selection=bsc_selection is not None,
+                           demote_errors=bsc_selection["demote_errors"] if bsc_selection else None)
     )
 
     # Use the actual command that successfully compiled (includes all defines and search paths)
@@ -2065,6 +2095,7 @@ def process_bluespec_project(
         "top_module": top_module,
         "repository": "",
         "pre_script": pre_script,
+        "defines": list(defines),
         "interfaces": [name for name, _ in interfaces],
         "is_simulable": success,
     }

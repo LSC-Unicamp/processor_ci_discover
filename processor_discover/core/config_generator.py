@@ -977,6 +977,7 @@ def _build_bluespec_candidate_result(
     status: str,
     log_path: str,
     extra_flags: "List[str]",
+    parameters: dict | None = None,
 ) -> CandidateResult:
     """Build a CandidateResult from Bluespec invocation evidence.
 
@@ -1016,7 +1017,7 @@ def _build_bluespec_candidate_result(
         files=files,
         include_dirs=[],
         extra_flags=extra_flags,
-        parameters={},
+        parameters=dict(parameters or {}),
         compile_command="",
         exit_code=exit_code,
         errors=errors,
@@ -2832,6 +2833,7 @@ def generate_processor_config(
     stage_define_values: dict[str, bool | int] | None = None,
     generator_tools: dict | None = None,
     generator_make_vars: dict[str, str] | None = None,
+    bsc_selection: dict | None = None,
 ) -> dict:
     """
     Main function to generate a processor configuration.
@@ -2856,6 +2858,11 @@ def generate_processor_config(
     if explicit_defines and define_mode != "strict":
         raise ValueError("explicit defines require strict define mode")
     explicit_define_flags = [parse_define(raw) for raw in (explicit_defines or [])]
+    if bsc_selection is not None:
+        from .bluespec_selection import parse_bsc_selection
+        bsc_selection = parse_bsc_selection(bsc_selection)
+        if define_mode != "legacy" or explicit_defines or selected_values is not None:
+            raise ValueError("BSC selection cannot be combined with other define or binding selections")
     if stage_define_values is not None:
         from .phase7_catalog_parameters import adapt_ledger
         from .phase8_bindings import classify_unbound
@@ -3260,8 +3267,15 @@ def generate_processor_config(
     run_context.repo_root = Path(destination_path)
 
     # Check if this is a Bluespec project
+    if bsc_selection is not None and extension != ".bsv":
+        raise ValueError("BSC selection requires a Bluespec source project")
     if extension == ".bsv":
         print_green("[LOG] Processando projeto Bluespec\n")
+        recipe_id = "bluespec-reviewed-bsc-v1"
+        if bsc_selection is not None:
+            recipe_id += ":" + hashlib.sha256(json.dumps(
+                bsc_selection, sort_keys=True, separators=(",", ":")
+            ).encode("utf-8")).hexdigest()
         invocation_evidence: List[Dict[str, Any]] = []
         launched_recipes = []
         preparation_blocked = False
@@ -3273,6 +3287,9 @@ def generate_processor_config(
             try:
                 shutil.copytree(destination_path, stage, dirs_exist_ok=True,
                                 symlinks=True, ignore=shutil.ignore_patterns(".git"))
+                if bsc_selection is not None:
+                    from .bluespec_selection import validate_bsc_selection_paths
+                    validate_bsc_selection_paths(bsc_selection, stage)
                 protected_config = Path(config_path) if Path(config_path).is_dir() else Path(destination_path)
 
                 def _run_bsc(argv, cwd, limit):
@@ -3318,9 +3335,41 @@ def generate_processor_config(
                         stdout=result.output.decode("utf-8", "replace"), stderr="",
                         outcome=outcome, evidence=evidence)
 
+                if bsc_selection is not None and bsc_selection["source_parameters"]:
+                    from .bluespec_selection import (apply_reviewed_source_parameters,
+                                                     cache_generation_inputs)
+                    changed = apply_reviewed_source_parameters(stage, bsc_selection)
+                    if changed:
+                        invocation_evidence.append({"command": "source-edit", "argv": list(changed),
+                            "input_files": list(changed), "exit_code": 0, "outcome": "success",
+                            "reason": "reviewed selected BSV typedefs applied in disposable stage",
+                            "raw_log": "", "cwd": str(stage), "isolation_mode": "not_started"})
+                    for yaml_name, script_digest, yaml_digest in cache_generation_inputs(bsc_selection):
+                        cache_dir = stage / "src_Core/Cache_Config"
+                        command = [sys.executable, str(Path(__file__).with_name("bluespec_cache_runner.py")),
+                                   script_digest, yaml_digest, yaml_name,
+                                   f'{bsc_selection["source_parameters"]["KB_per_Cache"]}:'
+                                   f'{bsc_selection["source_parameters"]["Ways_per_CSet"]}']
+                        result = run_preparation_command(
+                            command, repo_root=Path(destination_path), config_root=protected_config,
+                            scratch_root=stage, work_dir=cache_dir, timeout_seconds=30,
+                            output_limit_bytes=1024 * 1024)
+                        invocation_evidence.append({"command": "python", "argv": command,
+                            "input_files": [f"src_Core/Cache_Config/{yaml_name}",
+                                            "src_Core/Cache_Config/Gen_BSV_Cache_Decls.py"],
+                            "exit_code": result.exit_code, "outcome": result.outcome,
+                            "reason": "source-owned cache generator" if result.outcome == "success"
+                                      else "source-owned cache generator failed",
+                            "raw_log": result.output.decode("utf-8", "replace"), "cwd": str(cache_dir),
+                            "isolation_mode": "bubblewrap" if result.sandbox_started else "blocked"})
+                        if result.outcome != "success" or result.exit_code != 0:
+                            raise ArtifactRejected("selected cache generator failed")
                 config = process_bluespec_project(str(stage), repo_name,
                     invocation_evidence=invocation_evidence, execution_runner=_run_bsc,
+                    bsc_selection=bsc_selection,
                     **({"context": run_context} if run_context.deadline is not None else {}))
+                if config and "error" not in config and bsc_selection is not None:
+                    config["parameters"] = dict(bsc_selection["source_parameters"])
                 if (invocation_evidence and invocation_evidence[-1].get("outcome") == "failure"
                         and not invocation_evidence[-1].get("artifact_digests")):
                     _capture_staged_artifacts(stage, Path(destination_path), invocation_evidence[-1], (".v", ".sv"))
@@ -3345,7 +3394,7 @@ def generate_processor_config(
                     lineage = _verify_generated_lineage(
                         destination_path, stage, bsv_sources,
                         emitted, invocation_evidence,
-                        "bluespec-reviewed-bsc-v1")
+                        recipe_id)
                     if not lineage.publishable:
                         raise ArtifactRejected("; ".join(lineage.errors))
                     for rel in emitted:
@@ -3385,7 +3434,7 @@ def generate_processor_config(
                     expected = list(config.get("files") or []) if config else []
                     lineage = _verify_generated_lineage(destination_path, stage, authored,
                                                         expected, invocation_evidence,
-                                                        "bluespec-reviewed-bsc-v1")
+                                                        recipe_id)
                 except (ValueError, OSError):
                     pass
 
@@ -3393,7 +3442,7 @@ def generate_processor_config(
                             for name in find_bsv_files(destination_path)]
         _record_recipe_proposals(run_context, selection_family or repo_name, "bluespec",
                                  authored_sources, invocation_evidence, launched_recipes,
-                                 "bluespec-reviewed-bsc-v1")
+                                 recipe_id)
         preparation_blocked = preparation_blocked or any(
             evid.get("isolation_mode") == "blocked" for evid in invocation_evidence)
 
@@ -3478,9 +3527,11 @@ def generate_processor_config(
                 top_module=config.get("top_module"), roles=["first_heuristic"],
             )
 
+        bsc_source_values = bsc_selection["source_parameters"] if bsc_selection else {}
         config_file = save_usable_config(
             config_path, config, repo_name,
-            family=selection_family, selected_values=selected_values,
+            family=selection_family or ("Flute" if bsc_source_values else None),
+            selected_values=selected_values if selected_values is not None else (bsc_source_values or None),
             tool_options=_validated_tool_options(select_validated_candidate(run_context.candidates)),
         )
         if config_file is not None and add_to_config and is_usable_config(config):
@@ -3528,6 +3579,7 @@ def generate_processor_config(
                 status=status,
                 log_path=log_path,
                 extra_flags=config.get("extra_flags", []),
+                parameters=config.get("parameters", {}),
             )
             report = build_discovery_report(
                 repo_name=repo_name,

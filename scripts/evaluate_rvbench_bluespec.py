@@ -91,8 +91,15 @@ def cohort(bench: Path, requested: set[str] | None = None) -> list[dict]:
 
 
 def run_one(row: dict, output: Path, snapshot: Path, timeout: float,
-            max_candidates: int, guided: bool) -> dict:
-    record = base.run_one(row, output, snapshot, timeout, max_candidates, guided)
+            max_candidates: int, guided: bool, selection: dict | None = None) -> dict:
+    extra = None
+    if selection is not None:
+        input_path = output / "cases" / row["key"] / "bsc-selection.json"
+        input_path.parent.mkdir(parents=True, exist_ok=True)
+        base.write_json(input_path, selection)
+        extra = ["--bsc-selection", str(input_path)]
+    record = base.run_one(row, output, snapshot, timeout, max_candidates, guided,
+                          extra_cli_args=extra)
     record["authored_bsv_files"] = row["authored_bsv_files"]
     record["missing_authored_bsv_files"] = row["missing_authored_bsv_files"]
     record["reference_recipe_sha256"] = row["reference_recipe_sha256"]
@@ -112,6 +119,9 @@ def run_one(row: dict, output: Path, snapshot: Path, timeout: float,
         record["evaluation_outcome"] = "runner_failure"
     else:
         record["evaluation_outcome"] = "requires_root_cause_audit"
+    if selection is not None:
+        record["variant_selection_mode"] = "explicit_guided_bsc_selection"
+        record["evaluation_outcome"] = "guided_variant_" + record["evaluation_outcome"]
     return record
 
 
@@ -122,6 +132,8 @@ def main() -> int:
     parser.add_argument("--discover", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--keys", help="comma-separated Bluespec release keys; default: all")
     parser.add_argument("--bsc", type=Path, help="host-provisioned BSC executable")
+    parser.add_argument("--selection-map", type=Path,
+                        help="explicit per-key BSC selections; outcomes are guided variants")
     parser.add_argument("--timeout", type=float, default=180)
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--max-candidates", type=int, default=3)
@@ -145,6 +157,12 @@ def main() -> int:
     requested = set(args.keys.split(",")) if args.keys else None
     rows = cohort(bench, requested)
     all_rows = cohort(bench)
+    selections = None
+    if args.selection_map:
+        selections = json.loads(args.selection_map.read_text())
+        if not isinstance(selections, dict) or not {row["key"] for row in rows} <= set(selections):
+            parser.error("selection map must contain every selected Bluespec key")
+        selections = {row["key"]: selections[row["key"]] for row in rows}
     identity = {
         "schema": SCHEMA,
         "bench_revision": base.git_revision(bench),
@@ -161,6 +179,8 @@ def main() -> int:
         "max_candidates": args.max_candidates, "guided": args.guided,
         "mcp_assistance": "disabled", "agent_fallback": "disabled",
         "source_preparation": "pristine_git_checkout",
+        "variant_selection_mode": "explicit_guided_bsc_selection" if selections is not None else "none",
+        "selection_map_sha256": base.sha256(args.selection_map) if args.selection_map else None,
     }
     manifest_path, snapshot = output / "manifest.json", output / "discover_snapshot"
     if args.resume:
@@ -182,7 +202,9 @@ def main() -> int:
     pending = [row for row in rows if row["key"] not in manifest["cases"]]
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         futures = {pool.submit(run_one, row, output, snapshot, args.timeout,
-                               args.max_candidates, args.guided): row["key"] for row in pending}
+                               args.max_candidates, args.guided,
+                               selections[row["key"]] if selections is not None else None): row["key"]
+                   for row in pending}
         for future in as_completed(futures):
             key = futures[future]
             try:

@@ -1,0 +1,178 @@
+{
+  "flute_minimal": {
+    "schema_version": "1.0",
+    "defines": [
+      "RV32",
+      "ISA_I",
+      "ISA_C",
+      "ISA_PRIV_M",
+      "ISA_PRIV_U",
+      "SHIFT_BARREL",
+      "MULT_SYNTH",
+      "Near_Mem_Caches",
+      "FABRIC64",
+      "WATCH_TOHOST"
+    ],
+    "search_paths": [
+      "%/Libraries",
+      "src_Core/BSV_Additional_Libs",
+      "src_Core/Cache_Config",
+      "src_Core/Core",
+      "src_Core/CPU",
+      "src_Core/Debug_Module",
+      "src_Core/ISA",
+      "src_Core/Near_Mem_IO",
+      "src_Core/Near_Mem_VM_WT_L1",
+      "src_Core/PLIC",
+      "src_Core/RegFiles",
+      "src_Testbench/Fabrics/AXI4",
+      "src_Testbench/SoC"
+    ],
+    "demote_errors": []
+  },
+  "flute_intermediate": {
+    "schema_version": "1.0",
+    "defines": [
+      "RV32",
+      "ISA_I",
+      "ISA_M",
+      "ISA_A",
+      "ISA_C",
+      "ISA_PRIV_M",
+      "ISA_PRIV_U",
+      "SHIFT_BARREL",
+      "MULT_SYNTH",
+      "Near_Mem_Caches",
+      "FABRIC64",
+      "WATCH_TOHOST"
+    ],
+    "search_paths": [
+      "%/Libraries",
+      "src_Core/BSV_Additional_Libs",
+      "src_Core/Cache_Config",
+      "src_Core/Core",
+      "src_Core/CPU",
+      "src_Core/Debug_Module",
+      "src_Core/ISA",
+      "src_Core/Near_Mem_IO",
+      "src_Core/Near_Mem_VM_WT_L1",
+      "src_Core/PLIC",
+      "src_Core/RegFiles",
+      "src_Testbench/Fabrics/AXI4",
+      "src_Testbench/SoC"
+    ],
+    "demote_errors": []
+  },
+  "flute_maximum": {
+    "schema_version": "1.0",
+    "defines": [
+      "RV64",
+      "ISA_I",
+      "ISA_M",
+      "ISA_A",
+      "ISA_C",
+      "ISA_PRIV_M",
+      "ISA_PRIV_U",
+      "SHIFT_BARREL",
+      "MULT_SYNTH",
+      "Near_Mem_Caches",
+      "FABRIC64",
+      "WATCH_TOHOST",
+      "ISA_F",
+      "ISA_D",
+      "INCLUDE_FDIV",
+      "INCLUDE_FSQRT",
+      "INCLUDE_GDB_CONTROL",
+      "ISA_PRIV_S",
+      "SV39"
+    ],
+    "search_paths": [
+      "%/Libraries",
+      "src_Core/BSV_Additional_Libs",
+      "src_Core/Cache_Config",
+      "src_Core/Core",
+      "src_Core/CPU",
+      "src_Core/Debug_Module",
+      "src_Core/ISA",
+      "src_Core/Near_Mem_IO",
+      "src_Core/Near_Mem_VM_WB_L1",
+      "src_Core/PLIC",
+      "src_Core/RegFiles",
+      "src_Testbench/Fabrics/AXI4",
+      "src_Testbench/SoC"
+    ],
+    "demote_errors": [
+      "G0010",
+      "G0020",
+      "G0023",
+      "G0036",
+      "G0117"
+    ],
+    "source_parameters": {
+      "KB_per_Cache": 16,
+      "Ways_per_CSet": 4,
+      "BTB_Num_Sets": 1024,
+      "RAS_Capacity": 32,
+      "TLB0_Size": 32
+    }
+  },
+  "piccolo_minimal": {
+    "schema_version": "1.0",
+    "defines": [
+      "RV32",
+      "ISA_I",
+      "ISA_PRIV_M",
+      "ISA_PRIV_U",
+      "SHIFT_BARREL",
+      "MULT_SYNTH",
+      "Near_Mem_Caches",
+      "FABRIC64"
+    ],
+    "search_paths": [
+      "%/Libraries",
+      "src_Core/BSV_Additional_Libs",
+      "src_Core/Core",
+      "src_Core/CPU",
+      "src_Core/Debug_Module",
+      "src_Core/ISA",
+      "src_Core/Near_Mem_IO",
+      "src_Core/Near_Mem_VM",
+      "src_Core/PLIC",
+      "src_Core/RegFiles",
+      "src_SSITH_P1/src_BSV",
+      "src_Testbench/Fabrics/AXI4"
+    ],
+    "demote_errors": []
+  },
+  "piccolo_intermediate": {
+    "schema_version": "1.0",
+    "defines": [
+      "RV32",
+      "ISA_PRIV_M",
+      "ISA_PRIV_U",
+      "ISA_I",
+      "ISA_M",
+      "ISA_A",
+      "ISA_C",
+      "SHIFT_BARREL",
+      "MULT_SYNTH",
+      "Near_Mem_Caches",
+      "FABRIC64"
+    ],
+    "search_paths": [
+      "%/Libraries",
+      "src_Core/BSV_Additional_Libs",
+      "src_Core/Core",
+      "src_Core/CPU",
+      "src_Core/Debug_Module",
+      "src_Core/ISA",
+      "src_Core/Near_Mem_IO",
+      "src_Core/Near_Mem_VM",
+      "src_Core/PLIC",
+      "src_Core/RegFiles",
+      "src_SSITH_P1/src_BSV",
+      "src_Testbench/Fabrics/AXI4"
+    ],
+    "demote_errors": []
+  }
+}
