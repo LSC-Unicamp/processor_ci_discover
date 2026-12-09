@@ -3584,9 +3584,15 @@ def generate_processor_config(
 
             def validate_generated_app(main_class: str, top: str, generated_files: list[str]) -> bool | None:
                 """Try an App's emitted tops before accepting its generator output."""
-                nonlocal last_generator_rejection_end
+                nonlocal artifact_error, last_generator_rejection_end
                 if not generated_files:
                     return False
+                try:
+                    for name in generated_files:
+                        digest_preparation_artifact(stage, name, max_bytes=16 * 1024 * 1024)
+                except (ArtifactRejected, OSError, ValueError) as exc:
+                    artifact_error = f"unsafe generated input before lint: {exc}"
+                    return None
                 generator_index = len(invocation_evidence) - 1
                 absolute = [str(stage / name) for name in generated_files]
                 direct = generated_rtl_closure(absolute, top)
