@@ -778,6 +778,66 @@ def _verify_generated_lineage(repo_root, stage, source_files, generated_files,
     return lineage
 
 
+def _bluespec_rtl_closure(stage: Path, authored_root: Path, top: str) -> tuple[list[str], list[str]]:
+    """Select emitted modules and repository RTL providers needed by a BSC top.
+
+    An emitted file is new or differs from the authored checkout.  When the
+    checkout contains several providers for one library module, prefer the
+    shortest repository path and let the actual frontend validate the choice.
+    No reference configuration participates in this selection.
+    """
+    from ..lang.chisel_manager import generated_rtl_closure
+
+    staged = []
+    for path in stage.rglob("*.v"):
+        rel = path.relative_to(stage)
+        if ".git" in rel.parts or path.is_symlink() or not path.is_file():
+            continue
+        staged.append(rel.as_posix())
+    if len(staged) > 4096:
+        raise ArtifactRejected("too many Bluespec RTL files to plan")
+    staged.sort()
+    generated = []
+    static = []
+    for rel in staged:
+        current = stage / rel
+        original = authored_root / rel
+        current_digest = digest_preparation_artifact(stage, rel, max_bytes=16 * 1024 * 1024)
+        if not original.exists() or original.is_symlink():
+            generated.append(rel)
+        elif digest_preparation_artifact(authored_root, rel, max_bytes=16 * 1024 * 1024) != current_digest:
+            generated.append(rel)
+        else:
+            static.append(rel)
+    # A static file can declare several modules. Keep one deterministic
+    # provider per module; duplicate declarations in selected files still
+    # make generated_rtl_closure fail closed.
+    generated_modules = set()
+    for rel in generated:
+        content = (stage / rel).read_text(encoding="utf-8", errors="replace")
+        generated_modules.update(re.findall(r"(?m)^\s*module\s+(\w+)", content))
+    providers: dict[str, str] = {}
+    for rel in static:
+        content = (stage / rel).read_text(encoding="utf-8", errors="replace")
+        for module in re.findall(r"(?m)^\s*module\s+(\w+)", content):
+            if module in generated_modules:
+                continue
+            candidate = (len(Path(rel).parts), len(rel), rel)
+            previous = providers.get(module)
+            if previous is None or candidate < (len(Path(previous).parts), len(previous), previous):
+                providers[module] = rel
+    selected_static = sorted(set(providers.values()))
+    paths = [str(stage / rel) for rel in generated + selected_static]
+    selected = generated_rtl_closure(paths, top)
+    if not selected:
+        raise ArtifactRejected("Bluespec RTL dependency closure is ambiguous or missing")
+    closure = [Path(path).relative_to(stage).as_posix() for path in selected]
+    emitted = [rel for rel in closure if rel in set(generated)]
+    if not emitted:
+        raise ArtifactRejected("Bluespec top has no emitted RTL")
+    return closure, emitted
+
+
 def _record_recipe_proposals(context, family, language, authored_sources, evidence,
                              launched_argv, recipe_id):
     """Project ordered branch evidence; only our bounded launches attest review."""
@@ -3272,58 +3332,42 @@ def generate_processor_config(
                     expected = Path(config["files"][0])
                     if expected.is_absolute() or ".." in expected.parts or expected.name != artifact:
                         raise ArtifactRejected("unsafe generated output path")
-                    digest = digest_preparation_artifact(stage, expected, max_bytes=16 * 1024 * 1024)
-                    dir_fd = os.open(stage, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-                    try:
-                        for component in expected.parts[:-1]:
-                            next_fd = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
-                                              dir_fd=dir_fd)
-                            os.close(dir_fd)
-                            dir_fd = next_fd
-                        fd = os.open(expected.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
-                                     dir_fd=dir_fd)
-                        try:
-                            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                                raise ArtifactRejected("generated RTL is not regular")
-                            data = bytearray()
-                            while len(data) <= 16 * 1024 * 1024:
-                                chunk = os.read(fd, min(65536, 16 * 1024 * 1024 + 1 - len(data)))
-                                if not chunk:
-                                    break
-                                data.extend(chunk)
-                            if len(data) > 16 * 1024 * 1024 or hashlib.sha256(data).hexdigest() != digest:
-                                raise ArtifactRejected("generated RTL changed or exceeded byte cap")
-                        finally:
-                            os.close(fd)
-                    finally:
-                        os.close(dir_fd)
-                    invocation_evidence[-1]["artifact_digests"] = {expected.as_posix(): digest}
+                    closure, emitted = _bluespec_rtl_closure(stage, Path(destination_path), top)
+                    if expected.as_posix() not in closure:
+                        raise ArtifactRejected("BSC top absent from selected RTL closure")
+                    artifacts = {rel: digest_preparation_artifact(stage, rel, max_bytes=16 * 1024 * 1024)
+                                 for rel in emitted}
+                    invocation_evidence[-1]["artifact_digests"] = artifacts
                     bsv_sources = config.get("source_files") or [
                         Path(name).relative_to(destination_path).as_posix()
                         for name in find_bsv_files(destination_path)
                     ]
                     lineage = _verify_generated_lineage(
                         destination_path, stage, bsv_sources,
-                        [expected.as_posix()], invocation_evidence,
+                        emitted, invocation_evidence,
                         "bluespec-reviewed-bsc-v1")
                     if not lineage.publishable:
                         raise ArtifactRejected("; ".join(lineage.errors))
-                    target = Path(destination_path) / expected
-                    parent = target.parent
-                    if not parent.is_dir() or not parent.resolve().is_relative_to(Path(destination_path).resolve()):
-                        raise ArtifactRejected("generated output directory escapes checkout")
-                    if any(p.is_symlink() for p in [parent, *parent.parents] if p == Path(destination_path) or Path(destination_path) in p.parents):
-                        raise ArtifactRejected("generated output directory is a symlink")
-                    with tempfile.NamedTemporaryFile(dir=parent, prefix=".bsc-", delete=False) as output:
-                        temporary = Path(output.name)
-                        output.write(data)
-                        output.flush()
-                        os.fsync(output.fileno())
-                    try:
-                        os.replace(temporary, target)
-                    finally:
-                        temporary.unlink(missing_ok=True)
-                    invocation_evidence[-1]["artifact_digests"] = {expected.as_posix(): digest}
+                    for rel in emitted:
+                        target = Path(destination_path) / rel
+                        parent = target.parent
+                        if (not parent.is_dir() or parent.is_symlink()
+                                or not parent.resolve().is_relative_to(Path(destination_path).resolve())):
+                            raise ArtifactRejected("generated output directory escapes checkout")
+                        data = (stage / rel).read_bytes()
+                        if hashlib.sha256(data).hexdigest() != artifacts[rel]:
+                            raise ArtifactRejected("generated RTL changed after lineage verification")
+                        with tempfile.NamedTemporaryFile(dir=parent, prefix=".bsc-", delete=False) as output:
+                            temporary = Path(output.name)
+                            output.write(data)
+                            output.flush()
+                            os.fsync(output.fileno())
+                        try:
+                            os.replace(temporary, target)
+                        finally:
+                            temporary.unlink(missing_ok=True)
+                    config["files"] = [config["files"][0] if rel == expected.as_posix() else rel
+                                       for rel in closure]
             except (ArtifactRejected, OSError, ValueError) as exc:
                 preparation_blocked = True
                 if invocation_evidence:
