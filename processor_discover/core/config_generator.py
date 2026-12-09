@@ -3217,7 +3217,16 @@ def generate_processor_config(
 
                 def _run_bsc(argv, cwd, limit):
                     # No prior retry's RTL may satisfy a later invocation.
-                    old_output = stage / (argv[argv.index("-g") + 1] + ".v")
+                    source_arg = Path(argv[-1])
+                    if source_arg.is_absolute() or ".." in source_arg.parts:
+                        return SimpleNamespace(returncode=None, stdout="", stderr="unsafe BSC source path",
+                                               outcome="blocked", evidence={"reason": "unsafe BSC source path"})
+                    old_output = stage / source_arg.parent / (argv[argv.index("-g") + 1] + ".v")
+                    if (not old_output.parent.is_dir()
+                            or old_output.parent.resolve() != old_output.parent
+                            or not old_output.parent.resolve().is_relative_to(stage.resolve())):
+                        return SimpleNamespace(returncode=None, stdout="", stderr="unsafe BSC output directory",
+                                               outcome="blocked", evidence={"reason": "unsafe BSC output directory"})
                     if old_output.is_file() or old_output.is_symlink():
                         old_output.unlink()
                     if not shutil.which(argv[0]):
@@ -3260,10 +3269,19 @@ def generate_processor_config(
                     artifact = top + ".v"
                     if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", top):
                         raise ArtifactRejected("unsafe generated module name")
-                    digest = digest_preparation_artifact(stage, artifact, max_bytes=16 * 1024 * 1024)
-                    root_fd = os.open(stage, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                    expected = Path(config["files"][0])
+                    if expected.is_absolute() or ".." in expected.parts or expected.name != artifact:
+                        raise ArtifactRejected("unsafe generated output path")
+                    digest = digest_preparation_artifact(stage, expected, max_bytes=16 * 1024 * 1024)
+                    dir_fd = os.open(stage, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
                     try:
-                        fd = os.open(artifact, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=root_fd)
+                        for component in expected.parts[:-1]:
+                            next_fd = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                                              dir_fd=dir_fd)
+                            os.close(dir_fd)
+                            dir_fd = next_fd
+                        fd = os.open(expected.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                                     dir_fd=dir_fd)
                         try:
                             if not stat.S_ISREG(os.fstat(fd).st_mode):
                                 raise ArtifactRejected("generated RTL is not regular")
@@ -3278,10 +3296,7 @@ def generate_processor_config(
                         finally:
                             os.close(fd)
                     finally:
-                        os.close(root_fd)
-                    expected = Path(config["files"][0])
-                    if expected.is_absolute() or ".." in expected.parts or expected.name != artifact:
-                        raise ArtifactRejected("unsafe generated output path")
+                        os.close(dir_fd)
                     invocation_evidence[-1]["artifact_digests"] = {expected.as_posix(): digest}
                     bsv_sources = config.get("source_files") or [
                         Path(name).relative_to(destination_path).as_posix()
@@ -3323,7 +3338,7 @@ def generate_processor_config(
                 try:
                     authored = [Path(name).relative_to(destination_path).as_posix()
                                 for name in find_bsv_files(destination_path)]
-                    expected = [config["top_module"] + ".v"] if config and config.get("top_module") else []
+                    expected = list(config.get("files") or []) if config else []
                     lineage = _verify_generated_lineage(destination_path, stage, authored,
                                                         expected, invocation_evidence,
                                                         "bluespec-reviewed-bsc-v1")

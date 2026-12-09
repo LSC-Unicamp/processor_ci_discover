@@ -82,3 +82,33 @@ def test_bsc_saved_command_replays_across_roots(tmp_path, monkeypatch):
                                          timeout_seconds=30, output_limit_bytes=1024 * 1024)
         assert replay.sandbox_started and replay.outcome == "success" and replay.exit_code == 0
         assert sha256((scratch / "mkTop.v").read_bytes()).hexdigest() == digest
+
+
+def test_nested_bsc_output_is_captured_at_its_actual_source_path(tmp_path, monkeypatch):
+    controlled_root = os.environ.get("DISCOVER_PHASE2A_BSC_ROOT")
+    if not controlled_root:
+        pytest.skip("pinned controlled BSC toolchain path was not supplied")
+    bsc = Path(controlled_root) / "bin/bsc"
+    bsc_core = Path(controlled_root) / "bin/core/bsc"
+    if not bsc.is_file() or not bsc_core.is_file() or sha256(bsc_core.read_bytes()).hexdigest() != BSC_SHA256:
+        pytest.skip("pinned controlled BSC executable is unavailable")
+    monkeypatch.setenv("DISCOVER_BSC_EXECUTABLE", str(bsc))
+    repo = tmp_path / "repo"
+    source = repo / "src_Core/Core/Top.bsv"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(FIXTURE.read_bytes())
+    output = tmp_path / "out"
+    output.mkdir()
+    generate_processor_config("https://example.invalid/demo", str(output),
+                              local_repo=str(repo), core_name="demo",
+                              add_to_config=False, max_candidates=2)
+    generated = repo / "src_Core/Core/mkTop.v"
+    assert generated.is_file()
+    report = json.loads((output / "discovery/demo/report.json").read_text())
+    assert report["successful_candidate"] is not None
+    candidate = report["successful_candidate"]
+    assert candidate["top_module"] == "mkTop"
+    bsc_invocations = [entry for entry in candidate["invocations"] if entry["command"] == "bsc"]
+    assert bsc_invocations[-1]["artifact_digests"] == {
+        "src_Core/Core/mkTop.v": sha256(generated.read_bytes()).hexdigest(),
+    }
