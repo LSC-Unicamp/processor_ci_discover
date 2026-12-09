@@ -1679,6 +1679,7 @@ def generated_rtl_closure(files: List[str], top_module: str) -> List[str]:
     validates the resulting closure with the actual HDL frontend.
     """
     from ..core.file_manager import analyze_file_dependencies
+    from ..core.graph import find_module_instances
 
     declarations: dict[str, str] = {}
     for path in files:
@@ -1701,7 +1702,14 @@ def generated_rtl_closure(files: List[str], top_module: str) -> List[str]:
         needed.add(name)
         selected_file = declarations.get(name)
         if selected_file:
-            pending.extend(sorted(analyze_file_dependencies(selected_file) - needed))
+            source = Path(selected_file).read_text(encoding="utf-8", errors="replace")
+            # The older dependency scanner stops at the first ')' in a
+            # parameterized instance. Generated black boxes often use nested
+            # parameter expressions, so resolve instances against the known
+            # emitted declarations with the balanced-parenthesis scanner.
+            dependencies = analyze_file_dependencies(selected_file)
+            dependencies.update(find_module_instances(source, list(declarations)))
+            pending.extend(sorted(dependencies - needed))
     selected = {declarations[name] for name in needed if name in declarations}
     return [path for path in files if path in selected]
 

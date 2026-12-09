@@ -181,6 +181,29 @@ def test_generated_sv_closure_selects_requested_core(tmp_path):
     assert len(evidence[0]["all_generated_files"]) == 3
 
 
+def test_generated_closure_keeps_parameterized_black_box(tmp_path):
+    cpu = tmp_path / "Cpu.sv"
+    timeout = tmp_path / "PlusArgTimeout.sv"
+    reader = tmp_path / "plusarg_reader.v"
+    board = tmp_path / "Board.sv"
+    cpu.write_text("module Cpu; PlusArgTimeout timer(); endmodule\n")
+    timeout.write_text(
+        "module PlusArgTimeout;\n"
+        "  plusarg_reader #(\n"
+        "    .DEFAULT(0),\n"
+        '    .FORMAT("max_core_cycles=%d"),\n'
+        "    .WIDTH(32)\n"
+        "  ) plusarg_reader (\n"
+        "    .out (value)\n"
+        "  );\n"
+        "endmodule\n"
+    )
+    reader.write_text("module plusarg_reader; endmodule\n")
+    board.write_text("module Board; Cpu cpu(); endmodule\n")
+    assert generated_rtl_closure([str(reader), str(cpu), str(timeout), str(board)], "Cpu") == [
+        str(reader), str(cpu), str(timeout)]
+
+
 def test_generated_scala_core_is_validated_as_bounded_alternative(tmp_path):
     from processor_discover.core.api import RunContext
     from processor_discover.core.config_generator import _generated_scala_alternatives
