@@ -734,6 +734,10 @@ def find_all_main_apps(
             # For SpinalHDL, look for SpinalVerilog or SpinalConfig
             if hdl_type == "spinalhdl":
                 if "SpinalVerilog" in content or "SpinalConfig" in content:
+                    generation = re.search(r"\b(?:generateVerilog|SpinalVerilog)\b", content)
+                    direct_top_call = bool(generation and top_module and re.search(
+                        rf"\b{re.escape(top_module)}\s*\(", content[generation.start():generation.start() + 3000]
+                    ))
                     # Look for module instantiation - prioritize patterns near SpinalVerilog/SpinalConfig
                     # Pattern 1: SpinalVerilog{ new Module }
                     spinal_block_pattern = re.search(
@@ -790,8 +794,9 @@ def find_all_main_apps(
                                     instantiated_module = module_name
                                     break
                             else:
-                                # No valid module found
-                                continue
+                                if not direct_top_call:
+                                    continue
+                                instantiated_module = top_module
                     elif spinal_block_pattern:
                         instantiated_module = spinal_block_pattern.group(1)
                     else:
@@ -800,8 +805,18 @@ def find_all_main_apps(
                             r"new\s+(\w+)\s*[(\[]", content
                         )
                         if not module_instantiation:
-                            continue
-                        instantiated_module = module_instantiation.group(1)
+                            if not direct_top_call:
+                                continue
+                            instantiated_module = top_module
+                        else:
+                            instantiated_module = module_instantiation.group(1)
+
+                    # Spinal generators may call the selected Component as a
+                    # companion-object apply rather than `new Top(...)`.
+                    # Keep this tied to a real generation call in the same
+                    # source file; the frontend still verifies the output.
+                    if direct_top_call:
+                        instantiated_module = top_module
 
                     # Get package name
                     package = get_module_package(scala_file)
@@ -1020,6 +1035,20 @@ def find_all_main_apps(
         print(f"  {idx+1}. {app_name} -> {inst_module} (score: {score})")
 
     return candidates
+
+
+def _app_belongs_to_build_project(app_path: str, build_file: str) -> bool:
+    """Exclude generator Apps owned by nested dependency builds."""
+    project_root = Path(build_file).resolve().parent
+    app = Path(app_path).resolve()
+    if not app.is_relative_to(project_root):
+        return False
+    for parent in app.parents:
+        if parent == project_root:
+            return True
+        if any((parent / name).is_file() for name in ("build.sbt", "build.sc", "build.mill")):
+            return False
+    return False
 
 
 def find_existing_main_app(
@@ -2164,6 +2193,9 @@ def process_chisel_project(
     app_candidates = ([(0, str(makefile), "verilog", "verilog", top_module)]
                       if build_tool == "make" else
                       find_all_main_apps(directory, top_module, hdl_type, repo_name))
+    if pinned_tools and build_tool != "make":
+        app_candidates = [candidate for candidate in app_candidates
+                          if _app_belongs_to_build_project(candidate[1], build_file)]
     if reviewed_sbt_recipe is not None:
         app_candidates = [candidate for candidate in app_candidates
                           if candidate[2] == reviewed_sbt_recipe["main_class"]]

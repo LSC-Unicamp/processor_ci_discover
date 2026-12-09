@@ -6,7 +6,10 @@ import pytest
 
 from processor_discover.core.generator_tools import validate_generator_tools
 from processor_discover.core.preparation_isolation import build_preparation_sandbox_argv
-from processor_discover.lang.chisel_manager import emit_verilog, find_build_file, generated_rtl_closure
+from processor_discover.lang.chisel_manager import (
+    _app_belongs_to_build_project, emit_verilog, find_all_main_apps,
+    find_build_file, generated_rtl_closure,
+)
 
 
 def _bundle(tmp_path):
@@ -73,6 +76,26 @@ def test_pinned_project_does_not_claim_unrelated_nested_or_synthetic_build(tmp_p
     nested.mkdir(parents=True)
     (nested / "build.sc").write_text("object dependency extends ScalaModule\n")
     assert find_build_file(str(tmp_path), "Core", [("Core", str(source))], {"sbt"}) is None
+
+
+def test_spinal_companion_generator_ranks_selected_top_and_excludes_nested_build(tmp_path):
+    build = tmp_path / "build.sbt"
+    build.write_text('name := "root"\n')
+    app = tmp_path / "src/main/scala/cpu/Generate.scala"
+    app.parent.mkdir(parents=True)
+    app.write_text("package cpu\nobject Generate extends App {\n"
+                   "  val cfg = SpinalConfig()\n  cfg.generateVerilog { Cpu(plugins) }\n}\n")
+    nested = tmp_path / "ext/SpinalHDL"
+    nested.mkdir(parents=True)
+    (nested / "build.sbt").write_text('name := "dependency"\n')
+    dep_app = nested / "src/main/scala/Hub.scala"
+    dep_app.parent.mkdir(parents=True)
+    dep_app.write_text("object HubGen extends App { SpinalVerilog { new Hub() } }\n")
+    candidates = find_all_main_apps(str(tmp_path), "Cpu", "spinalhdl", "cpu")
+    assert candidates[0][1] == str(app)
+    assert candidates[0][4] == "Cpu"
+    assert _app_belongs_to_build_project(str(app), str(build))
+    assert not _app_belongs_to_build_project(str(dep_app), str(build))
 
 
 def test_mill_source_module_and_chisel_emitter_arguments(tmp_path):
