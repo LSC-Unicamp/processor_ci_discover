@@ -2168,7 +2168,8 @@ def process_chisel_project(
 
     # Step 5: Configure build file (build.sbt or build.sc) - passing modules to find correct build file
     makefile = Path(directory) / "Makefile"
-    if ((Path(directory) / "build.mill").is_file() and makefile.is_file()
+    if (any((Path(directory) / name).is_file() for name in ("build.mill", "build.sc"))
+            and makefile.is_file()
             and re.search(r"(?m)^verilog\s*:", makefile.read_text(errors="replace"))):
         build_file, build_tool = str(makefile), "make"
     else:

@@ -3519,10 +3519,12 @@ def generate_processor_config(
                 )
 
             makefile = Path(stage) / "Makefile"
-            is_make_generator = ((Path(stage) / "build.mill").is_file() and makefile.is_file()
+            is_make_generator = (any((Path(stage) / name).is_file() for name in ("build.mill", "build.sc"))
+                                 and makefile.is_file()
                                  and bool(re.search(r"(?m)^verilog\s*:", makefile.read_text(errors="replace"))))
             selected_make_vars = dict(generator_make_vars or {})
-            if is_make_generator and generator_tools and "firtool" in generator_tools["executables"]:
+            if (is_make_generator and generator_tools and "firtool" in generator_tools["executables"]
+                    and re.search(r"\bFIRTOOL\b", makefile.read_text(errors="replace"))):
                 selected_make_vars["FIRTOOL"] = generator_tools["executables"]["firtool"]
             config = process_chisel_project(
                 str(stage), repo_name, invocation_evidence=invocation_evidence,
