@@ -123,6 +123,30 @@ def test_legacy_entry_point_prefers_variant_source_directory(tmp_path):
     assert "rv32_2stage" in candidates[0][1]
 
 
+def test_sbt_subproject_entry_point_selects_source_declared_project(tmp_path):
+    (tmp_path / "build.sbt").write_text(
+        'lazy val rv32_1stage = (project in file("src/rv32_1stage"))\n'
+        'lazy val rv32_2stage = (project in file("src/rv32_2stage"))\n'
+    )
+    app = tmp_path / "src/rv32_2stage/top.scala"
+    app.parent.mkdir(parents=True)
+    app.write_text("package Sodor\nobject elaborate { def main(args: Array[String]): Unit = "
+                   "chisel3.Driver.execute(args, () => new Top) }\n")
+    seen = []
+
+    def runner(argv, cwd, timeout):
+        from types import SimpleNamespace
+        seen.append(argv)
+        return SimpleNamespace(outcome="failure", exit_code=1, output=b"missing dependency",
+                               output_bytes_seen=18, elapsed_seconds=0.1,
+                               sandbox_started=True, effective_argv=argv,
+                               generated_paths=[])
+
+    emit_verilog(str(tmp_path), str(app), main_class_override="Sodor.elaborate",
+                 build_tool="sbt", execution_runner=runner, invocation_evidence=[])
+    assert seen[0] == ["sbt", "project rv32_2stage", "runMain Sodor.elaborate"]
+
+
 def test_chisel_emitter_accepts_new_core_without_constructor_parentheses(tmp_path):
     app = tmp_path / "src/main/scala/RvbEmit.scala"
     app.parent.mkdir(parents=True)

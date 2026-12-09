@@ -1968,6 +1968,20 @@ def emit_verilog(
         # SBT command: sbt "runMain package.ClassName"
         command_name = "sbt"
         argv = [f"runMain {main_class}"]
+        build_sbt = Path(directory) / "build.sbt"
+        if build_sbt.is_file():
+            build_text = build_sbt.read_text(encoding="utf-8", errors="replace")
+            app = Path(main_app).resolve()
+            projects = []
+            for project, source_dir in re.findall(
+                r'lazy\s+val\s+(\w+)\s*=\s*\(\s*project\s+in\s+file\(\s*"([^"]+)"\s*\)\s*\)',
+                build_text,
+            ):
+                project_root = (Path(directory) / source_dir).resolve()
+                if (project_root != Path(directory).resolve() and app.is_relative_to(project_root)):
+                    projects.append((len(project_root.parts), project))
+            if projects:
+                argv.insert(0, f"project {max(projects)[1]}")
         # A coordinator-pinned JDK is an effective build input. Keep it in
         # the inner argv so the saved command replays with the same runtime.
         java_home = None if pinned_tools else os.environ.get("DISCOVER_CHISEL_JAVA_HOME")
@@ -2219,6 +2233,9 @@ def process_chisel_project(
     makefile = Path(directory) / "Makefile"
     if (any((Path(directory) / name).is_file() for name in ("build.mill", "build.sc"))
             and makefile.is_file()
+            and not (available_build_tools is not None
+                     and "sbt" in available_build_tools and "mill" not in available_build_tools
+                     and (Path(directory) / "build.sbt").is_file())
             and re.search(r"(?m)^verilog\s*:", makefile.read_text(errors="replace"))):
         build_file, build_tool = str(makefile), "make"
     else:

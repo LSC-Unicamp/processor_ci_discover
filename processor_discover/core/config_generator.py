@@ -3568,6 +3568,9 @@ def generate_processor_config(
             makefile = Path(stage) / "Makefile"
             is_make_generator = (any((Path(stage) / name).is_file() for name in ("build.mill", "build.sc"))
                                  and makefile.is_file()
+                                 and not (generator_tools and "sbt" in generator_tools["executables"]
+                                          and "mill" not in generator_tools["executables"]
+                                          and (Path(stage) / "build.sbt").is_file())
                                  and bool(re.search(r"(?m)^verilog\s*:", makefile.read_text(errors="replace"))))
             selected_make_vars = dict(generator_make_vars or {})
             if (is_make_generator and generator_tools and "mill" in generator_tools["executables"]
