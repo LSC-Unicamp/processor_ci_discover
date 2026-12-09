@@ -41,6 +41,7 @@ from ..core.heuristics import (
     is_peripheral_like_name as _is_peripheral_like_name,
     reachable_size as _reachable_size,
 )
+from ..core.preparation_isolation import source_owned_noop_home
 
 
 def _is_functional_unit_name(name: str) -> bool:
@@ -2006,6 +2007,8 @@ def emit_verilog(
     main_app_path = main_app if os.path.isabs(main_app) else os.path.join(directory, main_app)
     input_rel = os.path.relpath(main_app_path, repo_root or directory).replace(os.sep, "/")
     input_files = [input_rel]
+    if source_owned_noop_home(Path(repo_root or directory), Path(directory)) is not None:
+        input_files.append("env.sh")
     build_inputs = [Path(directory) / ("Makefile" if build_tool == "make" else
                                        ("build.mill" if (Path(directory) / "build.mill").is_file() else "build.sc")
                                        if build_tool == "mill" else "build.sbt")]

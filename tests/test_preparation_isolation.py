@@ -80,6 +80,28 @@ def test_sandbox_drops_inherited_environment(tmp_path, monkeypatch):
     assert set(observed) <= {"PATH", "HOME", "TMPDIR", "XDG_CACHE_HOME", "PWD"}
 
 
+def test_literal_source_owned_noop_home_reaches_isolated_generator(tmp_path):
+    if shutil.which("bwrap") is None:
+        pytest.skip("Bubblewrap is unavailable")
+    repo, config, scratch = _roots(tmp_path)
+    declaration = scratch / "env.sh"
+    declaration.write_text("export NOOP_HOME=$(pwd)\n")
+    argv = build_preparation_sandbox_argv(["/usr/bin/env"], repo, config, scratch)
+    result = subprocess.run(argv, capture_output=True, text=True, timeout=10)
+    if result.returncode != 0 and "Operation not permitted" in result.stderr:
+        pytest.skip("Bubblewrap user namespaces are unavailable")
+    assert result.returncode == 0, result.stderr
+    assert f"NOOP_HOME={scratch.resolve()}" in result.stdout.splitlines()
+
+    declaration.write_text("export NOOP_HOME=$(cat /etc/passwd)\n")
+    argv = build_preparation_sandbox_argv(["/usr/bin/env"], repo, config, scratch)
+    assert "NOOP_HOME" not in argv
+    declaration.unlink()
+    declaration.symlink_to(repo / "outside")
+    argv = build_preparation_sandbox_argv(["/usr/bin/env"], repo, config, scratch)
+    assert "NOOP_HOME" not in argv
+
+
 def test_sbt_uses_disposable_java_home_and_tmp(tmp_path):
     repo, config, scratch = _roots(tmp_path)
     argv = build_preparation_sandbox_argv(["sbt", "runMain CpuMain"], repo, config, scratch)

@@ -28,6 +28,23 @@ from pathlib import Path
 from typing import Sequence
 
 
+def source_owned_noop_home(source_root: Path, work_dir: Path) -> Path | None:
+    """Recognize the one literal repository-root NOOP_HOME export without running a shell."""
+    if source_root != work_dir:
+        return None
+    declaration = source_root / "env.sh"
+    if declaration.is_symlink() or not declaration.is_file():
+        return None
+    try:
+        if declaration.stat().st_size > 128:
+            return None
+        if declaration.read_bytes().strip() == b"export NOOP_HOME=$(pwd)":
+            return source_root
+    except OSError:
+        pass
+    return None
+
+
 class ArtifactRejected(ValueError):
     """Raised when an artifact path or content violates safety constraints.
 
@@ -432,6 +449,8 @@ def build_preparation_sandbox_argv(
         "XDG_CACHE_HOME",
         str(scratch_resolved / "cache"),
     ]
+    if source_owned_noop_home(scratch_resolved, working) is not None:
+        result.extend(["--setenv", "NOOP_HOME", str(scratch_resolved)])
     if generator_tools is not None:
         # The trusted caller validated paths and digests before repository access.
         tools = generator_tools["executables"]
