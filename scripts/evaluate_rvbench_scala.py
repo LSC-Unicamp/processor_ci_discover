@@ -166,7 +166,11 @@ def run_one(row: dict, output: Path, discover: Path, timeout: float,
     auto = record["runs"].get("autonomous", {})
     assessment = auto.get("assessment") or {}
     if auto.get("outcome") == "validated":
+        reference = assessment.get("reference_candidate_artifacts") or []
+        alternative = any(item.get("status") == "compilation_success" and item.get("saved_config")
+                          for item in reference)
         record["evaluation_outcome"] = ("matching_top_validated" if assessment.get("top_match") is True
+                                        else "matching_top_alternative_validated" if alternative
                                         else "different_top_validated")
     elif auto.get("outcome") == "timeout":
         record["evaluation_outcome"] = "timeout"

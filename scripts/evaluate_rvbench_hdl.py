@@ -413,6 +413,7 @@ def reference_candidate_artifacts(run_dir: Path, key: str, native_top: str | Non
     report = report if isinstance(report, dict) else {}
     root = run_dir / "config" / "discovery" / key
     saved = {}
+    saved_by_closure = {}
     for folder in (root / "candidates", root / "attempts"):
         for path in sorted(folder.glob("*.json")):
             try:
@@ -421,6 +422,18 @@ def reference_candidate_artifacts(run_dir: Path, key: str, native_top: str | Non
                 identity = (evidence["candidate_id"], data["top_module"],
                             evidence["candidate_status"], evidence.get("top_file"))
             except (OSError, ValueError, KeyError, TypeError):
+                try:
+                    data = json.loads(path.read_text())
+                    evidence = data["discovery"]
+                    closure = data.get("sim_files") or data.get("files") or []
+                    command = evidence.get("validation_gate", {}).get("command")
+                    if (isinstance(closure, list) and closure and all(isinstance(item, str) for item in closure)
+                            and isinstance(command, list) and command and all(isinstance(item, str) for item in command)):
+                        closure = tuple(closure)
+                        saved_by_closure.setdefault((data["top_module"], evidence["candidate_status"],
+                                                     closure, tuple(command)), []).append(str(path))
+                except (OSError, ValueError, KeyError, TypeError):
+                    pass
                 continue
             saved.setdefault(identity, str(path))
     result = []
@@ -429,10 +442,15 @@ def reference_candidate_artifacts(run_dir: Path, key: str, native_top: str | Non
             continue
         identity = (candidate.get("candidate_id"), candidate.get("top_module"),
                     candidate.get("status"), candidate.get("top_file"))
+        files = candidate.get("files") or []
+        closure = tuple(files) if isinstance(files, list) and all(isinstance(item, str) for item in files) else ()
+        command = candidate.get("compile_command") or []
+        command = tuple(command) if isinstance(command, list) and all(isinstance(item, str) for item in command) else ()
+        closure_matches = saved_by_closure.get((native_top, candidate.get("status"), closure, command), [])
         result.append({"candidate_id": candidate.get("candidate_id"),
                        "top": native_top, "status": candidate.get("status"),
                        "top_file": candidate.get("top_file"),
-                       "saved_config": saved.get(identity)})
+                       "saved_config": saved.get(identity) or (closure_matches[0] if len(closure_matches) == 1 else None)})
     return result
 
 

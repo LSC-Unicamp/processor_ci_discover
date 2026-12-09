@@ -277,6 +277,22 @@ def test_reference_artifact_requires_matching_id_top_status_and_file(tmp_path):
     assert evaluation.reference_candidate_artifacts(run_dir, "demo", "cpu", report)[0]["saved_config"] is None
 
 
+def test_generated_alternative_without_saved_id_requires_exact_closure_and_job(tmp_path):
+    run_dir = tmp_path / "case/autonomous"
+    folder = run_dir / "config/discovery/demo/candidates"
+    folder.mkdir(parents=True)
+    saved = folder / "demo_Core_success.json"
+    saved.write_text(json.dumps({"top_module": "Core", "sim_files": ["Core.sv"],
+                                 "discovery": {"candidate_status": "compilation_success",
+                                               "validation_gate": {"command": ["verilator", "--top-module", "Core", "Core.sv"]}}}))
+    candidate = {"candidate_id": "report-only-id", "top_module": "Core",
+                 "status": "compilation_success", "files": ["Core.sv"],
+                 "compile_command": ["verilator", "--top-module", "Core", "Core.sv"]}
+    assert evaluation.reference_candidate_artifacts(run_dir, "demo", "Core", {"candidates": [candidate]})[0]["saved_config"] == str(saved)
+    candidate["compile_command"][-1] = "Other.sv"
+    assert evaluation.reference_candidate_artifacts(run_dir, "demo", "Core", {"candidates": [candidate]})[0]["saved_config"] is None
+
+
 def test_successful_run_preserves_neutral_config_and_removes_temporary_clone(tmp_path):
     source = tmp_path / "cpu_repo"
     source.mkdir()
