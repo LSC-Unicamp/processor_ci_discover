@@ -136,6 +136,12 @@ def main() -> int:
     bsc = (args.bsc or bench / "toolchain/bsc/bin/bsc").resolve(strict=True)
     if not bsc.is_file() or not os.access(bsc, os.X_OK):
         parser.error("BSC executable unavailable")
+    version = subprocess.run([str(bsc), "-v"], capture_output=True, text=True, timeout=10)
+    version_lines = (version.stdout + version.stderr).splitlines()
+    if version.returncode != 0 or not version_lines:
+        parser.error("selected BSC executable cannot report its version")
+    frontend_versions = base.frontend_versions()
+    frontend_versions["bsc"] = version_lines[0]
     requested = set(args.keys.split(",")) if args.keys else None
     rows = cohort(bench, requested)
     all_rows = cohort(bench)
@@ -146,7 +152,7 @@ def main() -> int:
         "discover_revision": base.git_revision(discover),
         "discover_tree_sha256": base.tree_digest(discover),
         "harness_sha256": base.sha256(Path(__file__)),
-        "frontend_versions": base.frontend_versions(),
+        "frontend_versions": frontend_versions,
         "bsc_executable": str(bsc), "bsc_sha256": base.sha256(bsc),
         "selected_pins": [{key: row[key] for key in
                            ("key", "revision", "source_tree_digest", "native_config_sha256",
