@@ -679,7 +679,8 @@ def find_top_module(
 
 
 def find_all_main_apps(
-    directory: str, top_module: str, hdl_type: str = "chisel", repo_name: str = None
+    directory: str, top_module: str, hdl_type: str = "chisel", repo_name: str = None,
+    include_test_sources: bool = False,
 ) -> List[Tuple[int, str, str, str, str]]:
     """Find ALL existing main Apps that can generate Verilog, sorted by score.
 
@@ -690,6 +691,11 @@ def find_all_main_apps(
         List[Tuple[int, str, str, str, str]]: List of (score, file_path, main_class, app_name, instantiated_module)
     """
     scala_files = find_scala_files(directory)
+    if include_test_sources:
+        # A Mill build can explicitly expose a test module as its generator
+        # entry point. Inspect only that authored source directory, and only
+        # when the caller has confirmed the build declares a test module.
+        scala_files += sorted(glob.glob(f"{directory}/src/test/scala/**/*.scala", recursive=True))
 
     candidates = []
 
@@ -968,7 +974,8 @@ def find_all_main_apps(
             elif hdl_type == "chisel":
                 if "ChiselStage" in content or "emitVerilog" in content:
                     # Look for ANY module instantiation
-                    module_instantiation = re.search(r"new\s+(\w+)\s*[(\[]", content)
+                    source_without_comments = re.sub(r"/\*.*?\*/|//[^\n]*", "", content, flags=re.DOTALL)
+                    module_instantiation = re.search(r"new\s+(\w+)\s*[(\[]", source_without_comments)
                     if not module_instantiation:
                         continue
 
@@ -1870,7 +1877,10 @@ def emit_verilog(
                     # A project source directory matching a declared Mill object
                     # is stronger evidence than a generic 'design' name.
                     source_parts = Path(main_app).relative_to(directory).parts if Path(main_app).is_relative_to(directory) else ()
-                    matching_parts = [part for part in source_parts if part in module_matches]
+                    if source_parts[:3] == ("src", "test", "scala") and len(source_parts) > 3:
+                        matching_parts = [source_parts[3]] if source_parts[3] in module_matches else []
+                    else:
+                        matching_parts = [part for part in source_parts if part in module_matches]
                     if matching_parts:
                         mill_module = matching_parts[0]
                     else:
@@ -1886,8 +1896,22 @@ def emit_verilog(
             except Exception as e:
                 print(f"[WARNING] Could not parse build.sc: {e}")
 
+        mill_target = f"{mill_module}.runMain"
+        if build_sc and "/src/test/scala/" in str(Path(main_app).resolve()):
+            # A source-owned Mill Cross module may expose its generator in
+            # the test source set. Derive the target from the build declaration
+            # and the App's source directory; never guess a cross value.
+            source_parts = Path(main_app).resolve().relative_to(Path(directory).resolve()).parts
+            source_module = source_parts[3] if len(source_parts) > 3 and source_parts[:3] == ("src", "test", "scala") else None
+            if source_module == mill_module:
+                cross = re.search(
+                    rf"\bobject\s+{re.escape(mill_module)}\s+extends\s+Cross\[[^]]+\]\(\s*\"([A-Za-z0-9_-]+)\"\s*\)",
+                    content,
+                )
+                if cross and re.search(r"\bobject\s+test\s+extends\s+\w*ModuleTests\b", content):
+                    mill_target = f"{mill_module}[{cross.group(1)}].test.runMain"
         command_name = "mill"
-        argv = (["-i"] if mill_interactive else []) + [f"{mill_module}.runMain", main_class]
+        argv = (["-i"] if mill_interactive else []) + [mill_target, main_class]
         if "emitSystemVerilogFile" in Path(main_app).read_text(encoding="utf-8", errors="replace"):
             argv += ["--target-dir", "generated", "--split-verilog"]
         print(f"[INFO] Running Mill to generate Verilog (main class: {main_class})...")
@@ -2192,7 +2216,12 @@ def process_chisel_project(
     # Step 7: Try to find existing main Apps (get ALL candidates)
     app_candidates = ([(0, str(makefile), "verilog", "verilog", top_module)]
                       if build_tool == "make" else
-                      find_all_main_apps(directory, top_module, hdl_type, repo_name))
+                      find_all_main_apps(
+                          directory, top_module, hdl_type, repo_name,
+                          include_test_sources=(build_tool == "mill" and
+                              bool(re.search(r"\bobject\s+test\s+extends\s+\w*ModuleTests\b",
+                                  Path(build_file).read_text(encoding="utf-8", errors="replace")))),
+                      ))
     if pinned_tools and build_tool != "make":
         app_candidates = [candidate for candidate in app_candidates
                           if _app_belongs_to_build_project(candidate[1], build_file)]

@@ -126,6 +126,37 @@ def test_mill_source_module_and_chisel_emitter_arguments(tmp_path):
     assert evidence[0]["generated_files"] == ["generated/Cpu.sv"]
 
 
+def test_source_owned_mill_cross_test_generator_target(tmp_path):
+    (tmp_path / "build.sc").write_text(
+        'object cpu extends Cross[Cpu]("chisel") {\n'
+        '  object test extends SbtModuleTests {}\n}\n'
+    )
+    app = tmp_path / "src/test/scala/cpu/Emit.scala"
+    app.parent.mkdir(parents=True)
+    app.write_text(
+        'package demo\nobject Emit extends App {\n'
+        '  // new WrongCfg()\n'
+        '  (new circt.stage.ChiselStage).execute(Array.empty[String], '
+        'Seq(ChiselGeneratorAnnotation(() => new Cpu())))\n}\n'
+    )
+    candidates = find_all_main_apps(str(tmp_path), "Cpu", "chisel", "cpu",
+                                    include_test_sources=True)
+    assert candidates[0][2:] == ("demo.Emit", "Emit", "Cpu")
+    seen = []
+
+    def runner(argv, cwd, timeout):
+        from types import SimpleNamespace
+        seen.append(argv)
+        return SimpleNamespace(outcome="failure", exit_code=1, output=b"unavailable",
+                               output_bytes_seen=11, elapsed_seconds=0.1,
+                               sandbox_started=True, effective_argv=argv,
+                               generated_paths=[])
+
+    emit_verilog(str(tmp_path), str(app), main_class_override="demo.Emit", build_tool="mill",
+                 execution_runner=runner, invocation_evidence=[], mill_interactive=True)
+    assert seen[0] == ["mill", "-i", "cpu[chisel].test.runMain", "demo.Emit"]
+
+
 def test_generated_sv_closure_selects_requested_core(tmp_path):
     app = tmp_path / "Makefile"
     app.write_text("verilog:\n\t@true\n")
