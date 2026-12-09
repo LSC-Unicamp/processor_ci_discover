@@ -136,6 +136,7 @@ def test_source_owned_mill_cross_test_generator_target(tmp_path):
     app.write_text(
         'package demo\nobject Emit extends App {\n'
         '  // new WrongCfg()\n'
+        '  // ChiselStage.emitSystemVerilogFile(new WrongCfg())\n'
         '  (new circt.stage.ChiselStage).execute(Array.empty[String], '
         'Seq(ChiselGeneratorAnnotation(() => new Cpu())))\n}\n'
     )

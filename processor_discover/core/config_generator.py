@@ -3523,6 +3523,9 @@ def generate_processor_config(
                                  and makefile.is_file()
                                  and bool(re.search(r"(?m)^verilog\s*:", makefile.read_text(errors="replace"))))
             selected_make_vars = dict(generator_make_vars or {})
+            if (is_make_generator and generator_tools and "mill" in generator_tools["executables"]
+                    and re.search(r"(?m)^\s*MILL\s*(?:[?:+]?=)", makefile.read_text(errors="replace"))):
+                selected_make_vars["MILL"] = generator_tools["executables"]["mill"]
             if (is_make_generator and generator_tools and "firtool" in generator_tools["executables"]
                     and re.search(r"\bFIRTOOL\b", makefile.read_text(errors="replace"))):
                 selected_make_vars["FIRTOOL"] = generator_tools["executables"]["firtool"]

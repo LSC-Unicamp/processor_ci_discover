@@ -1912,7 +1912,9 @@ def emit_verilog(
                     mill_target = f"{mill_module}[{cross.group(1)}].test.runMain"
         command_name = "mill"
         argv = (["-i"] if mill_interactive else []) + [mill_target, main_class]
-        if "emitSystemVerilogFile" in Path(main_app).read_text(encoding="utf-8", errors="replace"):
+        app_source = Path(main_app).read_text(encoding="utf-8", errors="replace")
+        app_source = re.sub(r"/\*.*?\*/|//[^\n]*", "", app_source, flags=re.DOTALL)
+        if re.search(r"\bemitSystemVerilogFile\s*\(", app_source):
             argv += ["--target-dir", "generated", "--split-verilog"]
         print(f"[INFO] Running Mill to generate Verilog (main class: {main_class})...")
     else:
