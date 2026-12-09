@@ -3500,6 +3500,8 @@ def generate_processor_config(
         rejected_config = None
         lineage = None
         stage_candidate_plans: list[tuple[str, list[str]]] = []
+        rejected_generated_apps: list[CandidateResult] = []
+        last_generator_rejection_end = 0
         with tempfile.TemporaryDirectory(prefix="discover-chisel-") as temporary:
             stage = Path(temporary) / "source"
             shutil.copytree(destination_path, stage, symlinks=True,
@@ -3579,6 +3581,66 @@ def generate_processor_config(
             if (is_make_generator and generator_tools and "firtool" in generator_tools["executables"]
                     and re.search(r"\bFIRTOOL\b", makefile.read_text(errors="replace"))):
                 selected_make_vars["FIRTOOL"] = generator_tools["executables"]["firtool"]
+
+            def validate_generated_app(main_class: str, top: str, generated_files: list[str]) -> bool | None:
+                """Try an App's emitted tops before accepting its generator output."""
+                nonlocal last_generator_rejection_end
+                if not generated_files:
+                    return False
+                generator_index = len(invocation_evidence) - 1
+                absolute = [str(stage / name) for name in generated_files]
+                direct = generated_rtl_closure(absolute, top)
+                primary_files = ([Path(name).relative_to(stage).as_posix() for name in direct]
+                                 if direct else list(generated_files))
+                plans = [(top, primary_files)]
+                plans.extend(_source_linked_generated_plans(
+                    str(stage), generated_files, top, repo_name,
+                    max(0, run_context.max_candidates - 1)))
+                first_trial = None
+                for candidate_top, selected_files in plans:
+                    trial = {"name": repo_name, "folder": Path(destination_path).name,
+                             "top_module": candidate_top, "files": list(selected_files),
+                             "source_files": [], "is_simulable": True}
+                    normalize_generated_config(
+                        trial, str(stage), invocation_sink=invocation_evidence,
+                        context=run_context,
+                        comparison_profile=reviewed_chisel_sbt.get("profile") if reviewed_chisel_sbt else None,
+                    )
+                    if first_trial is None:
+                        first_trial = trial
+                    status = trial["discovery"]["candidate_status"]
+                    if status == "compilation_success":
+                        return True
+                    if status != "failure":
+                        return None
+                if first_trial is not None:
+                    gate = first_trial["discovery"]["validation_gate"]
+                    records = [CandidateInvocationRecord(
+                        command=item.get("command", "sbt"), argv=list(item.get("argv", [])),
+                        input_files=list(item.get("input_files", [])),
+                        source_files=list(item.get("input_files", [])),
+                        include_dirs=list(item.get("include_dirs", [])),
+                        raw_log=item.get("raw_log", ""), exit_code=item.get("exit_code"),
+                        outcome=item.get("outcome", "failure"), reason=item.get("reason", ""),
+                        cwd=item.get("cwd"), artifact_digests=dict(item.get("artifact_digests", {})),
+                        isolation_mode=item.get("isolation_mode"),
+                    ) for item in invocation_evidence[generator_index:generator_index + 2]]
+                    rejected_generated_apps.append(CandidateResult(
+                        top_module=top, top_file="", roles=["first_heuristic" if not rejected_generated_apps else "fallback"],
+                        heuristic_rank=len(rejected_generated_apps) + 1, status="failure",
+                        files=list(first_trial["sim_files"]), include_dirs=[], extra_flags=[], parameters={},
+                        build_context={"generator_app": main_class},
+                        compile_command=list(gate["command"]),
+                        exit_code=records[-1].exit_code if records else None,
+                        errors=[gate["evidence"]], log_path=None, invocations=records,
+                        repo_root=str(stage),
+                    ))
+                    save_failed_candidate_config(
+                        str(config_path), first_trial, repo_name, top_module=top,
+                        attempt_index=len(rejected_generated_apps))
+                    last_generator_rejection_end = len(invocation_evidence)
+                return False
+
             config = process_chisel_project(
                 str(stage), repo_name, invocation_evidence=invocation_evidence,
                 execution_runner=execute_chisel,
@@ -3590,7 +3652,9 @@ def generate_processor_config(
                 **({"reviewed_sbt_recipe": {key: reviewed_chisel_sbt[key] for key in
                     ("build_sbt_sha256", "build_properties_sha256", "main_class", "provenance")}}
                     if reviewed_chisel_sbt is not None else {}),
-                **({"context": run_context} if run_context.deadline is not None else {})
+                **({"context": run_context} if run_context.deadline is not None else {}),
+                **({"generated_validator": validate_generated_app}
+                   if generator_tools and top_module_override is None and reviewed_chisel_sbt is None else {}),
             )
             if reviewed_chisel_sbt is not None:
                 for entry in invocation_evidence:
@@ -3608,7 +3672,8 @@ def generate_processor_config(
                     if not files:
                         raise ArtifactRejected("Chisel emitted no RTL")
                     producer = next((item for item in reversed(invocation_evidence)
-                                     if item.get("outcome") == "success"), None)
+                                     if item.get("outcome") == "success"
+                                     and item.get("command") != "verilator"), None)
                     if producer is None:
                         raise ArtifactRejected("missing successful generator invocation")
                     if top_module_override is None and run_context.remaining() != 0:
@@ -3830,14 +3895,15 @@ def generate_processor_config(
         if config["discovery"]["has_successful_candidate"]:
             save_successful_candidate_config(
                 str(config_path), config, repo_name,
-                top_module=config.get("top_module"), roles=["first_heuristic"],
+                top_module=config.get("top_module"),
+                roles=["fallback" if rejected_generated_apps else "first_heuristic"],
             )
         else:
             save_failed_candidate_config(
                 str(config_path), config, repo_name,
-                top_module=config.get("top_module"), attempt_index=1,
+                top_module=config.get("top_module"), attempt_index=len(rejected_generated_apps) + 1,
             )
-        for index, (alternative, candidate) in enumerate(alternative_results, 2):
+        for index, (alternative, candidate) in enumerate(alternative_results, len(rejected_generated_apps) + 2):
             if candidate.status == "compilation_success":
                 save_successful_candidate_config(
                     str(config_path), alternative, repo_name,
@@ -3880,21 +3946,22 @@ def generate_processor_config(
 
         # Discovery report
         try:
+            selected_evidence = invocation_evidence[last_generator_rejection_end:]
             verilator_invocations = [
-                e for e in invocation_evidence if e.get("command") == "verilator"
+                e for e in selected_evidence if e.get("command") == "verilator"
             ]
             last_verilator = verilator_invocations[-1] if verilator_invocations else None
             exit_code = last_verilator.get("exit_code") if last_verilator else None
             status = config["discovery"]["candidate_status"]
             errors: List[str] = []
             if not config["discovery"]["has_successful_candidate"]:
-                errors = [e["reason"] for e in invocation_evidence if e.get("reason") and e.get("outcome") != "success"]
+                errors = [e["reason"] for e in selected_evidence if e.get("reason") and e.get("outcome") != "success"]
                 gate_reason = config["discovery"]["validation_gate"].get("evidence")
                 if gate_reason and gate_reason not in errors:
                     errors.append(gate_reason)
 
             invocations: List[CandidateInvocationRecord] = []
-            for evid in invocation_evidence:
+            for evid in selected_evidence:
                 invocations.append(
                     CandidateInvocationRecord(
                         command=evid.get("command", "verilator"),
@@ -3916,8 +3983,8 @@ def generate_processor_config(
             candidate_result = CandidateResult(
                 top_module=config.get("top_module", ""),
                 top_file="",
-                roles=["first_heuristic"],
-                heuristic_rank=1,
+                roles=["fallback" if rejected_generated_apps else "first_heuristic"],
+                heuristic_rank=len(rejected_generated_apps) + 1,
                 status=status,
                 files=config.get("sim_files", []),
                 include_dirs=list(config.get("include_dirs", [])),
@@ -3933,7 +4000,8 @@ def generate_processor_config(
             report = build_discovery_report(
                 repo_name=repo_name,
                 repository_url=url,
-                candidates=[candidate_result, *(item[1] for item in alternative_results)],
+                candidates=[*rejected_generated_apps, candidate_result,
+                            *(item[1] for item in alternative_results)],
                 successful_candidate=(candidate_result if config["discovery"]["has_successful_candidate"]
                                       else selected_alternative[1] if selected_alternative else None),
                 output_json=selected_config,

@@ -29,7 +29,7 @@ import re
 import glob
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from ..core.heuristics import (
     HDL_EXTRA_FUNCTIONAL_UNIT_TERMS,
@@ -2184,6 +2184,7 @@ def process_chisel_project(
     pinned_tools: bool = False,
     available_build_tools: set[str] | None = None,
     top_module_override: str | None = None,
+    generated_validator: Callable[[str, str, list[str]], bool | None] | None = None,
 ) -> Dict:
     """Process a Chisel/SpinalHDL project end-to-end.
 
@@ -2308,6 +2309,8 @@ def process_chisel_project(
     log = ""
     final_main_class = None
     final_top_module = top_module
+    selected_generated_files: list[str] = []
+    rejected_generated_app = False
 
     if app_candidates and len(app_candidates) > 0:
         print(f"[INFO] Found {len(app_candidates)} App candidates, trying in order...")
@@ -2341,9 +2344,20 @@ def process_chisel_project(
             )
 
             if success:
+                generated_files = list(invocation_evidence[-1].get("generated_files", [])) if invocation_evidence else []
+                if generated_validator is not None and len(app_candidates) > 1:
+                    verdict = generated_validator(main_class, instantiated_module, generated_files)
+                    if verdict is None:
+                        return None
+                    if verdict is False:
+                        rejected_generated_app = True
+                        success = False
+                        print(f"[WARNING] App {app_name} generated RTL that failed validation; trying next App")
+                        continue
                 print(f"[SUCCESS] App {app_name} worked!")
                 final_main_class = main_class
                 final_top_module = instantiated_module
+                selected_generated_files = generated_files
                 break
             else:
                 if context is not None and context.stop_reason in {"run_timeout", "command_timeout"}:
@@ -2360,6 +2374,8 @@ def process_chisel_project(
                         print(f"[DEBUG] Error: {error_lines[0][:200]}")
 
         if not success:
+            if rejected_generated_app:
+                return None
             if reviewed_sbt_recipe is not None:
                 return None
             print("[WARNING] All App candidates failed, will try generating new App")
@@ -2394,6 +2410,8 @@ def process_chisel_project(
             except Exception:
                 pass
         else:
+            selected_generated_files = (list(invocation_evidence[-1].get("generated_files", []))
+                                        if invocation_evidence else [])
             # Extract main class from generated app
             try:
                 with open(main_app, "r", encoding="utf-8") as f:
@@ -2456,9 +2474,8 @@ def process_chisel_project(
     config = {
         "name": repo_name or os.path.basename(directory),
         "folder": os.path.basename(directory),
-        "files": (invocation_evidence[-1].get("generated_files", [])
-                  if invocation_evidence and invocation_evidence[-1].get("generated_files")
-                  else ([os.path.relpath(verilog_file, directory)] if verilog_file else [])),
+        "files": (selected_generated_files if selected_generated_files else
+                  ([os.path.relpath(verilog_file, directory)] if verilog_file else [])),
         "source_files": [os.path.relpath(path, directory) for name, path in modules],
         "top_module": final_top_module,
         "repository": "",

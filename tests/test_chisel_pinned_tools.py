@@ -111,6 +111,43 @@ def test_legacy_driver_finds_second_app_and_parenthesis_free_constructor(tmp_pat
         ("demo.CoreEmit", "Core"), ("demo.BoardEmit", "Board")]
 
 
+def test_generated_app_falls_back_after_emitted_rtl_rejection(tmp_path):
+    from types import SimpleNamespace
+    from processor_discover.lang.chisel_manager import process_chisel_project
+
+    (tmp_path / "build.sbt").write_text('scalaVersion := "2.11.12"\n')
+    app = tmp_path / "src/main/scala/Generators.scala"
+    app.parent.mkdir(parents=True)
+    app.write_text(
+        "class Board extends Module {}\nclass Core extends Module {}\n"
+        "object BoardEmit extends App { chisel3.Driver.execute(args, () => new Board) }\n"
+        "object CoreEmit extends App { chisel3.Driver.execute(args, () => new Core) }\n"
+    )
+    seen = []
+    evidence = []
+
+    def runner(argv, cwd, timeout):
+        top = "Board" if "BoardEmit" in argv[-1] else "Core"
+        output = tmp_path / f"{top}.v"
+        output.write_text(f"module {top}; endmodule\n")
+        seen.append(argv[-1])
+        return SimpleNamespace(outcome="success", exit_code=0, output=b"ok",
+                               output_bytes_seen=2, elapsed_seconds=0.1,
+                               sandbox_started=True, effective_argv=argv,
+                               generated_paths=[str(output)])
+
+    config = process_chisel_project(
+        str(tmp_path), "cpu", invocation_evidence=evidence,
+        execution_runner=runner, pinned_tools=True,
+        available_build_tools={"sbt"}, top_module_override="Board",
+        generated_validator=lambda main, top, files: top == "Core",
+    )
+    assert seen == ["runMain BoardEmit", "runMain CoreEmit"]
+    assert config["top_module"] == "Core"
+    assert config["files"] == ["Core.v"]
+    assert len(evidence) == 2
+
+
 def test_legacy_entry_point_prefers_variant_source_directory(tmp_path):
     for variant in ("rv32_1stage", "rv32_2stage"):
         app = tmp_path / "src" / variant / "top.scala"
