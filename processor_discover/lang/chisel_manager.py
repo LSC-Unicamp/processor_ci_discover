@@ -1029,6 +1029,45 @@ def find_all_main_apps(
         except Exception as e:
             continue
 
+    if hdl_type == "chisel":
+        # Older Chisel projects use Driver.execute, while some current Apps
+        # pass a zero-argument `new Core` without parentheses. The main scan
+        # above misses these forms and reads only the first App in a file.
+        # Add source-owned entry points not already recognized by the main
+        # scan, including a second App in the same source file.
+        recognized_apps = {(path, main_class) for _, path, main_class, _, _ in candidates}
+        for scala_file in scala_files:
+            try:
+                source = Path(scala_file).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            source = re.sub(r"/\*.*?\*/|//[^\n]*", "", source, flags=re.DOTALL)
+            objects = list(re.finditer(r"\bobject\s+(\w+)\b", source))
+            package = get_module_package(scala_file)
+            for index, match in enumerate(objects):
+                body = source[match.start():objects[index + 1].start() if index + 1 < len(objects) else len(source)]
+                header = body[:min(len(body), 400)]
+                if not (re.search(r"^object\s+\w+\s+extends\s+App\b", header)
+                        or re.search(r"\bdef\s+main\s*\(\s*args\s*:\s*Array\[String\]", header)):
+                    continue
+                if not re.search(r"\b(?:chisel3\.)?Driver\.execute\s*\(|\bemit(?:SystemVerilogFile|Verilog)\s*\(", body):
+                    continue
+                instantiated = re.findall(r"\bnew\s+([A-Za-z_]\w*)\b", body)
+                instantiated = [name for name in instantiated if name not in {"ChiselStage", "File"}]
+                if not instantiated:
+                    continue
+                top = top_module if top_module in instantiated else instantiated[-1]
+                app_name = match.group(1)
+                main_class = f"{package}.{app_name}" if package else app_name
+                if (scala_file, main_class) in recognized_apps:
+                    continue
+                score = 30000 if top == top_module else 100
+                variant_tokens = [part.lower() for part in re.split(r"[-_]", repo_name or "") if len(part) > 3]
+                source_parts = [part.lower() for part in Path(scala_file).parts]
+                if any(token in part for token in variant_tokens for part in source_parts):
+                    score += 5000
+                candidates.append((score, scala_file, main_class, app_name, top))
+
     if not candidates:
         return []
 

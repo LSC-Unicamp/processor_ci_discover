@@ -98,6 +98,42 @@ def test_spinal_companion_generator_ranks_selected_top_and_excludes_nested_build
     assert not _app_belongs_to_build_project(str(dep_app), str(build))
 
 
+def test_legacy_driver_finds_second_app_and_parenthesis_free_constructor(tmp_path):
+    app = tmp_path / "src/main/scala/Generators.scala"
+    app.parent.mkdir(parents=True)
+    app.write_text(
+        "package demo\n"
+        "object BoardEmit extends App { chisel3.Driver.execute(args, () => new Board) }\n"
+        "object CoreEmit extends App { chisel3.Driver.execute(args, () => new Core) }\n"
+    )
+    candidates = find_all_main_apps(str(tmp_path), "Core", "chisel", "demo")
+    assert [(candidate[2], candidate[4]) for candidate in candidates[:2]] == [
+        ("demo.CoreEmit", "Core"), ("demo.BoardEmit", "Board")]
+
+
+def test_legacy_entry_point_prefers_variant_source_directory(tmp_path):
+    for variant in ("rv32_1stage", "rv32_2stage"):
+        app = tmp_path / "src" / variant / "top.scala"
+        app.parent.mkdir(parents=True)
+        app.write_text(
+            "object elaborate { def main(args: Array[String]): Unit = "
+            "chisel3.Driver.execute(args, () => new Top) }\n"
+        )
+    candidates = find_all_main_apps(str(tmp_path), "Core", "chisel", "sodor_2stage")
+    assert "rv32_2stage" in candidates[0][1]
+
+
+def test_chisel_emitter_accepts_new_core_without_constructor_parentheses(tmp_path):
+    app = tmp_path / "src/main/scala/RvbEmit.scala"
+    app.parent.mkdir(parents=True)
+    app.write_text(
+        "package cpu\nobject RvbEmit extends App { "
+        "(new ChiselStage).emitVerilog(new Core, args) }\n"
+    )
+    candidates = find_all_main_apps(str(tmp_path), "Core", "chisel", "cpu")
+    assert candidates[0][2:] == ("cpu.RvbEmit", "RvbEmit", "Core")
+
+
 def test_mill_source_module_and_chisel_emitter_arguments(tmp_path):
     (tmp_path / "build.sc").write_text("object chiselv extends BaseProject {}\n")
     app = tmp_path / "chiselv/src/CorpusCpuEmit.scala"
@@ -226,3 +262,68 @@ def test_generated_scala_core_is_validated_as_bounded_alternative(tmp_path):
     assert candidate.invocations[0].command == "verilator"
     assert candidate.invocations[0].outcome == "success"
     assert alt_config["discovery"]["validation_gate"]["passed"]
+
+
+def test_source_linked_generated_alternatives_keep_emitted_tile(tmp_path):
+    from processor_discover.core.config_generator import _source_linked_generated_plans
+
+    scala = tmp_path / "src/main/scala/RocketTile.scala"
+    scala.parent.mkdir(parents=True)
+    scala.write_text("class RocketTile private(params: Parameters) extends BaseTile(params) {}\n")
+    (tmp_path / "Rocket.sv").write_text("module Rocket; endmodule\n")
+    (tmp_path / "RocketTile.sv").write_text("module RocketTile; Rocket cpu(); endmodule\n")
+    (tmp_path / "Board.sv").write_text("module Board; RocketTile tile(); endmodule\n")
+    plans = _source_linked_generated_plans(
+        str(tmp_path), ["Rocket.sv", "RocketTile.sv", "Board.sv"],
+        "Rocket", "rocket-chip", 1)
+    assert plans == [("RocketTile", ["Rocket.sv", "RocketTile.sv"])]
+
+
+def test_source_linked_alternative_prioritizes_exact_project_name(tmp_path):
+    from processor_discover.core.config_generator import _source_linked_generated_plans
+
+    scala = tmp_path / "src/main/scala/Fuxi.scala"
+    scala.parent.mkdir(parents=True)
+    scala.write_text("class Fuxi extends Module {}\nclass Core extends Module {}\n")
+    (tmp_path / "Fuxi.v").write_text("module Core; endmodule\nmodule Fuxi; Core core(); endmodule\n")
+    plans = _source_linked_generated_plans(str(tmp_path), ["Fuxi.v"], "Other", "Fuxi", 1)
+    assert plans == [("Fuxi", ["Fuxi.v"])]
+
+
+def test_generated_tile_outside_primary_closure_is_preserved(tmp_path):
+    import json
+    from unittest.mock import patch
+    from processor_discover.core.config_generator import generate_processor_config
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "Rocket.scala").write_text(
+        "class Rocket extends Module {}\n"
+        "class RocketTile private(p: Parameters) extends BaseTile(p) {}\n"
+    )
+
+    def generate(directory, name, invocation_evidence=None, execution_runner=None, **kwargs):
+        argv = ["/bin/sh", "-c", "printf 'module Rocket; endmodule\\n' > Rocket.sv; "
+                "printf 'module RocketTile; Rocket cpu(); endmodule\\n' > RocketTile.sv"]
+        result = execution_runner(argv, directory, 3)
+        assert result.outcome == "success"
+        invocation_evidence.append({
+            "command": "make", "argv": argv, "cwd": directory,
+            "input_files": ["Rocket.scala"], "raw_log": "",
+            "exit_code": result.exit_code, "outcome": result.outcome,
+            "reason": "fixture producer", "isolation_mode": "bubblewrap",
+            "all_generated_files": ["Rocket.sv", "RocketTile.sv"],
+        })
+        return {"name": name, "folder": name, "files": ["Rocket.sv"],
+                "source_files": ["Rocket.scala"], "top_module": "Rocket",
+                "is_simulable": True}
+
+    output = tmp_path / "output"
+    with patch("processor_discover.core.config_generator.process_chisel_project", side_effect=generate):
+        generate_processor_config("https://example.invalid/rocket", str(output),
+                                  local_repo=str(repo), core_name="rocket-chip",
+                                  add_to_config=False, max_candidates=2)
+    report = json.loads((output / "discovery/rocket-chip/report.json").read_text())
+    assert [(candidate["top_module"], candidate["status"]) for candidate in report["candidates"]] == [
+        ("Rocket", "compilation_success"), ("RocketTile", "compilation_success")]
+    assert (repo / "RocketTile.sv").is_file()

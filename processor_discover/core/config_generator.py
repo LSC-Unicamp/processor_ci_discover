@@ -1242,7 +1242,56 @@ def normalize_generated_config(
     return config
 
 
-def _generated_scala_alternatives(config: dict, repo_root: str, context: RunContext) -> list[tuple[dict, CandidateResult]]:
+def _source_linked_generated_plans(
+    repo_root: str, generated_files: list[str], primary_top: str,
+    repo_name: str, limit: int,
+) -> list[tuple[str, list[str]]]:
+    """Choose bounded emitted tops also declared by the Scala source tree."""
+    if limit <= 0 or not generated_files:
+        return []
+    root = Path(repo_root).resolve()
+    paths: list[Path] = []
+    emitted: set[str] = set()
+    for name in generated_files:
+        path = root / name
+        if (Path(name).is_absolute() or ".." in Path(name).parts or path.is_symlink()
+                or not path.is_file() or not path.resolve().is_relative_to(root)):
+            return []
+        paths.append(path)
+        emitted.update(re.findall(r"(?m)^\s*module\s+([A-Za-z_]\w*)\b",
+                                  path.read_text(encoding="utf-8", errors="replace")))
+    declared: set[str] = set()
+    for scala_file in find_scala_files(repo_root):
+        source = Path(scala_file).read_text(encoding="utf-8", errors="replace")
+        source = re.sub(r"/\*.*?\*/|//[^\n]*", "", source, flags=re.DOTALL)
+        declared.update(re.findall(r"(?m)^\s*(?:class|object)\s+([A-Za-z_]\w*)\b", source))
+    normalize = lambda value: re.sub(r"[^a-z0-9]", "", value.lower())
+    repo_key = normalize(repo_name)
+    repo_parts = [normalize(part) for part in re.split(r"[-_]", repo_name) if len(part) >= 4]
+
+    def rank(name: str) -> tuple[int, str]:
+        key = normalize(name)
+        score = 100 if key == repo_key else 0
+        score += 20 if name.lower().endswith(("core", "cpu", "processor", "tile")) else 0
+        score += 10 if any(key.startswith(part) for part in repo_parts) else 0
+        return (-score, name)
+
+    plans: list[tuple[str, list[str]]] = []
+    for name in sorted((emitted & declared) - {primary_top}, key=rank):
+        if len(plans) >= limit:
+            break
+        if not (rank(name)[0] < 0):
+            continue
+        closure = generated_rtl_closure([str(path) for path in paths], name)
+        if closure:
+            plans.append((name, [Path(path).relative_to(root).as_posix() for path in closure]))
+    return plans
+
+
+def _generated_scala_alternatives(
+    config: dict, repo_root: str, context: RunContext,
+    plans: list[tuple[str, list[str]]] | None = None,
+) -> list[tuple[dict, CandidateResult]]:
     """Lint bounded source-declared processor tops in one generated RTL set."""
     from copy import deepcopy
 
@@ -1252,16 +1301,13 @@ def _generated_scala_alternatives(config: dict, repo_root: str, context: RunCont
     base = list(config.get("sim_files") or [])
     if not base:
         return []
-    source_tops = {name for name, _ in extract_chisel_modules(find_scala_files(repo_root))
-                   if re.search(r"(?:Core|CPU|Cpu|Processor)$", name) and name != config.get("top_module")}
+    if plans is None:
+        plans = _source_linked_generated_plans(
+            repo_root, base, config.get("top_module", ""), config.get("name", ""), remaining)
     results: list[tuple[dict, CandidateResult]] = []
-    for name in sorted(source_tops):
+    for name, selected in plans:
         if len(results) >= remaining or context.stop_reason != "none" or context.remaining() == 0:
             break
-        closure = generated_rtl_closure([str(Path(repo_root) / path) for path in base], name)
-        if not closure:
-            continue
-        selected = [str(Path(path).relative_to(repo_root)) for path in closure]
         alternative = deepcopy(config)
         alternative.update(top_module=name, files=selected, sim_files=selected, is_simulable=True)
         lint_evidence: list[dict] = []
@@ -3453,6 +3499,7 @@ def generate_processor_config(
         artifact_error = None
         rejected_config = None
         lineage = None
+        stage_candidate_plans: list[tuple[str, list[str]]] = []
         with tempfile.TemporaryDirectory(prefix="discover-chisel-") as temporary:
             stage = Path(temporary) / "source"
             shutil.copytree(destination_path, stage, symlinks=True,
@@ -3557,23 +3604,30 @@ def generate_processor_config(
                     files = list(config.get("files", []))
                     if not files:
                         raise ArtifactRejected("Chisel emitted no RTL")
-                    # The reviewed built-in sbt/mill path supplies the ordered recipe.
-                    # Read actual bytes before the disposable stage is removed.
-                    checked = []
-                    for name in files:
-                        relative = Path(name)
-                        digest = digest_preparation_artifact(stage, name, max_bytes=16 * 1024 * 1024)
-                        checked.append((relative, digest))
                     producer = next((item for item in reversed(invocation_evidence)
                                      if item.get("outcome") == "success"), None)
                     if producer is None:
                         raise ArtifactRejected("missing successful generator invocation")
+                    if top_module_override is None and run_context.remaining() != 0:
+                        stage_candidate_plans = _source_linked_generated_plans(
+                            str(stage), list(producer.get("all_generated_files") or files),
+                            config.get("top_module", ""), repo_name,
+                            max(0, run_context.max_candidates - 1))
+                    retained_files = list(dict.fromkeys(
+                        [*files, *(path for _, closure in stage_candidate_plans for path in closure)]))
+                    # The reviewed built-in sbt/mill path supplies the ordered recipe.
+                    # Read actual bytes before the disposable stage is removed.
+                    checked = []
+                    for name in retained_files:
+                        relative = Path(name)
+                        digest = digest_preparation_artifact(stage, name, max_bytes=16 * 1024 * 1024)
+                        checked.append((relative, digest))
                     producer["artifact_digests"] = {p.as_posix(): d for p, d in checked}
                     sources = list(dict.fromkeys(config.get("source_files") or [
                         Path(name).relative_to(destination_path).as_posix()
                         for name in find_scala_files(destination_path)
                     ]))
-                    lineage = _verify_generated_lineage(destination_path, stage, sources, files,
+                    lineage = _verify_generated_lineage(destination_path, stage, sources, retained_files,
                                                         invocation_evidence, "chisel-reviewed-sbt-mill-v1")
                     if not lineage.publishable:
                         raise ArtifactRejected("; ".join(lineage.errors))
@@ -3758,7 +3812,8 @@ def generate_processor_config(
             phase7_cache=phase7_cache,
         )
         _recheck_generated_cache_before_publication(config, run_context, phase7_cache)
-        alternative_results = (_generated_scala_alternatives(config, destination_path, run_context)
+        alternative_results = (_generated_scala_alternatives(
+            config, destination_path, run_context, plans=stage_candidate_plans)
                                if top_module_override is None else [])
         config["discovery"]["max_candidates"] = run_context.max_candidates
 
