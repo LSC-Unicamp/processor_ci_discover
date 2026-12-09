@@ -3761,6 +3761,11 @@ def generate_processor_config(
                 str(config_path), config, repo_name,
                 top_module=config.get("top_module"), roles=["first_heuristic"],
             )
+        else:
+            save_failed_candidate_config(
+                str(config_path), config, repo_name,
+                top_module=config.get("top_module"), attempt_index=1,
+            )
         for index, (alternative, candidate) in enumerate(alternative_results, 2):
             if candidate.status == "compilation_success":
                 save_successful_candidate_config(
@@ -3773,12 +3778,17 @@ def generate_processor_config(
                     top_module=candidate.top_module, attempt_index=index,
                 )
 
+        selected_alternative = next(
+            ((alternative, candidate) for alternative, candidate in alternative_results
+             if candidate.status == "compilation_success"), None,
+        ) if not config["discovery"]["has_successful_candidate"] else None
+        selected_config = selected_alternative[0] if selected_alternative else config
         config_file = save_usable_config(
-            config_path, config, repo_name,
+            config_path, selected_config, repo_name,
             family=selection_family, selected_values=selected_values,
             tool_options=_validated_tool_options(select_validated_candidate(run_context.candidates)),
         )
-        if config_file is not None and add_to_config and is_usable_config(config):
+        if config_file is not None and add_to_config and is_usable_config(selected_config):
             central_config_path = os.path.join(config_path, "config.json")
             save_config(central_config_path, json.loads(Path(config_file).read_text()), repo_name)
 
@@ -3853,8 +3863,9 @@ def generate_processor_config(
                 repo_name=repo_name,
                 repository_url=url,
                 candidates=[candidate_result, *(item[1] for item in alternative_results)],
-                successful_candidate=candidate_result if config["discovery"]["has_successful_candidate"] else None,
-                output_json=config,
+                successful_candidate=(candidate_result if config["discovery"]["has_successful_candidate"]
+                                      else selected_alternative[1] if selected_alternative else None),
+                output_json=selected_config,
                 repo_root=destination_path,
                 preparation_invocations=preparation_invocations, core_input_path=core_input_path,
             )
@@ -3878,7 +3889,7 @@ def generate_processor_config(
         else:
             print_green("[LOG] Mantendo repositório local (não foi clonado)\n")
 
-        return config
+        return selected_config
 
     # Plan source order before module extraction, graph building or lint. The
     # accepted manager file lists keep their Phase-2 preparation behavior.
