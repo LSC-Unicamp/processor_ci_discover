@@ -41,3 +41,21 @@ The generated Scala path also exposed a general fallback bug: when the first heu
 - Several source repositories expose multiple build systems. The selected generator command and the host-provisioned benchmark tool profile can differ; the table records that difference without treating a blocked launch as an HDL validation failure.
 - Some reference configurations select an explicit generator variant or argument. A matching top with lint success meets the current requested acceptance rule; this checkpoint does not prove behavioral or experiment-preset equivalence.
 - Prepared-source results are separate from the earlier pristine-source baseline. In particular, patched chiselv and NutShell need their declared benchmark patches for the reference variant.
+
+## Generator recipe selection follow-up
+
+The [eight-case rerun](/home/gabcro/orca/evaluations/discover-scala/recipe-selection-rerun-20261209/manifest.json) used Discover `38636af`, pinned offline generator tools, a 150-second case budget, two jobs, and no MCP or agent fallback. Discover now chooses a source-owned root build compatible with the pinned tool profile, excludes generator Apps belonging to nested dependency builds, and refuses to synthesize a build file for a pinned source tree with no authored build. A [focused VexiiRiscv rerun](/home/gabcro/orca/evaluations/discover-scala/vexii-recipe-rerun-20261209/manifest.json) at `24d927d` used a 300-second budget and one job after the Spinal companion-object generator correction.
+
+| Case | Observed result after recipe correction | Remaining boundary |
+| --- | --- | --- |
+| MagiCore | Source-owned SBT `magicore.isa.riscv.GenCorpusMagi` succeeded; `CorpusMagiCore` passed Verilator. | None at the requested reference-top lint gate. |
+| nucleusrv | Source-owned SBT `nucleusrv.components.CorpusCoreEmit` succeeded; `Core` passed Verilator. | None at the requested reference-top lint gate. |
+| VexiiRiscv | Source-owned SBT `vexiiriscv.Generate` succeeded; `VexiiRiscv` passed Verilator with the reference source order. | None at the requested reference-top lint gate. |
+| NaxRiscv | Correct SBT target `naxriscv.GenerateVerilog` launched and compiled Scala sources, then exited 137. | Resource or generator execution limit; no RTL validation result. |
+| Rift2Core | Authored Mill Cross test target `rift2Core[chisel].test.runMain test.testMain` was found from `build.sc` and `src/test/scala`; the final [focused rerun](/home/gabcro/orca/evaluations/discover-scala/rift-target-final-20261209/manifest.json) at `2dcc29c` invoked it without arguments from comments, but compilation exited 137. An earlier attempt reached the forked JVM and could not reserve the build's 20 GB requested heap. | Generator resource requirement; no RTL validation result. |
+| riscv-boom | Correct pinned Mill launched. | Offline mirror lacks `mill-contrib-bloop_2.13:0.11.12`; dependency provisioning is required. |
+| saturn, shuttle | No source-owned SBT or Mill build exists in the pinned source trees; no generator was launched. | Repository preparation or an externally supplied generator project is required. |
+
+The additional rocket-chip recipe case uses a source-owned `Makefile` `verilog` target. Discover now supplies its pinned Mill executable through the authored `MILL` variable. The [focused rocket-chip rerun](/home/gabcro/orca/evaluations/discover-scala/rocket-pinned-make-rerun-20261209/manifest.json) at `82a3bb9` completed generation, then Verilator rejected the selected ten-file closure because it omitted generated `plusarg_reader.v` needed by `PlusArgTimeout.sv`. That is a separate generated RTL dependency-closure gap, not a generator target failure. The final fallback-order change at `2dcc29c` did not affect the Make route.
+
+These reruns raise the known matching-reference-top validated count from 10 to 13 of 29 Scala-source configurations. This is a composite of focused runs, not a new full-cohort result. Lint success does not establish behavioral or arbitrary variant equivalence.
