@@ -3471,6 +3471,12 @@ def generate_processor_config(
                                            "-Dsbt.override.build.repos=true"]
                 else:
                     actual_argv = list(argv)
+                    if generator_tools:
+                        return SimpleNamespace(
+                            outcome="unavailable", exit_code=None, output=b"",
+                            output_bytes_seen=0, elapsed_seconds=0.0,
+                            sandbox_started=False, effective_argv=actual_argv,
+                        )
                 if not shutil.which(actual_argv[0], path="/usr/bin:/bin"):
                     return SimpleNamespace(
                         outcome="unavailable", exit_code=None, output=b"",
@@ -3522,6 +3528,8 @@ def generate_processor_config(
                 str(stage), repo_name, invocation_evidence=invocation_evidence,
                 execution_runner=execute_chisel,
                 **({"pinned_tools": True} if generator_tools else {}),
+                **({"available_build_tools": set(generator_tools["executables"]) & {"sbt", "mill"}}
+                   if generator_tools else {}),
                 **({"top_module_override": top_module_override} if top_module_override else {}),
                 **({"make_vars": selected_make_vars} if selected_make_vars else {}),
                 **({"reviewed_sbt_recipe": {key: reviewed_chisel_sbt[key] for key in

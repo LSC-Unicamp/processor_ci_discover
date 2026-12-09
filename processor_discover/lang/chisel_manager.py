@@ -1504,7 +1504,8 @@ object GenerateVerilog extends App {{
 
 
 def find_build_file(
-    directory: str, top_module: str = None, modules: List[Tuple[str, str]] = None
+    directory: str, top_module: str = None, modules: List[Tuple[str, str]] = None,
+    available_build_tools: set[str] | None = None,
 ) -> Optional[Tuple[str, str]]:
     """Find build file (build.sbt or build.sc) in the project.
 
@@ -1530,6 +1531,16 @@ def find_build_file(
     root_mill_new = os.path.join(directory, "build.mill")
     root_sbt = os.path.join(directory, "build.sbt")
 
+    # A trusted pinned host profile may support only one of two source-owned
+    # root builds. Never prefer an unavailable build or an unrelated nested
+    # dependency's build file over the supported root build.
+    root_mill_candidate = root_mill_new if os.path.isfile(root_mill_new) else root_mill
+    if available_build_tools is not None:
+        if "sbt" in available_build_tools and "mill" not in available_build_tools and os.path.isfile(root_sbt):
+            return (root_sbt, "sbt")
+        if "mill" in available_build_tools and "sbt" not in available_build_tools and os.path.isfile(root_mill_candidate):
+            return (root_mill_candidate, "mill")
+
     # A source-owned version pin resolves an otherwise ambiguous dual-build
     # checkout. An unpinned build.sc is not evidence to override pinned SBT.
     if (os.path.isfile(root_sbt) and os.path.isfile(root_mill)
@@ -1543,10 +1554,6 @@ def find_build_file(
     if os.path.exists(root_mill):
         print(f"[INFO] Found Mill build file: {root_mill}")
         return (root_mill, "mill")
-
-    if mill_files:
-        print(f"[INFO] Found Mill build file: {mill_files[0]}")
-        return (mill_files[0], "mill")
 
     # Strategy 2: Look for SBT
     if os.path.exists(root_sbt):
@@ -1578,6 +1585,15 @@ def find_build_file(
                 if parent_dir == current_dir:  # Reached root
                     break
                 current_dir = parent_dir
+
+    # With a pinned host profile, a build file inside an unrelated dependency
+    # is insufficient evidence for the selected repository's entry point.
+    if available_build_tools is not None:
+        return None
+
+    if mill_files:
+        print(f"[INFO] Found Mill build file: {mill_files[0]}")
+        return (mill_files[0], "mill")
 
     # Strategy 4: Multiple build files - analyze them
     if sbt_files:
@@ -1655,8 +1671,9 @@ def generated_rtl_closure(files: List[str], top_module: str) -> List[str]:
 
 
 def configure_build_file(
-    directory: str, top_module: str = None, modules: List[Tuple[str, str]] = None
-) -> Tuple[str, str]:
+    directory: str, top_module: str = None, modules: List[Tuple[str, str]] = None,
+    available_build_tools: set[str] | None = None, allow_create: bool = True,
+) -> Tuple[str, str] | None:
     """Ensure build file (build.sbt or build.sc) is properly configured for Verilog generation.
 
     In multi-module projects, finds the build file that corresponds to the top module.
@@ -1670,10 +1687,12 @@ def configure_build_file(
     Returns:
         Tuple[str, str]: Tuple of (build_file_path, build_tool) where build_tool is 'sbt' or 'mill'
     """
-    build_result = find_build_file(directory, top_module, modules)
+    build_result = find_build_file(directory, top_module, modules, available_build_tools)
 
     if build_result:
         return build_result
+    if not allow_create:
+        return None
 
     # No build file found - create build.sbt (default to SBT for now)
     # TODO: Could detect Mill preference if certain conditions are met
@@ -2047,6 +2066,7 @@ def process_chisel_project(
     reviewed_sbt_recipe=None,
     make_vars: dict[str, str] | None = None,
     pinned_tools: bool = False,
+    available_build_tools: set[str] | None = None,
     top_module_override: str | None = None,
 ) -> Dict:
     """Process a Chisel/SpinalHDL project end-to-end.
@@ -2099,7 +2119,15 @@ def process_chisel_project(
             and re.search(r"(?m)^verilog\s*:", makefile.read_text(errors="replace"))):
         build_file, build_tool = str(makefile), "make"
     else:
-        build_file, build_tool = configure_build_file(directory, top_module, modules)
+        build_result = configure_build_file(
+            directory, top_module, modules,
+            available_build_tools=available_build_tools,
+            allow_create=not pinned_tools,
+        )
+        if build_result is None:
+            print("[ERROR] No source-owned build file for the selected Scala project")
+            return None
+        build_file, build_tool = build_result
     if make_vars:
         if build_tool != "make":
             raise ValueError("generator Make variables require an authored Make verilog target")

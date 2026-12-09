@@ -53,6 +53,28 @@ def test_dual_build_uses_source_owned_version_pin(tmp_path):
     assert find_build_file(str(tmp_path))[1] == "mill"
 
 
+def test_pinned_build_choice_uses_available_root_tool_and_ignores_nested_dependency(tmp_path):
+    (tmp_path / "build.sc").write_text("object root extends ScalaModule\n")
+    (tmp_path / "build.sbt").write_text('name := "root"\n')
+    nested = tmp_path / "ext/dependency"
+    nested.mkdir(parents=True)
+    (nested / "build.sc").write_text("object dependency extends ScalaModule\n")
+    assert find_build_file(str(tmp_path), available_build_tools={"sbt"}) == (str(tmp_path / "build.sbt"), "sbt")
+    assert find_build_file(str(tmp_path), available_build_tools={"mill"}) == (str(tmp_path / "build.sc"), "mill")
+    (tmp_path / "build.sc").unlink()
+    assert find_build_file(str(tmp_path), available_build_tools={"sbt"}) == (str(tmp_path / "build.sbt"), "sbt")
+
+
+def test_pinned_project_does_not_claim_unrelated_nested_or_synthetic_build(tmp_path):
+    source = tmp_path / "src/main/scala/Core.scala"
+    source.parent.mkdir(parents=True)
+    source.write_text("class Core\n")
+    nested = tmp_path / "ext/dependency"
+    nested.mkdir(parents=True)
+    (nested / "build.sc").write_text("object dependency extends ScalaModule\n")
+    assert find_build_file(str(tmp_path), "Core", [("Core", str(source))], {"sbt"}) is None
+
+
 def test_mill_source_module_and_chisel_emitter_arguments(tmp_path):
     (tmp_path / "build.sc").write_text("object chiselv extends BaseProject {}\n")
     app = tmp_path / "chiselv/src/CorpusCpuEmit.scala"
