@@ -69,8 +69,8 @@ Each variant can also specify `top_file`, `dependency_target`, `preset_id`,
 `family`, `catalog` and `selected_values`. A nonempty selection needs its
 family, catalog and top. The same option also accepts versioned authored sweep
 and local parameter-search requests; their exact validated shapes are defined
-by `processor_discover/core/variants.py` and
-`processor_discover/core/search_request.py`. It cannot be combined with
+by `processor_discover/search/variants.py` and
+`processor_discover/search/search_request.py`. It cannot be combined with
 single-core top selectors, `--selected-bindings`, `--bsc-selection`,
 `--core-config` or `--add-to-config`.
 
@@ -177,3 +177,17 @@ python -m processor_discover.repair_mcp \
 This optional FastMCP stdio server exposes the same seven bounded repair
 operations. The host supplies the fixed report, checkout and directories; the
 client cannot change those launch capabilities.
+
+## Check an embedded patch config
+
+```bash
+python -m processor_discover.repair.patch_config \
+  --config CORE.json --source-root CLEAN_CHECKOUT \
+  --scratch-root SEPARATE_DIR --output-dir RESULTS_DIR \
+  [--timeout SECONDS]
+```
+
+This standalone checker materializes a reviewed patch from a pinned checkout,
+validates the resulting frontend inputs, and writes its result to `RESULTS_DIR`.
+The timeout defaults to 90 seconds. It exits `0` for a validated result and
+`1` otherwise.

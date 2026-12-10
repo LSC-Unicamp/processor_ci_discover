@@ -29,8 +29,8 @@ from .hdl_resources import child_limits, exhaustion, CLEANUP_LIMITATION
 
 from ..utils.log import print_green, print_yellow, print_red, print_blue
 
-from ..core.file_manager import find_missing_modules, find_missing_module_files
-from ..core.api import RunContext, DiagnosticRecord
+from processor_discover.sources.file_manager import find_missing_modules, find_missing_module_files
+from processor_discover.core.api import RunContext, DiagnosticRecord
 
 # ---------------------------------------------------------------------------
 # Bounded-output constants (1 MiB cap, matching GHDL runner)
@@ -256,7 +256,7 @@ def _record_invocation(
     cleanup_limitation: Optional[str] = None,
 ) -> None:
     """Append a :class:`~processor_discover.core.api.CandidateInvocationRecord`."""
-    from ..core.api import CandidateInvocationRecord
+    from processor_discover.core.api import CandidateInvocationRecord
 
     if invocations is None:
         return
@@ -418,7 +418,7 @@ def _record_missing(cmd: List[str], invocations, source_files=None) -> None:
     """Record a missing-executable invocation when *cmd[0]* not found."""
     if invocations is None:
         return
-    from ..core.api import CandidateInvocationRecord
+    from processor_discover.core.api import CandidateInvocationRecord
 
     input_files = [
         a for a in cmd if a.endswith((".v", ".sv", ".svh", ".vhd", ".vhdl", ".h"))
@@ -677,7 +677,7 @@ def _source_parameter_macro_default(
     parameter through a preprocessor macro.  Unknown and conflicting defaults
     remain unresolved, as do values outside a simple decimal integer form.
     """
-    from ..core.sv_parameters import extract_sv_parameters
+    from processor_discover.sources.sv_parameters import extract_sv_parameters
 
     root = Path(repo_root).resolve()
     source = root / top_file
@@ -2566,7 +2566,7 @@ def _selected_sources_have_literal_delay(repo_root: str, files: Iterable[str]) -
     with ``#(`` do not count as delay evidence.  Unreadable or large sources
     remain unknown and leave the caller's timing mode unchanged.
     """
-    from ..core.sv_parameters import _mask
+    from processor_discover.sources.sv_parameters import _mask
 
     root = Path(repo_root).resolve()
     for name in files:

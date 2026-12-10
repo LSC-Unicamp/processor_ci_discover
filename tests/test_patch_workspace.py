@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
-from processor_discover.core.patch_workspace import apply_pinned_patch, source_tree_digest
+from processor_discover.repair.patch_workspace import apply_pinned_patch, source_tree_digest
 
 
 DIFF = """diff --git a/rtl/top.sv b/rtl/top.sv
@@ -95,7 +95,7 @@ def test_rejects_symlink_traversal_and_subprocess_failure(tmp_path):
     assert result.workspace is None and "symlink" in result.blocked_reason
     (source / "rtl/top.sv").unlink()
     (source / "rtl/top.sv").write_bytes(b"module old; endmodule\n")
-    with patch("processor_discover.core.patch_workspace.subprocess.run", side_effect=OSError("git unavailable")):
+    with patch("processor_discover.repair.patch_workspace.subprocess.run", side_effect=OSError("git unavailable")):
         result = apply(source, scratch, pin)
     assert result.workspace is None and "git unavailable" in result.blocked_reason
     assert not list(scratch.iterdir())
@@ -187,7 +187,7 @@ def test_inherited_git_environment_cannot_redirect_probes_or_apply(tmp_path, mon
         seen.append(kwargs.get("env"))
         return real_run(*args, **kwargs)
 
-    with patch("processor_discover.core.patch_workspace.subprocess.run", side_effect=checked_run):
+    with patch("processor_discover.repair.patch_workspace.subprocess.run", side_effect=checked_run):
         result = apply(source, scratch, "git:" + revision)
     assert result.blocked_reason is None
     assert len(seen) == 6  # top level, HEAD, status, ls-files, and two apply calls

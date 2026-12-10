@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 
 from processor_discover.core.api import CandidateResult, DiscoveryReport
-from processor_discover.core.output import save_discovery_report
-from processor_discover.core.wrapper_handoff import verify_handoff_reference
+from processor_discover.reporting.output import save_discovery_report
+from processor_discover.reporting.wrapper_handoff import verify_handoff_reference
 
 
 def _report():

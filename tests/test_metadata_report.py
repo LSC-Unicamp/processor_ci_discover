@@ -6,7 +6,7 @@ import pytest
 
 from processor_discover.core.api import CandidateResult, DiscoveryReport, RunContext
 from processor_discover.core.config_generator import _save_report_with_context
-from processor_discover.core.metadata import scan_source_metadata
+from processor_discover.sources.metadata import scan_source_metadata
 
 
 def test_readme_license_and_file_spdx_are_scoped(tmp_path):

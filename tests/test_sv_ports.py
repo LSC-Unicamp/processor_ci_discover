@@ -2,7 +2,7 @@
 
 import pytest
 
-from processor_discover.core.sv_ports import (
+from processor_discover.sources.sv_ports import (
     PortClue,
     PortClueResult,
     extract_port_clues,
@@ -404,7 +404,7 @@ def test_port_observations_direction_included():
 
 def test_port_observations_consumer_accepts():
     """The full pipeline from observations to build_provisional_clues must work."""
-    from processor_discover.core.provisional_clues import build_provisional_clues
+    from processor_discover.sources.provisional_clues import build_provisional_clues
     obs = extract_port_observations("test.sv", _SIMPLE_ANSI_MODULE, _REV)
     # Should not raise ValueError for clue_type='source'
     clues = build_provisional_clues(obs, source_revision=_REV)

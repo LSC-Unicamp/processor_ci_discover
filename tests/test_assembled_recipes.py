@@ -5,7 +5,7 @@ from pathlib import Path
 
 from processor_discover.core.api import CandidateInvocationRecord, CandidateResult, DiscoveryReport, RunContext
 from processor_discover.core.config_generator import _assembled_generator_recipes, _record_recipe_proposals
-from processor_discover.core.output import create_output_json, save_discovery_report
+from processor_discover.reporting.output import create_output_json, save_discovery_report
 
 
 def _report(argv, outcome="success", isolation="bubblewrap"):

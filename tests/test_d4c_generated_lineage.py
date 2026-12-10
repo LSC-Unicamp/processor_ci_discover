@@ -3,7 +3,7 @@
 from hashlib import sha256
 
 from processor_discover.core.api import CandidateInvocationRecord
-from processor_discover.core.generated_lineage import build_lineage
+from processor_discover.generation.generated_lineage import build_lineage
 
 
 def _record(path="Cpu.v", data=b"module Cpu; endmodule", outcome="success"):

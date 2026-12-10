@@ -8,7 +8,7 @@ from jsonschema import validate
 
 from processor_discover.core.config_generator import _verify_generated_lineage
 from processor_discover.core.config_generator import generate_processor_config
-from processor_discover.core.output import build_discovery_report
+from processor_discover.reporting.output import build_discovery_report
 from processor_discover.core.api import CandidateResult, CandidateInvocationRecord
 
 

@@ -1,4 +1,4 @@
-"""Tests for processor_discover.core.bsc_recipes.
+"""Tests for processor_discover.generation.bsc_recipes.
 
 Phase 7C — Generator recipes and environments (7C.1 / 7C.4).
 
@@ -15,7 +15,7 @@ import hashlib
 import pytest
 from pathlib import Path
 
-from processor_discover.core.bsc_recipes import (
+from processor_discover.generation.bsc_recipes import (
     BscRecipeProposal,
     BscRecipeSet,
     attach_actual_argv,

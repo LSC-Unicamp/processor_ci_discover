@@ -8,7 +8,7 @@ import subprocess
 import pytest
 
 from processor_ci_configuration_contracts import compute_input_digest, make_repair_proposal
-from processor_discover.core.revalidation import RevalidationBlocked, revalidate_patch
+from processor_discover.repair.revalidation import RevalidationBlocked, revalidate_patch
 
 
 pytestmark = pytest.mark.skipif(shutil.which("verilator") is None, reason="Verilator unavailable")
@@ -90,7 +90,7 @@ def test_correct_include_fix_and_repeat_identity(case):
 
 def test_unavailable_required_verilator_blocks_before_replay(case, monkeypatch):
     proposal = _proposal(case, "`define VALUE 1'b1")
-    monkeypatch.setattr("processor_discover.core.revalidation.shutil.which", lambda name: None)
+    monkeypatch.setattr("processor_discover.repair.revalidation.shutil.which", lambda name: None)
     with pytest.raises(RevalidationBlocked, match="validation gate unavailable: verilator"):
         _run(case, proposal, "unavailable.json")
     assert not (case[0].parent / "unavailable.json").exists()

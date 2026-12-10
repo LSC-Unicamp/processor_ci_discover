@@ -12,7 +12,7 @@ from processor_discover.core.api import (
     DiscoveryReport,
     compute_candidate_id,
 )
-from processor_discover.core.output import save_discovery_report
+from processor_discover.reporting.output import save_discovery_report
 
 
 class TestComputeCandidateId:
@@ -192,7 +192,7 @@ class TestDiscoverVersionInProvenance:
     def test_discover_version_fallback(self, tmp_path):
         """When importlib.metadata fails, fallback to 'dev'."""
         with patch("importlib.metadata.version", side_effect=ImportError("not installed")):
-            from processor_discover.core.output import collect_provenance
+            from processor_discover.reporting.output import collect_provenance
             prov = collect_provenance(str(tmp_path))
         assert prov["discover_version"] == "dev"
 

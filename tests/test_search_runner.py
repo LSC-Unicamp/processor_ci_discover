@@ -5,10 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from processor_discover.core.domain import DomainEvidence
-from processor_discover.core.search_request import parse_search_request
-from processor_discover.core.search_runner import ExecutionResult, run_coordinate_search
-from processor_discover.core.seed_preflight import IncompatibleCombination
+from processor_discover.search.domain import DomainEvidence
+from processor_discover.search.search_request import parse_search_request
+from processor_discover.search.search_runner import ExecutionResult, run_coordinate_search
+from processor_discover.search.seed_preflight import IncompatibleCombination
 
 
 @pytest.fixture(autouse=True)

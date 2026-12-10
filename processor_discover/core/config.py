@@ -16,7 +16,7 @@ import re
 import tempfile
 from copy import deepcopy
 
-from .neutral_output import project_neutral_core
+from processor_discover.reporting.neutral_output import project_neutral_core
 
 
 def create_default_config(config_path: str, processor_name: str) -> None:

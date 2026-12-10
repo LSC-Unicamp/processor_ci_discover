@@ -12,7 +12,7 @@ import jsonschema
 import pytest
 
 from processor_discover.core.config_generator import generate_processor_config
-from processor_discover.core.preparation_execution import run_preparation_command
+from processor_discover.generation.preparation_execution import run_preparation_command
 
 
 FIXTURE = Path(__file__).parent / "fixtures/report_bsc/Top.bsv"

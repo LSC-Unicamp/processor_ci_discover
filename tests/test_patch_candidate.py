@@ -14,8 +14,8 @@ from processor_ci_configuration_contracts import (
     make_repair_result,
     resolve_core_sources,
 )
-from processor_discover.core import patch_candidate as publisher
-from processor_discover.core.patch_workspace import apply_pinned_patch, source_tree_digest
+from processor_discover.repair import patch_candidate as publisher
+from processor_discover.repair.patch_workspace import apply_pinned_patch, source_tree_digest
 
 
 def _digest(data):

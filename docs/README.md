@@ -18,8 +18,13 @@ selected by `--config-path`.
 ## Repository layout
 
 - `processor_discover/` contains the Discover CLI and optional repair MCP
-  entry points. Its `core/`, `lang/`, `runners/`, `compatibility/`, and `utils/`
-  packages hold implementation code by responsibility.
+  entry points. `core/` holds orchestration and shared API types;
+  `sources/` inspects HDL and manifests; `generation/` handles source
+  generation and preparation; `search/` resolves variants and parameter
+  choices; `reporting/` writes configs and evidence; and `repair/` validates
+  optional assistance proposals. `lang/`, `runners/`, `compatibility/`, and
+  `utils/` hold language adapters, frontend runners, consumer comparisons,
+  and shared utilities.
 - [`scripts/`](../scripts/) contains standalone evaluation and regression
   commands, including `representative_regression.py`.
 - `tests/` contains pytest checks and their fixtures. It is not a command

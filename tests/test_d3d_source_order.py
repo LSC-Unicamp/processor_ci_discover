@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import pytest
-from processor_discover.core.source_order import order_sources, SourcePlan
+from processor_discover.sources.source_order import order_sources, SourcePlan
 
 
 # ---------------------------------------------------------------------------

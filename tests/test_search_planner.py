@@ -4,9 +4,9 @@ from copy import deepcopy
 
 import pytest
 
-from processor_discover.core.domain import DomainEvidence, SearchAttemptEvidence
-from processor_discover.core.search_planner import plan_coordinate_search
-from processor_discover.core.seed_preflight import SeedPreflight
+from processor_discover.search.domain import DomainEvidence, SearchAttemptEvidence
+from processor_discover.search.search_planner import plan_coordinate_search
+from processor_discover.search.seed_preflight import SeedPreflight
 
 
 def domain(name, candidates, value_type="int", disposition="searchable"):

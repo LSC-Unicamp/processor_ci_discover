@@ -5,9 +5,9 @@ import json
 import pytest
 
 from processor_discover.core.api import DiscoveryReport
-from processor_discover.core.output import save_discovery_report
-from processor_discover.core.catalog_parameters import adapt_ledger
-from processor_discover.core.domain import (
+from processor_discover.reporting.output import save_discovery_report
+from processor_discover.search.catalog_parameters import adapt_ledger
+from processor_discover.search.domain import (
     DomainEvidence, SearchAttemptEvidence, validate_catalog_dispositions,
 )
 

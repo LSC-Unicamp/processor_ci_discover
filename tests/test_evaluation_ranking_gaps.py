@@ -1,6 +1,6 @@
 """Small source-backed cases for bounded autonomous candidate ranking."""
 
-from processor_discover.core.top_selection import (
+from processor_discover.sources.top_selection import (
     _candidate_source_priority,
     _readme_source_roots,
     rank_top_candidates,

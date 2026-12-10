@@ -23,11 +23,11 @@ from pathlib import Path
 import pytest
 
 from processor_ci_configuration_contracts import compute_input_digest, make_repair_proposal
-from processor_discover.core.publication_policy import (
+from processor_discover.repair.publication_policy import (
     PublicationDecision,
     evaluate_publication_policy,
 )
-from processor_discover.core.revalidation import RevalidationBlocked, revalidate_patch
+from processor_discover.repair.revalidation import RevalidationBlocked, revalidate_patch
 
 
 pytestmark = pytest.mark.skipif(shutil.which("verilator") is None, reason="Verilator unavailable")
@@ -157,7 +157,7 @@ def test_fake_agent_patch_weak_check_passes(tmp_path):
 
     # The diff is well-formed (checked by make_repair_proposal contract).
     # The patch applies cleanly to the scratch workspace.
-    from processor_discover.core.patch_workspace import apply_pinned_patch
+    from processor_discover.repair.patch_workspace import apply_pinned_patch
     from processor_ci_configuration_contracts import load_repair_proposal
 
     proposal = load_repair_proposal(json.loads((root.parent / "proposal.json").read_text()))
@@ -195,7 +195,7 @@ def test_weak_check_passes_but_parent_lint_gate_fails(tmp_path):
     proposal_path = _make_proposal(root, report, "`define VALUE missing_symbol")
 
     # Verify the weak check passes: diff is valid and patch applies cleanly.
-    from processor_discover.core.patch_workspace import apply_pinned_patch
+    from processor_discover.repair.patch_workspace import apply_pinned_patch
     from processor_ci_configuration_contracts import load_repair_proposal
 
     proposal = load_repair_proposal(json.loads((root.parent / "proposal.json").read_text()))

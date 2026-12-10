@@ -4,7 +4,7 @@ import builtins
 
 import pytest
 
-from processor_discover.core.parameter_sweeps import plan_parameter_sweep
+from processor_discover.search.parameter_sweeps import plan_parameter_sweep
 
 
 CATALOG = {"parameters": [

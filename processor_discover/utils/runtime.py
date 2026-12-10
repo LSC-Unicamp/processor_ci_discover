@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Iterable, Optional
 
-from ..core.api import RunContext
+from processor_discover.core.api import RunContext
 
 
 def as_path_list(values: Optional[Iterable[Path | str]]) -> list[Path]:

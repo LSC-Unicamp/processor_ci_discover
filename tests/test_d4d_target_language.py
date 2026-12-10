@@ -1,6 +1,6 @@
 """Target closures keep required sources separate from unrelated files."""
 
-from processor_discover.core.target_language import classify_target_closure
+from processor_discover.sources.target_language import classify_target_closure
 
 
 def test_independent_sv_cpu_and_explicit_vhdl_target(tmp_path):

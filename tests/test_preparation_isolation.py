@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from processor_discover.core.preparation_isolation import (
+from processor_discover.generation.preparation_isolation import (
     IsolationUnavailable,
     build_preparation_sandbox_argv,
     require_preparation_sandbox_runtime,
@@ -205,7 +205,7 @@ def test_missing_backend_fails_closed(tmp_path):
 
 def test_digest_preparation_artifact(tmp_path):
     """Digest a nested regular file and reject unsafe paths / symlinks."""
-    from processor_discover.core.preparation_isolation import (
+    from processor_discover.generation.preparation_isolation import (
         ArtifactRejected,
         digest_preparation_artifact,
     )
@@ -272,7 +272,7 @@ def test_digest_preparation_artifact(tmp_path):
 
 def test_digest_rejects_overlarge_file_and_fifo(tmp_path):
     """Reject a file over max_bytes and a FIFO without hanging."""
-    from processor_discover.core.preparation_isolation import (
+    from processor_discover.generation.preparation_isolation import (
         ArtifactRejected,
         digest_preparation_artifact,
     )

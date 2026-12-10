@@ -21,15 +21,15 @@ from processor_ci_configuration_contracts import (
     make_repair_proposal,
     make_repair_result,
 )
-from processor_discover.core.patch_workspace import source_tree_digest
-from processor_discover.core.patch_candidate import publish_patch_candidate
-from processor_discover.core.patch_publication_preflight import (
+from processor_discover.repair.patch_workspace import source_tree_digest
+from processor_discover.repair.patch_candidate import publish_patch_candidate
+from processor_discover.repair.patch_publication_preflight import (
     PreflightBlocked,
     PreflightDecisionError,
     PreflightResult,
     run_preflight,
 )
-from processor_discover.core.revalidation import revalidate_patch
+from processor_discover.repair.revalidation import revalidate_patch
 
 
 pytestmark = pytest.mark.skipif(

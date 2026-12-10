@@ -4,7 +4,7 @@ import json
 import hashlib
 from pathlib import Path
 
-from processor_discover.core.wrapper_handoff import verify_handoff_reference
+from processor_discover.reporting.wrapper_handoff import verify_handoff_reference
 
 
 def inspect_clues(report_path: Path) -> list[dict]:

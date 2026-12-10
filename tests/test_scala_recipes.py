@@ -2,7 +2,7 @@
 
 import pytest
 
-from processor_discover.core.scala_recipes import (
+from processor_discover.generation.scala_recipes import (
     ScalaGeneratorRecipe,
     adapt_catalog_recipe,
     adapt_invocation,

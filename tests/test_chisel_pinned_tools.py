@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from processor_discover.core.generator_tools import validate_generator_tools
-from processor_discover.core.preparation_isolation import build_preparation_sandbox_argv
+from processor_discover.generation.generator_tools import validate_generator_tools
+from processor_discover.generation.preparation_isolation import build_preparation_sandbox_argv
 from processor_discover.lang.chisel_manager import (
     _app_belongs_to_build_project, emit_verilog, find_all_main_apps,
     find_build_file, generated_rtl_closure,

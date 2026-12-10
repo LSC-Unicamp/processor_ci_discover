@@ -7,7 +7,7 @@ import pytest
 
 from processor_discover.core.api import CandidateResult, DiscoveryReport, RunContext
 from processor_discover.core.config_generator import _save_report_with_context
-from processor_discover.core.output import save_discovery_report
+from processor_discover.reporting.output import save_discovery_report
 
 
 def _report(success=True, dirty=False):

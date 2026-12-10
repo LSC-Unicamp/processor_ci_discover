@@ -121,7 +121,7 @@ def test_duplicate_top_requires_source_selection(tmp_path):
 @pytest.mark.skipif(not shutil.which('verilator') or not NEUTRAL.exists(),
                     reason='Verilator or neutral contract unavailable')
 def test_final_report_save_failure_does_not_publish_neutral_config(tmp_path, monkeypatch):
-    from processor_discover.core import hdl_search
+    from processor_discover.search import hdl_search
 
     repo = tmp_path / 'repo'
     repo.mkdir()
@@ -178,7 +178,7 @@ def test_outside_repo_hdl_symlink_is_rejected_before_job(tmp_path):
 
 
 def test_duplicate_inferred_domain_names_are_rejected(tmp_path, monkeypatch):
-    from processor_discover.core import hdl_search
+    from processor_discover.search import hdl_search
 
     (tmp_path / 'Cpu.sv').write_text('module Cpu(); endmodule\n')
     domain = SimpleNamespace(name='WIDTH')
@@ -192,7 +192,7 @@ def test_duplicate_inferred_domain_names_are_rejected(tmp_path, monkeypatch):
 
 
 def test_malformed_requested_application_is_input_error_before_job(tmp_path, monkeypatch):
-    from processor_discover.core import hdl_search
+    from processor_discover.search import hdl_search
 
     repo = tmp_path / 'repo'
     repo.mkdir()

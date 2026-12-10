@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from processor_discover.core.config_generator import generate_processor_config
-from processor_discover.core.preparation_execution import PreparationCommandResult
+from processor_discover.generation.preparation_execution import PreparationCommandResult
 
 
 def _write_bsv(root: Path, name: str, content: str) -> None:

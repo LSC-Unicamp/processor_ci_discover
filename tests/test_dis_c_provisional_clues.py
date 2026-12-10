@@ -2,7 +2,7 @@
 
 import pytest
 
-from processor_discover.core.provisional_clues import Observation, build_provisional_clues
+from processor_discover.sources.provisional_clues import Observation, build_provisional_clues
 
 
 def observed(kind, value, ref, origin="source_declaration"):

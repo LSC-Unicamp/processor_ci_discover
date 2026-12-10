@@ -2,7 +2,7 @@
 
 import pytest
 
-from processor_discover.core.catalog_proposals import (
+from processor_discover.search.catalog_proposals import (
     extract_catalog_proposals, project_selected_binding,
 )
 

@@ -32,7 +32,7 @@ import subprocess
 import signal
 from typing import List, Tuple, Dict, Set, Optional, Any
 
-from ..core.heuristics import (
+from processor_discover.sources.heuristics import (
     HDL_EXTRA_FUNCTIONAL_UNIT_TERMS,
     UTILITY_PATTERNS,
     ensure_mapping as _ensure_mapping,

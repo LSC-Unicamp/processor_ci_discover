@@ -4,7 +4,7 @@ import unittest
 import pytest
 
 from processor_discover.core.api import CandidateResult, DiscoveryReport
-from processor_discover.core.curated_core_draft import build_curated_core_draft
+from processor_discover.reporting.curated_core_draft import build_curated_core_draft
 pytest.importorskip("processor_ci_configuration_contracts")
 from processor_ci_configuration_contracts import load_core, project_selected_values
 

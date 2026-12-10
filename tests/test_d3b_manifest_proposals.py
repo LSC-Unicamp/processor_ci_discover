@@ -4,7 +4,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from processor_discover.core.manifest_proposals import propose_manifest
+from processor_discover.sources.manifest_proposals import propose_manifest
 
 
 BENDER = """package:

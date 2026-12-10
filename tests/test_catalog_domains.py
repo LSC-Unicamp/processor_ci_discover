@@ -19,15 +19,15 @@ from typing import Any
 
 import pytest
 
-from processor_discover.core.catalog_parameters import (
+from processor_discover.search.catalog_parameters import (
     CatalogParameter,
     adapt_ledger,
 )
-from processor_discover.core.catalog_domains import (
+from processor_discover.search.catalog_domains import (
     correlate_batch,
     correlate_catalog_parameter,
 )
-from processor_discover.core.domain import DomainEvidence, Scalar
+from processor_discover.search.domain import DomainEvidence, Scalar
 
 # ---------------------------------------------------------------------------
 # Helpers

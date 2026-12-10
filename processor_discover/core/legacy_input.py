@@ -5,8 +5,8 @@ import json
 from pathlib import Path
 import subprocess
 
-from .api import CandidateResult, propose_source_sets
-from .output import build_discovery_report, save_discovery_report
+from processor_discover.core.api import CandidateResult, propose_source_sets
+from processor_discover.reporting.output import build_discovery_report, save_discovery_report
 from ..runners.verilator_runner import _build_verilator_cmd, _run
 
 _IBEX_CONFIG_SHA256 = '4bd90ca5fcb2b824fa41ce89616d113f8dcf261daa4e0c873edca06c55b12216'

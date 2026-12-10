@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 
 from processor_discover.core.api import DiscoveryReport
-from processor_discover.core.effective_inputs import assemble_effective_inputs
+from processor_discover.sources.effective_inputs import assemble_effective_inputs
 
 
 def _report(argv, outcome="success"):

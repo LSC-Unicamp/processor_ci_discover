@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from processor_discover.core.catalog_parameters import (
+from processor_discover.search.catalog_parameters import (
     CatalogParameterLedger,
     adapt_ledger,
     build_declaration_proposals,
@@ -420,7 +420,7 @@ def test_filter_proposal_defaults():
 
 def test_build_declaration_proposals():
     """build_declaration_proposals must produce valid DeclarationProposal objects."""
-    from processor_discover.core.catalog_proposals import DeclarationProposal
+    from processor_discover.search.catalog_proposals import DeclarationProposal
 
     ledger = adapt_ledger()
     proposals = build_declaration_proposals(ledger)

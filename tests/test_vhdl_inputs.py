@@ -5,7 +5,7 @@ These tests use captured record shapes only; they never invoke GHDL.
 
 from dataclasses import dataclass
 
-from processor_discover.core.vhdl_inputs import (
+from processor_discover.sources.vhdl_inputs import (
     EvidenceStatus,
     ProposalBinding,
     _extract_argv_fields,

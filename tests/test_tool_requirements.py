@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 import pytest
 
-from processor_discover.core.tool_requirements import (
+from processor_discover.repair.tool_requirements import (
     MAX_DIAGNOSTIC_CHARS,
     MAX_LOG_CHARS,
     MAX_SOURCE_BYTES,

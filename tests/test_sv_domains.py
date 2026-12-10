@@ -3,7 +3,7 @@
 import hashlib
 import pytest
 
-from processor_discover.core.sv_domains import (
+from processor_discover.search.sv_domains import (
     infer_sv_domain_evidence,
     _is_single_bit_literal,
     _is_bool_type,
@@ -14,10 +14,10 @@ from processor_discover.core.sv_domains import (
     _infer_value_type,
     _parse_integer_literal,
 )
-from processor_discover.core.sv_parameters import (
+from processor_discover.sources.sv_parameters import (
     extract_sv_parameters,
 )
-from processor_discover.core.domain import DomainEvidence
+from processor_discover.search.domain import DomainEvidence
 
 
 # ---------------------------------------------------------------------------

@@ -5,7 +5,7 @@ from contextlib import redirect_stdout
 from io import StringIO
 
 from processor_discover.core.api import CandidateResult, DiscoveryReport
-from processor_discover.core.top_selection import rank_top_candidates
+from processor_discover.sources.top_selection import rank_top_candidates
 
 
 def test_equal_score_paths_and_repeatable_ranking():

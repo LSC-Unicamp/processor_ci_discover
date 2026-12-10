@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from processor_discover.core.patch_workspace import source_tree_digest
-from processor_discover.core.agent_isolation import AgentCommandResult
-from processor_discover.core.recipe_producer import EVIDENCE, OUTPUTS, RecipeProductionReport
-from processor_discover.core.veer_lint import validate_veer_eh1_generated
+from processor_discover.repair.patch_workspace import source_tree_digest
+from processor_discover.repair.agent_isolation import AgentCommandResult
+from processor_discover.repair.recipe_producer import EVIDENCE, OUTPUTS, RecipeProductionReport
+from processor_discover.repair.veer_lint import validate_veer_eh1_generated
 
 
 def _case(tmp_path):
@@ -59,7 +59,7 @@ def test_real_generated_header_is_linked_to_lint(tmp_path):
 def test_changed_generated_header_blocks_before_lint(tmp_path, monkeypatch):
     root, revision, produced, generated = _case(tmp_path)
     (generated / "common_defines.vh").write_text("`define CONFIG_VALUE 1'b0\n")
-    monkeypatch.setattr("processor_discover.core.veer_lint.run_verilator",
+    monkeypatch.setattr("processor_discover.repair.veer_lint.run_verilator",
                         lambda *a, **k: (_ for _ in ()).throw(AssertionError("launched")))
     with pytest.raises(ValueError, match="generated artifact changed"):
         validate_veer_eh1_generated(root, revision, produced)

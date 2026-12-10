@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from processor_discover.core.api import RunContext
 from processor_discover.core.config_generator import _handle_dependency_manager, normalize_generated_config
-from processor_discover.core.preparation_execution import PreparationCommandResult
+from processor_discover.generation.preparation_execution import PreparationCommandResult
 from processor_discover.lang.chisel_manager import emit_verilog
 
 

@@ -1,6 +1,6 @@
 """Focused graph scanner checks for large Verilog files."""
 
-from processor_discover.core.graph import find_module_instances
+from processor_discover.sources.graph import find_module_instances
 
 
 def test_plain_parameterized_and_vhdl_component_instances():

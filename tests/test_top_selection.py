@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from processor_discover.core.config_generator import generate_processor_config
-from processor_discover.core.top_selection import rank_top_candidates
+from processor_discover.sources.top_selection import rank_top_candidates
 from processor_discover.lang.bluespec_manager import (
     find_top_module as find_bluespec_top_module,
 )

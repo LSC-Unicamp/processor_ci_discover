@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from processor_discover.core.api import DiscoveryReport
-from processor_discover.core.output import collect_provenance, save_discovery_report
+from processor_discover.reporting.output import collect_provenance, save_discovery_report
 
 
 def test_missing_tools_are_explicit_without_version_probes(tmp_path):
@@ -17,8 +17,8 @@ def test_missing_tools_are_explicit_without_version_probes(tmp_path):
         assert argv[0] == "git"
         return subprocess.CompletedProcess(argv, 1, "", "")
 
-    with patch("processor_discover.core.output.shutil.which", return_value=None), patch(
-        "processor_discover.core.output.subprocess.run", side_effect=run
+    with patch("processor_discover.reporting.output.shutil.which", return_value=None), patch(
+        "processor_discover.reporting.output.subprocess.run", side_effect=run
     ):
         provenance = collect_provenance(str(tmp_path))
 
@@ -41,8 +41,8 @@ def test_version_probe_result_and_schema_valid_report(tmp_path):
             return subprocess.CompletedProcess(argv, 1, "", "probe failed")
         raise AssertionError(argv)
 
-    with patch("processor_discover.core.output.shutil.which", return_value="/usr/bin/tool"), patch(
-        "processor_discover.core.output.subprocess.run", side_effect=run
+    with patch("processor_discover.reporting.output.shutil.which", return_value="/usr/bin/tool"), patch(
+        "processor_discover.reporting.output.subprocess.run", side_effect=run
     ):
         provenance = collect_provenance(str(tmp_path))
 
@@ -63,8 +63,8 @@ def test_version_uses_stderr_when_stdout_is_only_whitespace(tmp_path):
             return subprocess.CompletedProcess(argv, 1, "", "")
         return subprocess.CompletedProcess(argv, 0, "  \n", f"{argv[0]} version on stderr\n")
 
-    with patch("processor_discover.core.output.shutil.which", return_value="/usr/bin/tool"), patch(
-        "processor_discover.core.output.subprocess.run", side_effect=run
+    with patch("processor_discover.reporting.output.shutil.which", return_value="/usr/bin/tool"), patch(
+        "processor_discover.reporting.output.subprocess.run", side_effect=run
     ):
         provenance = collect_provenance(str(tmp_path))
 

@@ -7,8 +7,8 @@ import pytest
 
 pytest.importorskip("processor_ci_configuration_contracts")
 
-from processor_discover.core.domain import DomainEvidence
-from processor_discover.core.seed_preflight import (
+from processor_discover.search.domain import DomainEvidence
+from processor_discover.search.seed_preflight import (
     IncompatibleCombination, ReviewedPreset, preflight_seed,
 )
 

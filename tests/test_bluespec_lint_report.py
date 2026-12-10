@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from processor_discover.core.config_generator import generate_processor_config
-from processor_discover.core.preparation_execution import PreparationCommandResult
+from processor_discover.generation.preparation_execution import PreparationCommandResult
 
 
 def _run_bluespec(

@@ -34,8 +34,8 @@ from .hdl_resources import child_limits, exhaustion, CLEANUP_LIMITATION
 
 from ..utils.log import print_green, print_yellow, print_red, print_blue
 
-from ..core.api import RunContext, CandidateResult, DiagnosticRecord
-from ..core.candidate_export import candidate_identity
+from processor_discover.core.api import RunContext, CandidateResult, DiagnosticRecord
+from processor_discover.reporting.candidate_export import candidate_identity
 
 _MAX_OUTPUT_BYTES = 1024 * 1024
 _OUTPUT_LIMIT_MARKER = b"[OUTPUT_LIMIT]\n"
@@ -267,7 +267,7 @@ def _record_invocation_for_run(
     cwd: Optional[str] = None,
 ) -> None:
     """Append a :class:`~processor_discover.core.api.CandidateInvocationRecord`."""
-    from ..core.api import CandidateInvocationRecord
+    from processor_discover.core.api import CandidateInvocationRecord
 
     if invocations is None:
         return
@@ -1237,7 +1237,7 @@ def _compile_bound_vhdl(repo_root, top_entity, top_entity_file, flags, timeout,
                         context, invocations, workdir):
     """Analyze an audited ordered closure one file at a time in its library."""
     from .vhdl_binding import resolve_binding
-    from ..core.api import CandidateInvocationRecord
+    from processor_discover.core.api import CandidateInvocationRecord
     context.cache.pop("vhdl_binding_evidence", None)
     try:
         binding = resolve_binding(context.cache["vhdl_source_contract"], repo_root,
@@ -1378,7 +1378,7 @@ def compile_incremental(
                                        ghdl_extra_flags, timeout, context,
                                        invocations if invocations is not None else [], workdir)
         if context is not None and not context.dependency_target:
-            from ..core.vhdl_library_plan import plan_vhdl_libraries
+            from processor_discover.sources.vhdl_library_plan import plan_vhdl_libraries
             library_plan = plan_vhdl_libraries(repo_root, top_entity_file)
             if library_plan is not None:
                 return _compile_manifest_libraries(
@@ -1404,7 +1404,7 @@ def compile_incremental(
         if has_dependency_target and not plan_files:
             reason = "selected manifest has no matching VHDL top source"
             if invocations is not None:
-                from ..core.api import CandidateInvocationRecord
+                from processor_discover.core.api import CandidateInvocationRecord
                 invocations.append(CandidateInvocationRecord(
                     command="ghdl", argv=[], input_files=[], source_files=[],
                     outcome="skipped", reason=reason,
@@ -1440,7 +1440,7 @@ def compile_incremental(
                 f"[GHDL-INCREMENTAL] ✗ Top entity file uses vendor-specific libraries, cannot compile with GHDL"
             )
             if invocations is not None:
-                from ..core.api import CandidateInvocationRecord
+                from processor_discover.core.api import CandidateInvocationRecord
 
                 invocations.append(
                     CandidateInvocationRecord(
@@ -2167,7 +2167,7 @@ def incremental_compilation(
                 print_yellow(
                     f"[GHDL-INCREMENTAL] Could not find file for entity '{candidate}'"
                 )
-                from ..core.api import CandidateInvocationRecord
+                from processor_discover.core.api import CandidateInvocationRecord
 
                 candidate_invocations.append(
                     CandidateInvocationRecord(
@@ -2200,8 +2200,8 @@ def incremental_compilation(
                         invocations=list(candidate_invocations),
                     ))
                     if context.config_path:
-                        from ..core.config import save_failed_candidate_config
-                        from ..core.output import create_output_json
+                        from processor_discover.core.config import save_failed_candidate_config
+                        from processor_discover.reporting.output import create_output_json
 
                         partial = create_output_json(repo_name, context.repository_url or "", [], [], candidate, "08", False)
                         partial["discovery"] = {"has_successful_candidate": False, "candidate_status": "failure", "roles": roles, "errors": [message]}
@@ -2223,7 +2223,7 @@ def incremental_compilation(
         )
         if not os.path.exists(full_path):
             print_yellow(f"[GHDL-INCREMENTAL] ✗ File does not exist: {full_path}")
-            from ..core.api import CandidateInvocationRecord
+            from processor_discover.core.api import CandidateInvocationRecord
 
             candidate_invocations.append(
                 CandidateInvocationRecord(
@@ -2380,8 +2380,8 @@ def incremental_compilation(
                 context.candidates[-1], repo_root,
             )
             if context.config_path:
-                from ..core.config import save_failed_candidate_config
-                from ..core.output import create_output_json
+                from processor_discover.core.config import save_failed_candidate_config
+                from processor_discover.reporting.output import create_output_json
 
                 failed_config = create_output_json(
                     repo_name, context.repository_url or "", list(normalized_files),

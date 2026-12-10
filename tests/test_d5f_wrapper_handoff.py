@@ -1,6 +1,6 @@
 import copy
 
-from processor_discover.core.wrapper_handoff import (
+from processor_discover.reporting.wrapper_handoff import (
     build_handoff_reference, verify_handoff_reference,
 )
 

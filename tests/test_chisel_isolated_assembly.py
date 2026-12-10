@@ -8,9 +8,9 @@ from unittest.mock import patch
 import pytest
 
 from processor_discover.core.config_generator import generate_processor_config
-from processor_discover.core.preparation_execution import run_preparation_command
-from processor_discover.core.preparation_isolation import digest_preparation_artifact
-from processor_discover.core.preparation_isolation import build_preparation_sandbox_argv
+from processor_discover.generation.preparation_execution import run_preparation_command
+from processor_discover.generation.preparation_isolation import digest_preparation_artifact
+from processor_discover.generation.preparation_isolation import build_preparation_sandbox_argv
 
 
 def test_staged_output_and_outside_write(tmp_path):

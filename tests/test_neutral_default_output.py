@@ -9,7 +9,7 @@ from jsonschema import validate
 from processor_discover.core.config import save_usable_config
 from processor_discover.core.api import CandidateInvocationRecord, CandidateResult
 from processor_discover.core.config_generator import _validated_tool_options, _validated_vhdl_libraries
-from processor_discover.core.output import create_output_json
+from processor_discover.reporting.output import create_output_json
 
 
 SCHEMA = json.loads((Path(__file__).resolve().parents[1] / "schemas/core-config-v1.1.json").read_text())

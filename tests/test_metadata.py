@@ -7,7 +7,7 @@ the 247-row ledger, report wiring, or neutral v1 publication.
 
 import pytest
 
-from processor_discover.core.metadata import (
+from processor_discover.sources.metadata import (
     IsaHint,
     MetadataProposal,
     TextClaim,

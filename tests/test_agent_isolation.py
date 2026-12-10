@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from processor_discover.core.agent_isolation import (
+from processor_discover.repair.agent_isolation import (
     AgentArtifactRejected,
     AgentIsolationUnavailable,
     build_agent_sandbox_argv,

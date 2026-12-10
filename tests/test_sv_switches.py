@@ -1,5 +1,5 @@
 """Focused evidence checks for the SV/Verilog helper."""
-from processor_discover.core.sv_switches import (
+from processor_discover.sources.sv_switches import (
     analyse_invocation, aggregate_switches, classify_switch,
 )
 

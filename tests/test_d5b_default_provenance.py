@@ -9,7 +9,7 @@ Focused cases covering:
 
 import pytest
 
-from processor_discover.core.default_provenance import (
+from processor_discover.reporting.default_provenance import (
     PropertyRecord,
     build_provenance_report,
     property_records_to_dict,

@@ -14,11 +14,11 @@ from pathlib import Path
 
 import pytest
 
-from processor_discover.core.manifest_proposals import (
+from processor_discover.sources.manifest_proposals import (
     ManifestProposal,
     propose_manifest,
 )
-from processor_discover.core.bender_targets import (
+from processor_discover.sources.bender_targets import (
     BenderStage,
     SourceDisposition,
     SourceFileProposal,

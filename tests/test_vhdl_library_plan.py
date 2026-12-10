@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from processor_discover.core.vhdl_library_plan import plan_vhdl_libraries
+from processor_discover.sources.vhdl_library_plan import plan_vhdl_libraries
 
 
 def test_source_owned_manifests_select_order_and_libraries(tmp_path: Path) -> None:

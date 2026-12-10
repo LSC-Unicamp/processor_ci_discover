@@ -3,8 +3,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from processor_discover.core import bluespec_selection
-from processor_discover.core.bluespec_selection import (
+from processor_discover.generation import bluespec_selection
+from processor_discover.generation.bluespec_selection import (
     apply_reviewed_source_parameters, parse_bsc_selection, validate_bsc_selection_paths,
 )
 from processor_discover.lang.bluespec_manager import _try_compile_with_iterations

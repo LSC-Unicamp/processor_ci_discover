@@ -7,7 +7,7 @@ import jsonschema
 import pytest
 
 from processor_discover.core.api import CandidateInvocationRecord, CandidateResult, DiscoveryReport
-from processor_discover.core.output import save_discovery_report
+from processor_discover.reporting.output import save_discovery_report
 
 
 def _prep(cwd):

@@ -14,19 +14,19 @@ import hashlib
 import json
 import pytest
 
-from processor_discover.core.bsc_recipes import (
+from processor_discover.generation.bsc_recipes import (
     BscRecipeProposal,
     extract_bsc_recipe_proposals,
 )
-from processor_discover.core.catalog_parameters import CatalogParameter
-from processor_discover.core.scala_recipes import (
+from processor_discover.search.catalog_parameters import CatalogParameter
+from processor_discover.generation.scala_recipes import (
     ScalaGeneratorRecipe,
     make_scala_recipe,
     validate_recipe,
 )
-from processor_discover.core.domain import DomainEvidence
-import processor_discover.core.generator_domains as generator_domains
-from processor_discover.core.generator_domains import (
+from processor_discover.search.domain import DomainEvidence
+import processor_discover.search.generator_domains as generator_domains
+from processor_discover.search.generator_domains import (
     GeneratorDomainCandidate,
     build_generator_candidates,
     bsc_recipe_to_candidates,

@@ -6,8 +6,8 @@ import pytest
 
 contracts = pytest.importorskip("processor_ci_configuration_contracts")
 
-from processor_discover.core.agent_isolation import AgentCommandResult
-from processor_discover.core.recipe_producer import (
+from processor_discover.repair.agent_isolation import AgentCommandResult
+from processor_discover.repair.recipe_producer import (
     EVIDENCE, OUTPUTS, _selected_source, produce_veer_eh1_recipe,
 )
 
@@ -75,7 +75,7 @@ def _parent_fixture(tmp_path):
 
 def test_rejects_unpinned_or_agent_changed_command_before_launch(tmp_path, monkeypatch):
     root, scratch, proposal = _fixture(tmp_path)
-    monkeypatch.setattr("processor_discover.core.recipe_producer.run_agent_proposal",
+    monkeypatch.setattr("processor_discover.repair.recipe_producer.run_agent_proposal",
                         lambda *a, **k: (_ for _ in ()).throw(AssertionError("launched")))
     proposal["action"]["argv"][-1] = "-target=high_perf"
     result = produce_veer_eh1_recipe(proposal, root, scratch, runtime_files=[], runtime_dirs=[])
@@ -88,7 +88,7 @@ def test_rejects_unpinned_or_agent_changed_command_before_launch(tmp_path, monke
 
 def test_rejects_broad_host_directory_mount(tmp_path, monkeypatch):
     root, scratch, proposal = _fixture(tmp_path)
-    monkeypatch.setattr("processor_discover.core.recipe_producer.run_agent_proposal",
+    monkeypatch.setattr("processor_discover.repair.recipe_producer.run_agent_proposal",
                         lambda *a, **k: (_ for _ in ()).throw(AssertionError("launched")))
     result = produce_veer_eh1_recipe(proposal, root, scratch, runtime_files=[],
                                      runtime_dirs=[tmp_path])
@@ -104,7 +104,7 @@ def test_success_requires_all_regular_outputs_and_preserves_verified_stage(tmp_p
         for name in OUTPUTS:
             (output / "generated" / name).write_bytes(name.encode())
         return AgentCommandResult("success", 0, b"", 0, 0.01, True, ("bwrap",))
-    monkeypatch.setattr("processor_discover.core.recipe_producer.run_agent_proposal", fake_run)
+    monkeypatch.setattr("processor_discover.repair.recipe_producer.run_agent_proposal", fake_run)
     result = produce_veer_eh1_recipe(proposal, root, scratch, runtime_files=[], runtime_dirs=[])
     assert result.outcome == "success" and result.stage is not None
     assert set(result.artifact_digests) == {f"generated/{name}" for name in OUTPUTS}
@@ -117,7 +117,7 @@ def test_symlink_output_rejected_with_command_evidence(tmp_path, monkeypatch):
     def fake_run(argv, source, output, **kwargs):
         (output / "generated" / OUTPUTS[0]).symlink_to(root / "README.md")
         return AgentCommandResult("success", 0, b"ran", 3, 0.01, True, ("bwrap",))
-    monkeypatch.setattr("processor_discover.core.recipe_producer.run_agent_proposal", fake_run)
+    monkeypatch.setattr("processor_discover.repair.recipe_producer.run_agent_proposal", fake_run)
     result = produce_veer_eh1_recipe(proposal, root, scratch, runtime_files=[], runtime_dirs=[])
     assert result.outcome == "failure" and result.command.output == b"ran"
     assert not result.artifact_digests and result.stage is None
@@ -134,7 +134,7 @@ def test_parent_digest_single_veer_passes_preflight(tmp_path, monkeypatch):
         for name in OUTPUTS:
             (output / "generated" / name).write_bytes(name.encode())
         return AgentCommandResult("success", 0, b"", 0, 0.01, True, ("bwrap",))
-    monkeypatch.setattr("processor_discover.core.recipe_producer.run_agent_proposal", fake_run)
+    monkeypatch.setattr("processor_discover.repair.recipe_producer.run_agent_proposal", fake_run)
 
     result = produce_veer_eh1_recipe(
         proposal, root, scratch, runtime_files=[], runtime_dirs=[],
@@ -156,7 +156,7 @@ def test_parent_digest_changed_parent_file_blocks_before_sandbox(tmp_path, monke
 
     def fake_run(*a, **k):
         raise AssertionError("should not reach sandbox")
-    monkeypatch.setattr("processor_discover.core.recipe_producer.run_agent_proposal", fake_run)
+    monkeypatch.setattr("processor_discover.repair.recipe_producer.run_agent_proposal", fake_run)
 
     result = produce_veer_eh1_recipe(
         proposal, root, scratch, runtime_files=[], runtime_dirs=[],
@@ -175,7 +175,7 @@ def test_parent_digest_changed_recipe_file_blocks_before_sandbox(tmp_path, monke
 
     def fake_run(*a, **k):
         raise AssertionError("should not reach sandbox")
-    monkeypatch.setattr("processor_discover.core.recipe_producer.run_agent_proposal", fake_run)
+    monkeypatch.setattr("processor_discover.repair.recipe_producer.run_agent_proposal", fake_run)
 
     result = produce_veer_eh1_recipe(
         proposal, root, scratch, runtime_files=[], runtime_dirs=[],
@@ -190,7 +190,7 @@ def test_parent_digest_malformed_map_blocks(tmp_path, monkeypatch):
 
     def fake_run(*a, **k):
         raise AssertionError("should not reach sandbox")
-    monkeypatch.setattr("processor_discover.core.recipe_producer.run_agent_proposal", fake_run)
+    monkeypatch.setattr("processor_discover.repair.recipe_producer.run_agent_proposal", fake_run)
 
     # 1. Empty map
     result = produce_veer_eh1_recipe(
@@ -258,7 +258,7 @@ def test_parent_digest_symlink_blocks(tmp_path, monkeypatch):
 
     def fake_run(*a, **k):
         raise AssertionError("should not reach sandbox")
-    monkeypatch.setattr("processor_discover.core.recipe_producer.run_agent_proposal", fake_run)
+    monkeypatch.setattr("processor_discover.repair.recipe_producer.run_agent_proposal", fake_run)
 
     result = produce_veer_eh1_recipe(
         proposal, root, scratch, runtime_files=[], runtime_dirs=[],
@@ -276,7 +276,7 @@ def test_parent_digest_preserves_existing_six_file_behavior(tmp_path, monkeypatc
         for name in OUTPUTS:
             (output / "generated" / name).write_bytes(name.encode())
         return AgentCommandResult("success", 0, b"", 0, 0.01, True, ("bwrap",))
-    monkeypatch.setattr("processor_discover.core.recipe_producer.run_agent_proposal", fake_run)
+    monkeypatch.setattr("processor_discover.repair.recipe_producer.run_agent_proposal", fake_run)
 
     # No parent_source_digests — should use the old six-file pin
     result = produce_veer_eh1_recipe(
@@ -296,7 +296,7 @@ def test_parent_digest_wrong_source_input_blocks(tmp_path, monkeypatch):
 
     def fake_run(*a, **k):
         raise AssertionError("should not reach sandbox")
-    monkeypatch.setattr("processor_discover.core.recipe_producer.run_agent_proposal", fake_run)
+    monkeypatch.setattr("processor_discover.repair.recipe_producer.run_agent_proposal", fake_run)
 
     result = produce_veer_eh1_recipe(
         proposal, root, scratch, runtime_files=[], runtime_dirs=[],
@@ -314,7 +314,7 @@ def test_parent_digest_still_hashes_six_recipe_files(tmp_path, monkeypatch):
         for name in OUTPUTS:
             (output / "generated" / name).write_bytes(name.encode())
         return AgentCommandResult("success", 0, b"", 0, 0.01, True, ("bwrap",))
-    monkeypatch.setattr("processor_discover.core.recipe_producer.run_agent_proposal", fake_run)
+    monkeypatch.setattr("processor_discover.repair.recipe_producer.run_agent_proposal", fake_run)
 
     result = produce_veer_eh1_recipe(
         proposal, root, scratch, runtime_files=[], runtime_dirs=[],

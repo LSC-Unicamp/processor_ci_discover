@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from processor_discover.core.preparation_recipes import (
+from processor_discover.generation.preparation_recipes import (
     EvidenceMissing,
     EvidenceReader,
     EvidenceRejected,

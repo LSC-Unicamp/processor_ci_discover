@@ -22,8 +22,8 @@ from pathlib import Path
 
 import pytest
 
-from processor_discover.core.domain import DomainEvidence
-from processor_discover.core.vhdl_domains import (
+from processor_discover.search.domain import DomainEvidence
+from processor_discover.search.vhdl_domains import (
     VhdlDomainProposals,
     build_vhdl_domain_proposals,
     build_vhdl_domain_proposals_for_files,

@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from processor_discover.core.config_generator import _handle_dependency_manager
-from processor_discover.core.preparation_execution import PreparationCommandResult
+from processor_discover.generation.preparation_execution import PreparationCommandResult
 
 
 def _result(output=b"", outcome="success", started=True):

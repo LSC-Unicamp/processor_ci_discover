@@ -1,6 +1,6 @@
 """Structural ranking evidence separates a CPU from common decoy tops."""
 
-from processor_discover.core.top_selection import rank_top_candidates
+from processor_discover.sources.top_selection import rank_top_candidates
 
 
 def test_cpu_testbench_soc_and_peripheral_kinds(tmp_path):

@@ -9,7 +9,7 @@ import pytest
 from processor_discover.core.api import (
     CandidateInvocationRecord, CandidateResult, DiagnosticRecord, DiscoveryReport,
 )
-from processor_discover.core.curated_publisher import preflight_curated_publication
+from processor_discover.reporting.curated_publisher import preflight_curated_publication
 
 pytest.importorskip("processor_ci_configuration_contracts")
 

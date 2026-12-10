@@ -4,8 +4,8 @@ from dataclasses import replace
 
 import pytest
 
-from processor_discover.core.catalog_parameters import adapt_ledger
-from processor_discover.core.bindings import classify_unbound
+from processor_discover.search.catalog_parameters import adapt_ledger
+from processor_discover.search.bindings import classify_unbound
 
 
 def _by_id():

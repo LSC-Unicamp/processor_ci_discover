@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from processor_discover.core.config_generator import generate_processor_config
-from processor_discover.core.preparation_execution import run_preparation_command
+from processor_discover.generation.preparation_execution import run_preparation_command
 
 
 MANIFEST = "package:\n  name: demo\n  authors: []\nsources:\n  - rtl/Cpu.sv\n"

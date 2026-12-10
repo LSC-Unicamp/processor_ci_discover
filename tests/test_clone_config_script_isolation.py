@@ -16,7 +16,7 @@ def test_clone_with_config_script_fails_closed(tmp_path):
     script.write_text(f"open({str(marker)!r}, 'w').write('escaped')\n")
     before = hashlib.sha256(script.read_bytes()).hexdigest()
 
-    with patch("processor_discover.core.file_manager.clone_repo", return_value=str(repo)):
+    with patch("processor_discover.sources.file_manager.clone_repo", return_value=str(repo)):
         assert _clone_and_validate_repo("https://example.invalid/repo", "repo") == ""
 
     assert not marker.exists()
@@ -34,7 +34,7 @@ def test_blocked_clone_hook_saves_report_without_changing_published_config(tmp_p
     published.write_text('{"prior": true}\n')
     before = published.read_bytes()
 
-    with patch("processor_discover.core.file_manager.clone_repo", return_value=str(repo)):
+    with patch("processor_discover.sources.file_manager.clone_repo", return_value=str(repo)):
         assert generate_processor_config(
             "https://example.invalid/repo", str(output), core_name="repo",
         ) == {}

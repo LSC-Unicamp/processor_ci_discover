@@ -11,7 +11,7 @@ import pytest
 pytest.importorskip('processor_ci_configuration_contracts')
 from processor_ci_configuration_contracts import load_core, resolve_core_sources
 from processor_discover.cli import main
-from processor_discover.core.migration import MigrationError, migrate_core_config
+from processor_discover.reporting.migration import MigrationError, migrate_core_config
 
 EVIDENCE = Path(__file__).resolve().parents[1] / 'docs/evidence/cfg02-ibex/profile-report.json'
 CONFIG = Path('/home/gabcro/Code/Processor_CI/RV-Bench/config/cores/ibex.json')

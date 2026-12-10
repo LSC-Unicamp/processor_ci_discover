@@ -1,6 +1,6 @@
 """An optional initial block does not make a ported RTL core a testbench."""
 
-from processor_discover.core.top_selection import _structural_kind
+from processor_discover.sources.top_selection import _structural_kind
 
 
 def test_ported_core_with_initial_counter_is_not_testbench(tmp_path):

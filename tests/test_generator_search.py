@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from processor_discover.core import hdl_search as search
+from processor_discover.search import hdl_search as search
 
 
 PINNED = Path('/home/gabcro/Code/Processor_CI/RV-Bench/cores/VexRiscv')

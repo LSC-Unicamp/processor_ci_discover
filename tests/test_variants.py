@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from processor_discover.core.variants import (
+from processor_discover.search.variants import (
     normalize_source_identity, parse_variant_request, publish_variant,
     repository_key, select_variant_candidate, variant_id,
 )

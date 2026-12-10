@@ -11,8 +11,8 @@ from processor_ci_configuration_contracts import compute_input_digest, load_core
 
 from processor_discover import repair_cli
 from processor_discover.core.api import CandidateInvocationRecord, CandidateResult, DiscoveryReport
-from processor_discover.core.agent_isolation import AgentCommandResult
-from processor_discover.core.recipe_producer import OUTPUTS, produce_veer_eh1_recipe
+from processor_discover.repair.agent_isolation import AgentCommandResult
+from processor_discover.repair.recipe_producer import OUTPUTS, produce_veer_eh1_recipe
 
 
 def _git(root, *args):
@@ -104,9 +104,9 @@ def test_mcp_recipe_validates_neutral_config_and_result_is_read_only(tmp_path, m
             (output / "generated" / name).write_text(data)
         return AgentCommandResult("success", 0, b"", 0, 0.01, True, ("bwrap", "--", *argv))
 
-    monkeypatch.setattr("processor_discover.core.veer_mcp_runner._host_runtime",
+    monkeypatch.setattr("processor_discover.repair.veer_mcp_runner._host_runtime",
                         lambda: ([], []))
-    monkeypatch.setattr("processor_discover.core.recipe_producer.run_agent_proposal", fake_perl)
+    monkeypatch.setattr("processor_discover.repair.recipe_producer.run_agent_proposal", fake_perl)
     assert _call(case, "propose", capsys)[1]["status"] == "accepted"
     code, result = _call(case, "validate", capsys)
     assert code == 0 and result["status"] == "validated"
@@ -120,7 +120,7 @@ def test_mcp_recipe_validates_neutral_config_and_result_is_read_only(tmp_path, m
     saved = json.loads(open(result["result_path"]).read())
     assert saved["validation"]["outcome"] == "success"
     assert saved["repair_result"]["outcome"] == "validated"
-    monkeypatch.setattr("processor_discover.core.recipe_producer.run_agent_proposal",
+    monkeypatch.setattr("processor_discover.repair.recipe_producer.run_agent_proposal",
                         lambda *a, **k: (_ for _ in ()).throw(AssertionError("reran")))
     assert _call(case, "validate", capsys)[1] == result
     assert _call(case, "result", capsys)[1] == result
@@ -132,7 +132,7 @@ def test_unreviewed_recipe_selection_rejected_before_sandbox(tmp_path, monkeypat
     report = json.loads(report_path.read_text())
     proposal = json.loads(proposal_path.read_text())
     proposal["action"]["argv"][-1] = "unknown_option"
-    monkeypatch.setattr("processor_discover.core.recipe_producer.run_agent_proposal",
+    monkeypatch.setattr("processor_discover.repair.recipe_producer.run_agent_proposal",
                         lambda *a, **k: (_ for _ in ()).throw(AssertionError("launched")))
     result = produce_veer_eh1_recipe(
         proposal, root, scratch, runtime_files=[], runtime_dirs=[],
@@ -150,9 +150,9 @@ def test_tampered_prepared_input_cannot_be_read_as_valid_result(tmp_path, monkey
                     "pic_map_auto.h": "`define PIC_TEST 1'b1\n"}.get(name, name)
             (output / "generated" / name).write_text(data)
         return AgentCommandResult("success", 0, b"", 0, 0.01, True, ("bwrap", "--", *argv))
-    monkeypatch.setattr("processor_discover.core.veer_mcp_runner._host_runtime",
+    monkeypatch.setattr("processor_discover.repair.veer_mcp_runner._host_runtime",
                         lambda: ([], []))
-    monkeypatch.setattr("processor_discover.core.recipe_producer.run_agent_proposal", fake_perl)
+    monkeypatch.setattr("processor_discover.repair.recipe_producer.run_agent_proposal", fake_perl)
     _call(case, "propose", capsys)
     result = _call(case, "validate", capsys)[1]
     assert result["status"] == "validated"

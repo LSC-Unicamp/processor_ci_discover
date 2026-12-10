@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from processor_discover.core.fusesoc_targets import (
+from processor_discover.sources.fusesoc_targets import (
     Phase7FuseSoCResult,
     TargetProposal,
     FileEntry,

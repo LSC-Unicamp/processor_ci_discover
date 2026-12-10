@@ -5,7 +5,7 @@ from hashlib import sha256
 import pytest
 
 from processor_discover.core.api import CandidateInvocationRecord, CandidateResult
-from processor_discover.core.output import build_discovery_report, save_discovery_report
+from processor_discover.reporting.output import build_discovery_report, save_discovery_report
 
 
 def _report(root, candidate_files, authored_files):

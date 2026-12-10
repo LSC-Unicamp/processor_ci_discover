@@ -7,7 +7,7 @@ from hashlib import sha256
 import pytest
 
 from processor_discover.core.api import CandidateResult, CandidateInvocationRecord, DiscoveryReport
-from processor_discover.core.curated_publisher import (
+from processor_discover.reporting.curated_publisher import (
     preflight_curated_publication, project_curated_job, publish_curated_core,
 )
 
@@ -165,7 +165,7 @@ def test_committed_receipt_exact_publish_and_refusals(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="not been accepted"):
         publish_curated_core(plan, **kwargs)
     assert not output.exists()
-    monkeypatch.setattr("processor_discover.core.curated_publisher._ACCEPTED_CFG02_REVIEWS",
+    monkeypatch.setattr("processor_discover.reporting.curated_publisher._ACCEPTED_CFG02_REVIEWS",
                         frozenset({(receipt["review_commit"], receipt["review_path"],
                                     receipt["review_sha256"])}))
     for changed in (
@@ -193,7 +193,7 @@ def test_committed_receipt_exact_publish_and_refusals(tmp_path, monkeypatch):
     output.unlink()
     def fail_replace(*_args):
         raise OSError("rename failed")
-    monkeypatch.setattr("processor_discover.core.curated_publisher.os.replace", fail_replace)
+    monkeypatch.setattr("processor_discover.reporting.curated_publisher.os.replace", fail_replace)
     with pytest.raises(OSError, match="rename failed"):
         publish_curated_core(plan, **kwargs)
     assert not output.exists() and not list(output.parent.glob("*.tmp"))
@@ -202,7 +202,7 @@ def test_committed_receipt_exact_publish_and_refusals(tmp_path, monkeypatch):
 def test_dis04_scoped_ibex_receipt_and_atomic_roundtrip(tmp_path, monkeypatch):
     from pathlib import Path
     from test_dis_d_pinned import _report
-    from processor_discover.core import curated_publisher as publisher
+    from processor_discover.reporting import curated_publisher as publisher
 
     root = Path(__file__).resolve().parents[1]
     rv = Path('/home/gabcro/Code/Processor_CI/RV-Bench/config/cores')

@@ -9,10 +9,10 @@ from copy import deepcopy
 
 import pytest
 
-from processor_discover.core.parameter_advice import (
+from processor_discover.repair.parameter_advice import (
     ParameterAdviceResult, parameter_advice,
 )
-from processor_discover.core.domain import DomainEvidence
+from processor_discover.search.domain import DomainEvidence
 
 
 # ---------------------------------------------------------------------------

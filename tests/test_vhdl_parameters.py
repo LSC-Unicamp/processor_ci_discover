@@ -11,7 +11,7 @@ Covers:
 
 import pytest
 
-from processor_discover.core.vhdl_parameters import (
+from processor_discover.sources.vhdl_parameters import (
     DISPOSITION_KNOWN,
     DISPOSITION_UNKNOWN,
     DISPOSITION_UNSUPPORTED,

@@ -12,7 +12,7 @@ Covers:
 
 import pytest
 
-from processor_discover.core.patch_risk import (
+from processor_discover.repair.patch_risk import (
     PatchRiskResult,
     classify_patch_risk,
 )

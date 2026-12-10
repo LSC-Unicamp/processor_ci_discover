@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 from processor_discover.core.api import CandidateResult
-from processor_discover.core.candidate_export import candidate_identity, export_candidates, select_candidates, select_validated_candidate
+from processor_discover.reporting.candidate_export import candidate_identity, export_candidates, select_candidates, select_validated_candidate
 
 
 def candidate(top, role, status, files):

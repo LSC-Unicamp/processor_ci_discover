@@ -4,7 +4,7 @@ import json
 
 from processor_discover.core.api import CandidateResult, DiscoveryReport, RunContext
 from processor_discover.core.config_generator import _attach_dis_proposals, _record_recipe_proposals
-from processor_discover.core.output import save_discovery_report
+from processor_discover.reporting.output import save_discovery_report
 
 
 def test_saved_proposals_keep_identity_and_unknowns(tmp_path):

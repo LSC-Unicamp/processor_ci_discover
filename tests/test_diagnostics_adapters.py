@@ -273,7 +273,7 @@ class TestSchemaValidation:
 
     def test_full_report_validates_with_diagnostics(self, tmp_path):
         """A minimal report with diagnostics passes JSON-schema validation."""
-        from processor_discover.core.output import save_discovery_report
+        from processor_discover.reporting.output import save_discovery_report
         from processor_discover.core.api import (
             DiscoveryReport,
             CandidateResult,
@@ -453,7 +453,7 @@ class TestCandidateExportDiagnostics:
             CandidateResult,
             DiscoveryReport,
         )
-        from processor_discover.core.output import save_discovery_report
+        from processor_discover.reporting.output import save_discovery_report
 
         report = DiscoveryReport(
             repo_name="test-repo",
@@ -490,7 +490,7 @@ class TestCandidateExportDiagnostics:
 
 def test_role_selected_export_keeps_structured_diagnostics(tmp_path):
     from processor_discover.core.api import CandidateResult
-    from processor_discover.core.candidate_export import export_candidates
+    from processor_discover.reporting.candidate_export import export_candidates
 
     candidate = CandidateResult(
         top_module="CpuCore", top_file="core.sv", roles=["requested"],
@@ -711,7 +711,7 @@ def test_verilator_real_failure_fixture(tmp_path):
             assert len(d.source_context) <= SOURCE_CONTEXT_MAX
 
     # Validate against schema (build a minimal report)
-    from processor_discover.core.output import save_discovery_report
+    from processor_discover.reporting.output import save_discovery_report
     from processor_discover.core.api import (
         DiscoveryReport,
         CandidateResult,

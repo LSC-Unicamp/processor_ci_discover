@@ -15,13 +15,13 @@ from processor_ci_configuration_contracts import (
     resolve_core_sources,
 )
 
-from processor_discover.core import revalidation
+from processor_discover.repair import revalidation
 from processor_discover.core.api import CandidateInvocationRecord, CandidateResult, DiscoveryReport
-from processor_discover.core.output import collect_provenance
-from processor_discover.core.patch_workspace import apply_pinned_patch, source_tree_digest
-from processor_discover.core.patch_candidate import publish_patch_candidate
-from processor_discover.core.patch_publication_preflight import run_preflight
-from processor_discover.core.preparation_isolation import build_preparation_sandbox_argv
+from processor_discover.reporting.output import collect_provenance
+from processor_discover.repair.patch_workspace import apply_pinned_patch, source_tree_digest
+from processor_discover.repair.patch_candidate import publish_patch_candidate
+from processor_discover.repair.patch_publication_preflight import run_preflight
+from processor_discover.generation.preparation_isolation import build_preparation_sandbox_argv
 
 
 FILELIST = "build/lint.f"

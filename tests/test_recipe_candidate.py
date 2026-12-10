@@ -11,11 +11,11 @@ from hashlib import sha256
 import pytest
 from processor_ci_configuration_contracts import compute_input_digest, make_repair_proposal
 
-from processor_discover.core import recipe_candidate as candidate
+from processor_discover.repair import recipe_candidate as candidate
 from processor_discover.core.api import CandidateInvocationRecord, CandidateResult, DiscoveryReport
-from processor_discover.core.agent_isolation import AgentCommandResult
-from processor_discover.core.publication_policy import PublicationDecision
-from processor_discover.core.recipe_producer import OUTPUTS, produce_veer_eh1_recipe
+from processor_discover.repair.agent_isolation import AgentCommandResult
+from processor_discover.repair.publication_policy import PublicationDecision
+from processor_discover.repair.recipe_producer import OUTPUTS, produce_veer_eh1_recipe
 
 
 def digest(data):
@@ -105,7 +105,7 @@ def recipe_case(tmp_path, monkeypatch):
             (output / "generated" / name).write_text(data)
         return AgentCommandResult("success", 0, b"", 0, 0.01, True, ("bwrap", "--", *args))
 
-    monkeypatch.setattr("processor_discover.core.recipe_producer.run_agent_proposal", fake_perl)
+    monkeypatch.setattr("processor_discover.repair.recipe_producer.run_agent_proposal", fake_perl)
     report = json.loads(inputs["report_path"].read_bytes())
     inputs["produced"] = produce_veer_eh1_recipe(
         json.loads(inputs["proposal_path"].read_bytes()), root, producer_root,

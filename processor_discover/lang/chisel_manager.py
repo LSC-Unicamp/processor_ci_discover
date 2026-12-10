@@ -31,7 +31,7 @@ import json
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-from ..core.heuristics import (
+from processor_discover.sources.heuristics import (
     HDL_EXTRA_FUNCTIONAL_UNIT_TERMS,
     UTILITY_PATTERNS,
     ensure_mapping as _ensure_mapping,
@@ -41,7 +41,7 @@ from ..core.heuristics import (
     is_peripheral_like_name as _is_peripheral_like_name,
     reachable_size as _reachable_size,
 )
-from ..core.preparation_isolation import source_owned_noop_home
+from processor_discover.generation.preparation_isolation import source_owned_noop_home
 
 
 def _is_functional_unit_name(name: str) -> bool:
@@ -1718,8 +1718,8 @@ def generated_rtl_closure(files: List[str], top_module: str) -> List[str]:
     Duplicate declarations make the selected top ambiguous. The caller still
     validates the resulting closure with the actual HDL frontend.
     """
-    from ..core.file_manager import analyze_file_dependencies
-    from ..core.graph import find_module_instances
+    from processor_discover.sources.file_manager import analyze_file_dependencies
+    from processor_discover.sources.graph import find_module_instances
 
     declarations: dict[str, str] = {}
     for path in files:

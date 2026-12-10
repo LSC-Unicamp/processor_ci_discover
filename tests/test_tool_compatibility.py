@@ -22,14 +22,14 @@ from typing import Any, Dict, Optional
 
 import pytest
 
-from processor_discover.core.tool_requirements import (
+from processor_discover.repair.tool_requirements import (
     ToolRequirement,
     ToolRequirementsResult,
     analyse_failed_invocation,
     analyse_source_declarations,
     propose_tool_requirements,
 )
-from processor_discover.core.tool_compatibility import (
+from processor_discover.repair.tool_compatibility import (
     KNOWN_TOOL_NAMES,
     ToolCompatibilityRow,
     ToolCompatibilityResult,
@@ -403,7 +403,7 @@ class TestConflict:
 class TestUnsupported:
     def test_oversized_source_unsupported(self, tmp_path):
         """Oversized source → unsupported status."""
-        from processor_discover.core.tool_requirements import MAX_SOURCE_BYTES
+        from processor_discover.repair.tool_requirements import MAX_SOURCE_BYTES
         (tmp_path / "build.sbt").write_bytes(b'sbt 1.9.6\n' + b' ' * MAX_SOURCE_BYTES)
         result = analyse_source_declarations(str(tmp_path), ["build.sbt"])
         assert result.requirements[0].status == "unsupported"

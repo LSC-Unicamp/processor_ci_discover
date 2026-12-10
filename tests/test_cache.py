@@ -4,7 +4,7 @@ import hashlib
 
 import pytest
 
-from processor_discover.core.cache import cache_identity, read_artifact, store_artifact
+from processor_discover.generation.cache import cache_identity, read_artifact, store_artifact
 
 
 def _digest(data):

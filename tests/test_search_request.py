@@ -11,7 +11,7 @@ from copy import deepcopy
 
 import pytest
 
-from processor_discover.core.search_request import (
+from processor_discover.search.search_request import (
     ExplicitSeed,
     ReviewedPresetSeed,
     SearchRequest,

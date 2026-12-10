@@ -28,7 +28,7 @@ from unittest.mock import patch
 
 import pytest
 
-from processor_discover.core.tool_probe import (
+from processor_discover.repair.tool_probe import (
     DEFAULT_TIMEOUT_SECONDS,
     MAX_OUTPUT_BYTES,
     MAX_TIMEOUT_SECONDS,
@@ -514,7 +514,7 @@ def test_sbt_mill_together(fake_tools):
 
 
 def test_excluded_and_unsupported_never_launch():
-    with patch("processor_discover.core.tool_probe.subprocess.Popen") as popen:
+    with patch("processor_discover.repair.tool_probe.subprocess.Popen") as popen:
         results = probe_installed_tool_versions(["sbt", "mill", "unsupported"])
     popen.assert_not_called()
     assert [r.disposition for r in results.results] == ["unprobed", "unprobed", "error"]

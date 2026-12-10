@@ -17,7 +17,7 @@ from processor_discover.core.api import (
     compute_invocation_id,
 )
 from processor_discover.core.config_generator import generate_processor_config
-from processor_discover.core.output import save_discovery_report
+from processor_discover.reporting.output import save_discovery_report
 
 
 # ---------------------------------------------------------------------------

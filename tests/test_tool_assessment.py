@@ -4,11 +4,11 @@ import hashlib
 
 import pytest
 
-from processor_discover.core.tool_assessment import (
+from processor_discover.repair.tool_assessment import (
     assess_tool_compatibility,
     invocation_digest,
 )
-from processor_discover.core.tool_probe import (
+from processor_discover.repair.tool_probe import (
     ToolVersionProbeResult,
     ToolVersionProbeResults,
 )
@@ -78,7 +78,7 @@ def test_inconclusive_probe_never_becomes_missing_or_match(
         )])
 
     monkeypatch.setattr(
-        "processor_discover.core.tool_assessment.probe_installed_tool_versions",
+        "processor_discover.repair.tool_assessment.probe_installed_tool_versions",
         fake_probe,
     )
     result = assess_tool_compatibility(
@@ -108,7 +108,7 @@ def test_wrong_source_or_invocation_pin_rejected_before_probe(tmp_path, monkeypa
     source = b"// Java 21\nclass Main {}\n"
     (tmp_path / "Main.java").write_bytes(source)
     monkeypatch.setattr(
-        "processor_discover.core.tool_assessment.probe_installed_tool_versions",
+        "processor_discover.repair.tool_assessment.probe_installed_tool_versions",
         lambda names: pytest.fail("untrusted evidence reached host probe"),
     )
     with pytest.raises(ValueError, match="differs from its bounded pin"):

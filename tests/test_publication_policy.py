@@ -21,7 +21,7 @@ Covers:
 
 import pytest
 
-from processor_discover.core.publication_policy import (
+from processor_discover.repair.publication_policy import (
     PublicationDecision,
     evaluate_publication_policy,
 )

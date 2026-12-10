@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from processor_discover.core.parameter_advice import parameter_advice
-from processor_discover.core.domain import DomainEvidence
+from processor_discover.repair.parameter_advice import parameter_advice
+from processor_discover.search.domain import DomainEvidence
 
 
 REPORT_PATH = (

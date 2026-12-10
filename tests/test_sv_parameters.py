@@ -2,7 +2,7 @@
 
 import pytest
 
-from processor_discover.core.sv_parameters import (
+from processor_discover.sources.sv_parameters import (
     DISPOSITION_AMBIGUOUS,
     DISPOSITION_KNOWN,
     DISPOSITION_UNKNOWN,

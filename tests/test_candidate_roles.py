@@ -5,9 +5,9 @@ from unittest.mock import patch
 
 from processor_discover.core.api import CandidateInvocationRecord, DiscoveryReport, RunContext
 from processor_discover.core.config_generator import generate_processor_config, try_incremental_approach
-from processor_discover.core.output import build_discovery_report, save_discovery_report
+from processor_discover.reporting.output import build_discovery_report, save_discovery_report
 from processor_discover.runners import verilator_runner
-from processor_discover.core.heuristics import is_functional_unit_name, is_micro_stage_name, is_peripheral_like_name
+from processor_discover.sources.heuristics import is_functional_unit_name, is_micro_stage_name, is_peripheral_like_name
 
 
 def test_requested_top_that_is_first_heuristic_has_both_roles(tmp_path):

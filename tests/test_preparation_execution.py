@@ -7,8 +7,8 @@ import textwrap
 
 import pytest
 
-from processor_discover.core.preparation_execution import run_preparation_command
-from processor_discover.core.preparation_isolation import build_preparation_sandbox_argv
+from processor_discover.generation.preparation_execution import run_preparation_command
+from processor_discover.generation.preparation_isolation import build_preparation_sandbox_argv
 
 
 def _roots(tmp_path):

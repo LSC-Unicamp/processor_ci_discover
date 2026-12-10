@@ -58,29 +58,29 @@ import hashlib
 import tempfile
 from types import SimpleNamespace
 from pathlib import Path
-from .target_language import classify_target_closure
+from processor_discover.sources.target_language import classify_target_closure
 from typing import Any, Dict, List
-from .config import (
+from processor_discover.core.config import (
     save_config,
     save_failed_candidate_config,
     save_successful_candidate_config,
     save_usable_config,
     is_usable_config,
 )
-from .file_manager import (
+from processor_discover.sources.file_manager import (
     remove_repo,
     find_include_dirs,
 )
-from .graph import plot_processor_graph, build_module_graph
-from .output import create_output_json, build_discovery_report, save_discovery_report
-from .candidate_export import candidate_identity, export_candidates, select_validated_candidate
+from processor_discover.sources.graph import plot_processor_graph, build_module_graph
+from processor_discover.reporting.output import create_output_json, build_discovery_report, save_discovery_report
+from processor_discover.reporting.candidate_export import candidate_identity, export_candidates, select_validated_candidate
 from ..lang.bluespec_manager import find_bsv_files
 from ..lang.chisel_manager import find_scala_files, extract_chisel_modules, generated_rtl_closure
 from ..utils.log import print_green, print_red, print_yellow
-from .api import RunContext, CandidateResult, CandidateInvocationRecord
-from .generated_lineage import build_lineage
+from processor_discover.core.api import RunContext, CandidateResult, CandidateInvocationRecord
+from processor_discover.generation.generated_lineage import build_lineage
 from ..utils.runtime import build_run_context
-from .top_selection import (
+from processor_discover.sources.top_selection import (
     _find_cpu_core_in_soc,
     _is_fpga_path,
     _candidate_source_priority,
@@ -103,12 +103,12 @@ from ..runners.verilator_runner import (
 from ..runners.ghdl_runner import (
     incremental_compilation as ghdl_incremental,
 )
-from .preparation_execution import run_preparation_command
-from .preparation_isolation import ArtifactRejected, digest_preparation_artifact
-from .manifest_proposals import propose_manifest
-from .fusesoc_targets import propose_fusesoc_targets, classify_target_status
-from .source_order import SourcePlan, order_sources
-from .define_policy import LEGACY_GLOBAL_DEFINES, define_record, parse_define
+from processor_discover.generation.preparation_execution import run_preparation_command
+from processor_discover.generation.preparation_isolation import ArtifactRejected, digest_preparation_artifact
+from processor_discover.sources.manifest_proposals import propose_manifest
+from processor_discover.sources.fusesoc_targets import propose_fusesoc_targets, classify_target_status
+from processor_discover.sources.source_order import SourcePlan, order_sources
+from processor_discover.sources.define_policy import LEGACY_GLOBAL_DEFINES, define_record, parse_define
 
 
 def _static_manifest_selection(
@@ -344,7 +344,7 @@ def _save_report_with_context(
     try:
         if run_context.cache.get("embedded_patch_input_sha256"):
             report.core_input_digest = run_context.cache["embedded_patch_input_sha256"]
-        from .api import compute_candidate_id, propose_source_sets
+        from processor_discover.core.api import compute_candidate_id, propose_source_sets
         lineage = report.generated_lineage or {}
         generated = ([item["path"] for item in lineage.get("generated_files", [])]
                      if not lineage.get("errors") and all(
@@ -495,7 +495,7 @@ def _save_report_with_context(
         report.ranking = ranking
         report.manifest_selection = run_context.cache.get("manifest_selection")
         report.source_plan = run_context.cache.get("source_plan")
-        from .effective_inputs import assemble_effective_inputs
+        from processor_discover.sources.effective_inputs import assemble_effective_inputs
         report.effective_compilation_inputs = assemble_effective_inputs(
             report, run_context.cache.get("vhdl_source_contract"))
         report.cache_evidence = run_context.cache.get("generated_cache_evidence")
@@ -543,12 +543,12 @@ def _attach_interface_clues(report: "DiscoveryReport", context: "RunContext") ->
             raise ValueError("selected source is unavailable")
         content = target.read_text(encoding="utf-8")
         if source.suffix.lower() in {".v", ".sv"}:
-            from .sv_ports import extract_port_clues
+            from processor_discover.sources.sv_ports import extract_port_clues
             result = extract_port_clues(source.as_posix(), content, revision)
             selected = [port for port in result.ports if port.module_name == candidate.top_module]
             detail = "width_text"
         elif source.suffix.lower() in {".vhd", ".vhdl"}:
-            from .vhdl_ports import extract_port_clues
+            from processor_discover.sources.vhdl_ports import extract_port_clues
             result = extract_port_clues(source.as_posix(), content, revision)
             selected = [port for port in result.ports
                         if port.entity_name.lower() == candidate.top_module.lower()]
@@ -593,8 +593,8 @@ def _attach_interface_clues(report: "DiscoveryReport", context: "RunContext") ->
 
 def _attach_dis_proposals(report: "DiscoveryReport", context: "RunContext") -> None:
     """Attach review evidence only; no catalog search, command, or config mutation."""
-    from .catalog_proposals import extract_catalog_proposals
-    from .provisional_clues import Observation, build_provisional_clues
+    from processor_discover.search.catalog_proposals import extract_catalog_proposals
+    from processor_discover.sources.provisional_clues import Observation, build_provisional_clues
 
     catalog = context.selection_catalog
     family = context.selection_family
@@ -669,7 +669,7 @@ def _attach_dis_proposals(report: "DiscoveryReport", context: "RunContext") -> N
 
 def _attach_source_metadata(report: "DiscoveryReport", context: "RunContext") -> None:
     """Attach bounded source claims as report proposals, never as core values."""
-    from .metadata import scan_source_metadata
+    from processor_discover.sources.metadata import scan_source_metadata
 
     revision = report.provenance.get("repository_revision") or "unavailable"
     dirty = report.provenance.get("repository_dirty")
@@ -870,8 +870,8 @@ def _record_recipe_proposals(context, family, language, authored_sources, eviden
 
 def _assembled_generator_recipes(report, context):
     """Bind branch-local reviewed declarations to captured commands and bytes."""
-    from .scala_recipes import adapt_invocation, make_scala_recipe
-    from .bsc_recipes import extract_bsc_recipe_proposals
+    from processor_discover.generation.scala_recipes import adapt_invocation, make_scala_recipe
+    from processor_discover.generation.bsc_recipes import extract_bsc_recipe_proposals
 
     records = [inv for candidate in report.candidates for inv in candidate.invocations]
     lineage = report.generated_lineage or {}
@@ -1064,7 +1064,7 @@ def normalize_generated_config(
             command += list(config.get("extra_flags", []))
             command += list(config["sim_files"])
             if comparison_profile == "rv_bench_rtl_validation":
-                from .legacy_input import _RV_BENCH_WARNINGS
+                from processor_discover.core.legacy_input import _RV_BENCH_WARNINGS
                 if (config["sim_files"] != ["VexRiscv.v"] or
                         config["top_module"] != "VexRiscv" or
                         config.get("include_dirs", []) or config.get("extra_flags", [])):
@@ -1075,7 +1075,7 @@ def normalize_generated_config(
                            *_RV_BENCH_WARNINGS, "--top-module", "VexRiscv",
                            os.path.abspath(os.path.join(repo_root, "VexRiscv.v"))]
             if phase7_cache is not None:
-                from .cache import cache_identity, read_artifact
+                from processor_discover.generation.cache import cache_identity, read_artifact
                 policy = phase7_cache if isinstance(phase7_cache, dict) else {}
                 cache_root = Path(policy["cache_root"]) if isinstance(policy.get("cache_root"), (str, Path)) else Path(repo_root)
                 source_root = Path(policy["source_root"]) if isinstance(policy.get("source_root"), (str, Path)) else Path(repo_root)
@@ -1220,7 +1220,7 @@ def normalize_generated_config(
                         status = "compilation_success" if success else "failure"
                         evidence = raw_log.strip() or "Verilator lint completed"
                         if success and cache_decision is not None and cache_decision.reusable:
-                            from .cache import store_artifact
+                            from processor_discover.generation.cache import store_artifact
                             # A changed selected input must never be stored under
                             # the pre-run identity.
                             fresh = cache_identity(
@@ -1435,7 +1435,7 @@ def missing_config_inputs(repo_root: str, files: list[str], include_dirs: list[s
             missing.append(f"Missing include directory: {include_dir}")
     return missing
 
-# Top-selection helpers live in processor_discover.core.top_selection.
+# Top-selection helpers live in processor_discover.sources.top_selection.
 
 
 def convert_vhdl_to_verilog_with_ghdl(
@@ -2851,7 +2851,7 @@ def generate_processor_config(
     if stage_define_values is not None and legacy_input is not None:
         raise ValueError("stage defines cannot be used with legacy_input")
     if legacy_input is not None:
-        from .legacy_input import run_legacy_candidate
+        from processor_discover.core.legacy_input import run_legacy_candidate
         return run_legacy_candidate(url, config_path, local_repo, legacy_input, context,
                                     run_timeout=run_timeout)
     # Resolve caller choices before any clone, preparation, or HDL command.
@@ -2861,14 +2861,14 @@ def generate_processor_config(
         raise ValueError("explicit defines require strict define mode")
     explicit_define_flags = [parse_define(raw) for raw in (explicit_defines or [])]
     if bsc_selection is not None:
-        from .bluespec_selection import parse_bsc_selection
+        from processor_discover.generation.bluespec_selection import parse_bsc_selection
         bsc_selection = parse_bsc_selection(bsc_selection)
         if define_mode != "legacy" or explicit_defines or selected_values is not None:
             raise ValueError("BSC selection cannot be combined with other define or binding selections")
     if stage_define_values is not None:
-        from .catalog_parameters import adapt_ledger
-        from .bindings import classify_unbound
-        from .stage_defines import project_stage_defines
+        from processor_discover.search.catalog_parameters import adapt_ledger
+        from processor_discover.search.bindings import classify_unbound
+        from processor_discover.search.stage_defines import project_stage_defines
 
         if not selection_family or not top_module_override:
             raise ValueError("stage defines require selection_family and an explicit top_module_override")
@@ -2905,7 +2905,7 @@ def generate_processor_config(
     else:
         projection = None
     if generator_tools is not None:
-        from .generator_tools import validate_generator_tools
+        from processor_discover.generation.generator_tools import validate_generator_tools
         generator_tools = validate_generator_tools(generator_tools)
     if generator_make_vars:
         if not isinstance(generator_make_vars, dict) or any(
@@ -3290,7 +3290,7 @@ def generate_processor_config(
                 shutil.copytree(destination_path, stage, dirs_exist_ok=True,
                                 symlinks=True, ignore=shutil.ignore_patterns(".git"))
                 if bsc_selection is not None:
-                    from .bluespec_selection import validate_bsc_selection_paths
+                    from processor_discover.generation.bluespec_selection import validate_bsc_selection_paths
                     validate_bsc_selection_paths(bsc_selection, stage)
                 protected_config = Path(config_path) if Path(config_path).is_dir() else Path(destination_path)
 
@@ -3338,7 +3338,7 @@ def generate_processor_config(
                         outcome=outcome, evidence=evidence)
 
                 if bsc_selection is not None and bsc_selection["source_parameters"]:
-                    from .bluespec_selection import (apply_reviewed_source_parameters,
+                    from processor_discover.generation.bluespec_selection import (apply_reviewed_source_parameters,
                                                      cache_generation_inputs)
                     changed = apply_reviewed_source_parameters(stage, bsc_selection)
                     if changed:
@@ -4896,7 +4896,7 @@ def _detect_and_run_config_script(repo_path: str, repo_name: str) -> bool:
 
 def _clone_and_validate_repo(url: str, repo_name: str, blocked_hook: Dict[str, str] | None = None) -> str:
     """Clones the repository and validates the operation."""
-    from .file_manager import clone_repo
+    from processor_discover.sources.file_manager import clone_repo
 
     destination_path = clone_repo(url, repo_name)
     if not destination_path:
@@ -5016,7 +5016,7 @@ def _find_and_log_files(destination_path: str, fusesoc_digest: str | None = None
         )
         return scala_files, ".scala"
 
-    from .file_manager import find_files_with_extension, should_exclude_file
+    from processor_discover.sources.file_manager import find_files_with_extension, should_exclude_file
 
     files, extension = find_files_with_extension(
         destination_path, ["v", "sv", "vhdl", "vhd"]
@@ -5043,7 +5043,7 @@ def _find_and_log_files(destination_path: str, fusesoc_digest: str | None = None
 def _extract_and_log_modules(files: list, destination_path: str) -> tuple[list, list]:
     """Extracts module information from files and logs the result."""
     print_green("[LOG] Extraindo módulos dos arquivos\n")
-    from .file_manager import extract_modules
+    from processor_discover.sources.file_manager import extract_modules
 
     modules = extract_modules(files)
     print_green("[LOG] Módulos extraídos com sucesso\n")
@@ -5058,7 +5058,7 @@ def _extract_and_log_modules(files: list, destination_path: str) -> tuple[list, 
 
 def _categorize_files(files: list, repo_name: str, destination_path: str) -> tuple:
     """Categorizes files into testbench and non-testbench files."""
-    from .file_manager import is_testbench_file
+    from processor_discover.sources.file_manager import is_testbench_file
 
     tb_files, non_tb_files = [], []
     for f in files:

@@ -11,8 +11,8 @@ import json
 import pytest
 
 from processor_discover.core.api import DiscoveryReport
-from processor_discover.core.output import build_discovery_report
-from processor_discover.core.default_provenance import (
+from processor_discover.reporting.output import build_discovery_report
+from processor_discover.reporting.default_provenance import (
     build_provenance_report,
     property_records_to_dict,
 )
