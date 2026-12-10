@@ -44,7 +44,13 @@ def _report(raw):
     report.candidates = [candidate]
     report.successful_candidate = candidate
     report.repo_root = c["repo_root"]
-    assert report.to_dict() == {k: v for k, v in raw.items() if k != "wrapper_handoff"}
+    saved = report.to_dict()
+    assert {k: saved[k] for k in raw if k != "wrapper_handoff"} == {
+        k: v for k, v in raw.items() if k != "wrapper_handoff"
+    }
+    assert set(saved) - set(raw) == {
+        "canonical_config_artifact", "generator_recipes", "source_pin_reusable"
+    }
     return report
 
 

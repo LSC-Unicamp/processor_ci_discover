@@ -76,7 +76,12 @@ def test_tampered_report_and_config_fail_closed(tmp_path):
 
 def test_opt_in_neutral_dependency_does_not_break_old_cli(tmp_path):
     root = Path(__file__).resolve().parents[1]
-    env = {**os.environ, 'PYTHONPATH': str(root), 'PYTHONNOUSERSITE': '1'}
+    blocker = tmp_path / 'without_contract' / 'processor_ci_configuration_contracts'
+    blocker.mkdir(parents=True)
+    (blocker / '__init__.py').write_text(
+        "raise ModuleNotFoundError('contracts unavailable', name='processor_ci_configuration_contracts')\n")
+    env = {**os.environ, 'PYTHONPATH': str(blocker.parent) + os.pathsep + str(root),
+           'PYTHONNOUSERSITE': '1'}
     help_run = subprocess.run([sys.executable, '-m', 'processor_discover.cli', '--help'],
                               cwd=root, env=env, capture_output=True, text=True)
     assert help_run.returncode == 0

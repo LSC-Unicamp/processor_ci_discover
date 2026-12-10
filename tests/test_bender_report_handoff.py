@@ -12,7 +12,7 @@ from processor_discover.core.config_generator import generate_processor_config
 
 def test_bender_preparation_failure_reports_without_lint_or_config(tmp_path):
     manifest = tmp_path / "Bender.yml"
-    manifest.write_bytes(b"package:\n  name: demo\n")
+    manifest.write_bytes(b"package:\n  name: demo\nsources:\n  - Top.sv\n")
     (tmp_path / "Top.sv").write_text("module Top; Missing child(); endmodule\n")
     output = tmp_path / "out"
     output.mkdir()

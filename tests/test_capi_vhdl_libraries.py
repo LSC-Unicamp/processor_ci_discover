@@ -51,7 +51,11 @@ def test_selected_capi_libraries_bind_package_and_top(tmp_path):
     assert selected["source_sets"]["selected_target_evidence"]["job_matches_plan"] is True
     assert selected["source_sets"]["vhdl"] == {
         "default_library": "work", "library_overrides": {"pkg.vhd": "special"}}
-    assert canonical["source_sets"]["vhdl"] == selected["source_sets"]["vhdl"]
+    assert canonical["source_sets"]["files"] == [
+        {"file": "pkg.vhd", "library": "special"},
+        {"file": "top.vhd", "library": "work"},
+    ]
+    assert canonical["source_sets"]["vhdl"] == {"default_library": "work"}
     analyzes = [call for call in selected["invocations"] if call["command"] == "ghdl"
                and "-a" in call["argv"]]
     assert [call["source_files"] for call in analyzes] == [["pkg.vhd"], ["top.vhd"]]

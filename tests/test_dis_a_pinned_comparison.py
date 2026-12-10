@@ -1,6 +1,7 @@
 """Read-only pinned DIS-A representability, not final job equality."""
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -66,9 +67,15 @@ def test_neorv32_library_and_order_are_representable_when_supplied():
     # The report's inferred library is separately checked against real GHDL argv.
 
 
-def test_vexriscv_missing_generated_rtl_and_duplicate_authored_are_explicit():
+def test_vexriscv_missing_generated_rtl_and_duplicate_authored_are_explicit(tmp_path):
     root, raw = raw_case('VexRiscv')
-    proposal = propose_source_sets(str(root), raw['files'],
+    # Model the pristine source tree explicitly: a local generated VexRiscv.v
+    # from another run must not change this missing-input check.
+    for relative in set(raw['source_files']):
+        target = tmp_path / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(root / relative, target)
+    proposal = propose_source_sets(str(tmp_path), raw['files'],
                                    source_files=raw['source_files'])
     assert proposal['status'] == 'invalid'
     assert any('missing_base: VexRiscv.v' in e for e in proposal['errors'])

@@ -9,7 +9,7 @@ from processor_discover.core.config_generator import generate_processor_config
 
 def test_bluespec_report_retains_blocked_bender_preparation(tmp_path):
     manifest = tmp_path / "Bender.yml"
-    manifest.write_bytes(b"package:\n  name: demo\n")
+    manifest.write_bytes(b"package:\n  name: demo\nsources:\n  - Top.bsv\n")
     (tmp_path / "Top.bsv").write_text("module mkTop() ; endmodule\n")
     output = tmp_path / "out"
 

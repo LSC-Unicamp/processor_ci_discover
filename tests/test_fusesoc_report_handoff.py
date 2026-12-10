@@ -80,9 +80,14 @@ def _run_one(tmp_path, repo_name, outcome="failure"):
     manifest = repo / "demo.core"
     manifest.write_text(
         "CAPI=2:\n---\nname: demo\n"
+        "filesets:\n"
+        "  rtl:\n"
+        "    file_type: systemVerilogSource\n"
+        "    files: [Top.sv]\n"
         "targets:\n"
         "  default:\n"
         "    toplevel: Top\n"
+        "    filesets: [rtl]\n"
     )
     (repo / "Top.sv").write_text("module Top; Missing child(); endmodule\n")
     output = tmp_path / "out" / repo_name

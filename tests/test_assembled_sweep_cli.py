@@ -26,7 +26,16 @@ def _run(tmp_path, source, kind, selections, cap=2, catalog=None, neutral=True):
     path.write_text(json.dumps(request))
     output = tmp_path / "output"
     env = os.environ.copy()
-    env["PYTHONPATH"] = ((str(NEUTRAL_SRC) + os.pathsep) if neutral else "") + str(ROOT)
+    if neutral:
+        env["PYTHONPATH"] = str(NEUTRAL_SRC) + os.pathsep + str(ROOT)
+    else:
+        # A globally installed optional package must not change this test of
+        # the unavailable-contract path.
+        blocker = tmp_path / "without_contract" / "processor_ci_configuration_contracts"
+        blocker.mkdir(parents=True)
+        (blocker / "__init__.py").write_text(
+            "raise ModuleNotFoundError('contracts unavailable', name='processor_ci_configuration_contracts')\n")
+        env["PYTHONPATH"] = str(blocker.parent) + os.pathsep + str(ROOT)
     completed = subprocess.run(
         [sys.executable, "-m", "processor_discover.cli", "-u", "https://example.invalid/cpu",
          "-l", str(repo), "-p", str(output), "--core-name", "cpu", "--output-mode", "json",

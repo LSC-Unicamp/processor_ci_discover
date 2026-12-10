@@ -67,7 +67,14 @@ def preflight_curated_publication(
     saved_core = dict(saved) if isinstance(saved, dict) else saved
     if isinstance(saved_core, dict):
         saved_core.pop("wrapper_handoff", None)
-    if saved_core != snapshot:
+    # Older saved reports predate these additive fields. Their values are
+    # derived from already compared provenance, or are absent optional facts.
+    legacy_optional = {"source_pin_reusable", "generator_recipes",
+                       "canonical_config_artifact"}
+    if (not isinstance(saved_core, dict)
+            or set(saved_core) - set(snapshot)
+            or set(snapshot) - set(saved_core) - legacy_optional
+            or {key: snapshot.get(key) for key in saved_core} != saved_core):
         raise ValueError("saved report differs from actual report")
     if not isinstance(catalog, Mapping):
         raise ValueError("existing family catalog required")

@@ -67,7 +67,7 @@ def test_chisel_two_generated_files_reach_real_lint_and_report(tmp_path):
     out = tmp_path / "out"
     out.mkdir()
 
-    def producer(stage, _name, invocation_evidence=None, execution_runner=None):
+    def producer(stage, _name, invocation_evidence=None, execution_runner=None, **_kwargs):
         root = Path(stage)
         (root / "Helper.v").write_text("module Helper; endmodule\n")
         (root / "Cpu.v").write_text("module Cpu; Helper u(); endmodule\n")
@@ -107,14 +107,14 @@ def test_chisel_two_generated_files_reach_real_lint_and_report(tmp_path):
     assert (out / "demo.json").exists()
 
 
-def test_bluespec_failed_generator_keeps_partial_artifact_and_no_config(tmp_path):
+def test_bluespec_failed_generator_does_not_publish_partial_artifact(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / "Top.bsv").write_text("module mkTop(); endmodule\n")
     out = tmp_path / "out"
     out.mkdir()
 
-    def producer(stage, _name, invocation_evidence=None, execution_runner=None):
+    def producer(stage, _name, invocation_evidence=None, execution_runner=None, **_kwargs):
         (Path(stage) / "mkTop.v").write_text("module mkTop; endmodule\n")
         invocation_evidence.append({
             "command": "bsc", "argv": ["bsc", "-verilog", "Top.bsv"],
@@ -141,7 +141,8 @@ def test_bluespec_failed_generator_keeps_partial_artifact_and_no_config(tmp_path
     assert report["successful_candidate"] is None
     assert report["generated_lineage"]["edges"][0]["outcome"] == "failure"
     assert report["source_sets"]["source_files"] == ["Top.bsv"]
-    assert report["source_sets"]["files"] == ["mkTop.v"]
+    assert report["source_sets"]["files"] == []
+    assert report["generated_lineage"]["generated_files"] == []
     assert not (out / "demo.json").exists()
 
 
@@ -155,7 +156,7 @@ def test_bluespec_verified_output_reaches_real_lint(tmp_path):
     out = tmp_path / "out"
     out.mkdir()
 
-    def producer(stage, _name, invocation_evidence=None, execution_runner=None):
+    def producer(stage, _name, invocation_evidence=None, execution_runner=None, **_kwargs):
         (Path(stage) / "mkTop.v").write_text("module mkTop; endmodule\n")
         invocation_evidence.append({
             "command": "bsc", "argv": ["bsc", "-verilog", "Top.bsv"],

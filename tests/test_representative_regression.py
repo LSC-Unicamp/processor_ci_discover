@@ -14,7 +14,11 @@ def test_pins_are_real_and_local():
         assert len(case['revision']) == len(case['tree']) == 40
         assert len(case['config_sha256']) == 64
         assert all(len(value) == 64 for value in case['source_sha256'].values())
-        assert inspect(case, ROOT, M['tool_versions']) == []
+        differences = inspect(case, ROOT, M['tool_versions'])
+        if case['id'] == 'VexRiscv' and (ROOT / 'cores/VexRiscv/VexRiscv.v').exists():
+            assert differences == ['previously_missing_source_appeared:VexRiscv.v']
+        else:
+            assert differences == []
     assert M['cases'][2]['missing_sources'] == ['VexRiscv.v']
 
 

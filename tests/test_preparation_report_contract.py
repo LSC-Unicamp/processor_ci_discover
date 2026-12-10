@@ -46,7 +46,10 @@ def test_preparation_invocations_are_ordered_and_separate_from_candidates(tmp_pa
     assert data["candidates"][0]["invocations"][0]["invocation_index"] == 1
 
     saved = save_discovery_report(report, str(tmp_path / "out"), "demo")
-    assert json.loads((tmp_path / "out" / "report.json").read_text()) == data
+    saved_data = json.loads((tmp_path / "out" / "report.json").read_text())
+    assert {key: value for key, value in saved_data.items()
+            if key != "wrapper_handoff"} == data
+    assert saved_data["wrapper_handoff"]["path"].startswith("handoff-")
     assert saved == str(tmp_path / "out" / "report.json")
 
 

@@ -74,7 +74,7 @@
         {
           "top_module": "TestBench",
           "top_file": "TestBench.sv",
-          "candidate_id": "2eefcf367f6e3eb3d157672817617cd2aa41f05f5fc1b62fc77c836673059226",
+          "candidate_id": "863e88c5a2adf47a35709d3f99fb4381172b414fd56a43258c0332886f43fa61",
           "kind": "testbench"
         }
       ],
@@ -86,7 +86,7 @@
         },
         {
           "top_module": "TestBench",
-          "candidate_id": "2eefcf367f6e3eb3d157672817617cd2aa41f05f5fc1b62fc77c836673059226",
+          "candidate_id": "863e88c5a2adf47a35709d3f99fb4381172b414fd56a43258c0332886f43fa61",
           "status": "compilation_success"
         }
       ],

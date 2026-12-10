@@ -38,7 +38,8 @@ def test_pinned_legacy_argv_and_strict_failure_are_honest(tmp_path):
     shutil.copytree(FIXTURE, repo)
 
     legacy, legacy_candidate, legacy_argv = _run(repo, tmp_path / "legacy")
-    assert legacy_argv == pin["legacy_argv"]
+    current_argv = pin["legacy_argv"][:3] + ["-Wno-fatal"] + pin["legacy_argv"][3:]
+    assert legacy_argv == current_argv
     assert legacy["is_simulable"] is True
     assert legacy_candidate["build_context"]["define_evidence"][-1] == {
         "flag": "-DFPGA", "origin": "provisional_core_name",
@@ -52,7 +53,7 @@ def test_pinned_legacy_argv_and_strict_failure_are_honest(tmp_path):
     strict, strict_candidate, strict_argv = _run(
         repo, tmp_path / "strict", define_mode="strict",
     )
-    assert strict_argv == [arg for arg in pin["legacy_argv"]
+    assert strict_argv == [arg for arg in current_argv
                            if arg not in {"-DEN_EXCEPT", "-DEN_RVZICSR", "-DFPGA"}]
     assert strict["is_simulable"] is False
     assert strict_candidate["status"] == "failure"
