@@ -91,10 +91,10 @@ def test_reads_and_submission(case, capsys):
     assert _call(case, "result", capsys, "--proposal", str(proposal))[1]["status"] == "pending_runner_integration"
 
 
-def test_preparation_recipe_has_no_core_specific_execution(case, capsys, tmp_path):
+def test_preparation_recipe_requires_trusted_runner(case, capsys, tmp_path):
     root, report_path, state, _ = case
     report = json.loads(report_path.read_text())
-    report["repo_name"] = "Cores-VeeR-EH1"
+    report["repo_name"] = "case_with_preparation"
     report_path.write_text(json.dumps(report))
     proposal = contracts.make_repair_proposal(
         report_id=report["report_id"], candidate_id=CANDIDATE_ID,

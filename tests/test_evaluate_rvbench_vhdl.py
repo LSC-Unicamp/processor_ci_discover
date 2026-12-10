@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 
 import pytest
+from evaluation_fixture import release_bench
 
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
@@ -15,12 +16,18 @@ evaluation = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(evaluation)
 
 
-def test_reference_patches_are_recorded_as_preparation_inputs() -> None:
-    bench = Path("/home/gabcro/Code/Processor_CI/RV-Bench")
-    if not bench.is_dir():
-        pytest.skip("RV-Bench checkout unavailable")
-    rows = {row["key"]: row for row in evaluation.cohort(bench, {"NOEL-V", "ReonV"})}
-    for key in ("NOEL-V", "ReonV"):
-        assert rows[key]["preparation_required"] is True
-        assert rows[key]["benchmark_patch"] == f"overlay/_repos/{key}/patches/{key}.patch"
-        assert len(rows[key]["benchmark_patch_sha256"]) == 64
+def test_patch_reference_is_recorded_as_preparation_input(tmp_path) -> None:
+    bench = release_bench(tmp_path / "bench", {"case0": {
+        "files": [{"file": "rtl/pkg.vhd", "library": "lib"},
+                  {"file": "rtl/top.vhd", "library": "work"}],
+        "patch": "patches/fix.patch",
+    }})
+    patch = bench / "patches" / "fix.patch"
+    patch.parent.mkdir()
+    patch.write_text("synthetic patch\n")
+    row = evaluation.cohort(bench, {"case0"})[0]
+    assert row["preparation_required"] is True
+    assert row["benchmark_patch"] == "patches/fix.patch"
+    assert len(row["benchmark_patch_sha256"]) == 64
+    assert row["native_files"] == [{"file": "rtl/pkg.vhd", "library": "lib"},
+                                    {"file": "rtl/top.vhd", "library": "work"}]

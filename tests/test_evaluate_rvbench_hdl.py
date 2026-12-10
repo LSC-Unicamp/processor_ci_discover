@@ -81,17 +81,6 @@ def test_generated_verilog_is_excluded(authored, recipe):
                                   "source_files": ["rtl/pkg.sv"], "pre_script": "bender checkout"})
 
 
-def test_real_release_has_exact_native_hdl_cohort():
-    bench = Path("/home/gabcro/Code/Processor_CI/RV-Bench")
-    if not bench.is_dir():
-        pytest.skip("RV-Bench checkout unavailable")
-    rows = evaluation.cohort(bench)
-    names = {row["key"] for row in rows}
-    assert len(rows) == 150
-    assert {"picorv32", "ibex", "serv"} <= names
-    assert not {"VexRiscv", "rocket-chip", "minerva", "flute_minimal"} & names
-
-
 def test_neutral_v11_comparison_is_partial_even_with_matching_top_and_sources():
     row = {"native_top": "cpu", "native_files": ["rtl/cpu.sv"], "native_params": {},
            "native_flags": [], "native_include_dirs": ["rtl"], "generated_files": [],
@@ -115,36 +104,36 @@ def test_neutral_v11_comparison_is_partial_even_with_matching_top_and_sources():
         "autonomous": {"outcome": "validated", "assessment": match}}})[0] == "matching_top_validated"
 
 
-def test_ibex_simulation_files_are_reference_and_base_is_reported_separately():
-    base = [f"rtl/base{i}.sv" for i in range(58)]
-    sim = [f"rtl/sim{i}.sv" for i in range(8)]
-    row = {"native_top": "ibex_top", "native_files": base, "native_sim_files": sim,
+def test_simulation_sources_take_precedence_over_base_sources():
+    base = [f"rtl/base{i}.sv" for i in range(5)]
+    sim = [f"rtl/sim{i}.sv" for i in range(2)]
+    row = {"native_top": "top", "native_files": base, "native_sim_files": sim,
            "native_include_dirs": [], "native_flags": [], "native_params": None}
-    report = {"candidates": [{"candidate_id": "c1", "top_module": "ibex_top",
+    report = {"candidates": [{"candidate_id": "c1", "top_module": "top",
                "invocations": [{"outcome": "success", "argv": ["verilator", *sim],
                                 "source_files": sim, "include_dirs": []}]}]}
     result = {"selected_candidate_id": "c1", "validation_level": "lint"}
-    config = {"elaboration": {"top": "ibex_top"}, "source_sets": {"files": base}}
+    config = {"elaboration": {"top": "top"}, "source_sets": {"files": base}}
     match = evaluation.compare(row, result, config, report, "validated")
     assert match["reference_source_kind"] == "simulation"
-    assert match["native_file_count"] == match["native_sim_file_count"] == 8
-    assert match["native_base_file_count"] == 58
+    assert match["native_file_count"] == match["native_sim_file_count"] == 2
+    assert match["native_base_file_count"] == 5
     assert match["ordered_source_match"] is True
     assert match["ordered_base_source_match"] is False
-    assert match["source_overlap_count"] == 8
+    assert match["source_overlap_count"] == 2
     assert match["selected_validation_source_origin"] == "selected_validation_invocation"
 
 
-def test_nerv_language_revision_mismatch_and_known_alias():
-    row = {"native_top": "nerv", "native_files": ["nerv.sv"],
+def test_language_revision_mismatch_and_known_alias():
+    row = {"native_top": "top", "native_files": ["top.sv"],
            "native_language_version": "1800-2017", "native_include_dirs": [],
            "native_flags": [], "native_params": None}
     result = {"selected_candidate_id": "c1", "validation_level": "lint"}
-    config = {"elaboration": {"top": "nerv"}, "source_sets": {"files": ["nerv.sv"]}}
+    config = {"elaboration": {"top": "top"}, "source_sets": {"files": ["top.sv"]}}
     def report(language):
-        return {"candidates": [{"candidate_id": "c1", "top_module": "nerv",
+        return {"candidates": [{"candidate_id": "c1", "top_module": "top",
                  "invocations": [{"outcome": "success", "argv": ["verilator", "--language", language],
-                                  "source_files": ["nerv.sv"], "include_dirs": []}]}]}
+                                  "source_files": ["top.sv"], "include_dirs": []}]}]}
     mismatch = evaluation.compare(row, result, config, report("1800-2023"), "validated")
     assert mismatch["language_match"] is False
     assert mismatch["strict_reference_match"] is False

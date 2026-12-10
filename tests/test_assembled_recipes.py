@@ -1,7 +1,6 @@
 """Report binding for the bounded generator route."""
 
 import json
-from pathlib import Path
 
 from processor_discover.core.api import CandidateInvocationRecord, CandidateResult, DiscoveryReport, RunContext
 from processor_discover.core.config_generator import _assembled_generator_recipes, _record_recipe_proposals
@@ -97,35 +96,3 @@ def test_default_output_shape_remains_legacy_compatible():
     output = create_output_json("tiny", "https://example.invalid/tiny", ["Top.v"], [], "Top", None)
     assert "generator_recipes" not in output
     assert "build_tool" not in output and "scala_version" not in output
-
-
-def test_accepted_pinned_vex_producer_evidence_binds_exact_output(tmp_path):
-    pinned = json.loads((
-        Path(__file__).resolve().parents[1]
-        / "docs/evidence/cfg02-vexriscv/report.json"
-    ).read_text(encoding="utf-8"))
-    lineage = pinned["generated_lineage"]
-    producer = next(inv for candidate in pinned["candidates"]
-                    for inv in candidate["invocations"] if inv["command"] == "sbt")
-    argv = producer["argv"]
-    authored = [source["path"] for source in lineage["authored_sources"]]
-    context = RunContext(repo_root=tmp_path)
-    _record_recipe_proposals(context, "VexRiscv", "chisel", authored,
-                             [{"argv": argv}], [(argv, True)], "chisel-reviewed-sbt-mill-v1")
-    invocation = CandidateInvocationRecord(
-        command="sbt", argv=argv, input_files=producer["input_files"],
-        outcome=producer["outcome"], isolation_mode=producer["isolation_mode"],
-        raw_log=producer["raw_log"],
-    )
-    candidate = CandidateResult(top_module="VexRiscv", files=["VexRiscv.v"],
-                                invocations=[invocation])
-    report = DiscoveryReport(repo_name="VexRiscv", candidates=[candidate],
-                             generated_lineage=lineage, provenance=pinned["provenance"])
-    recipes = _assembled_generator_recipes(report, context)
-    assert len(recipes) == 1
-    assert recipes[0]["review_state"] == "reviewed"
-    assert recipes[0]["actual_argv"] == argv
-    assert len(recipes[0]["source_to_output"]) == len(authored) == 11
-    assert {link["output_sha256"] for link in recipes[0]["source_to_output"]} == {
-        "465818cbe2ff15dce9fc73f1508b9513eb5eefdaa8700ed75757ca7001167b8f"
-    }

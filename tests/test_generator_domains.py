@@ -170,7 +170,7 @@ def _make_catalog_row(
 
 class TestScalaRecipeToCandidates:
 
-    def test_reviewed_vexriscv_static_produces_searchable_candidate(self, tmp_repo):
+    def test_exact_reviewed_recipe_produces_searchable_candidate(self, tmp_repo):
         """Reviewed VexRiscv STATIC recipe produces a searchable branch_prediction candidate."""
         recipe = _make_vexriscv_static_recipe(tmp_repo)
         candidates = scala_recipe_to_candidates(recipe, repo_root=tmp_repo)
@@ -189,7 +189,7 @@ class TestScalaRecipeToCandidates:
         assert c.evidence.source_sha256 is not None
         assert len(c.evidence.source_sha256) == 64
 
-    def test_reviewed_vexriscv_static_with_catalog_correlates(self, tmp_repo):
+    def test_reviewed_recipe_correlates_with_catalog(self, tmp_repo):
         """Reviewed VexRiscv recipe with catalog row produces correlated evidence."""
         recipe = _make_vexriscv_static_recipe(tmp_repo)
         catalog_row = _make_catalog_row()
@@ -227,7 +227,7 @@ class TestScalaRecipeToCandidates:
         assert c.evidence.disposition == "unknown"
         assert "blocked" in (c.reason or "")
 
-    def test_vexriscv_wrong_source_sha_fails_review(self, tmp_repo):
+    def test_changed_source_digest_fails_review(self, tmp_repo):
         """VexRiscv recipe with wrong source SHA-256 is unreviewed."""
         # Create source with wrong content (different SHA)
         (tmp_repo / "src" / "main" / "scala" / "vexriscv" / "demo").mkdir(
@@ -251,7 +251,7 @@ class TestScalaRecipeToCandidates:
         assert candidates[0].review_state == "unreviewed"
         assert candidates[0].evidence.disposition == "unknown"
 
-    def test_vexriscv_missing_source_fails_review(self, tmp_repo):
+    def test_missing_authored_source_fails_review(self, tmp_repo):
         """VexRiscv recipe with missing source file is unreviewed."""
         recipe = make_scala_recipe(
             recipe_id="vexriscv-missing",
@@ -264,7 +264,7 @@ class TestScalaRecipeToCandidates:
         assert len(candidates) == 1
         assert candidates[0].review_state == "unreviewed"
 
-    def test_vexriscv_wrong_main_class_fails_review(self):
+    def test_unreviewed_main_class_fails_review(self):
         """VexRiscv recipe with wrong main class is unreviewed."""
         recipe = make_scala_recipe(
             recipe_id="vexriscv-wrong",
@@ -276,7 +276,7 @@ class TestScalaRecipeToCandidates:
         candidates = scala_recipe_to_candidates(recipe)
         assert candidates[0].review_state == "unreviewed"
 
-    def test_vexriscv_wrong_authored_input_fails_review(self):
+    def test_unreviewed_authored_input_fails_review(self):
         """VexRiscv recipe with wrong authored input is unreviewed."""
         recipe = make_scala_recipe(
             recipe_id="vexriscv-wrong-src",

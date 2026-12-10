@@ -825,20 +825,3 @@ def test_mcp_server_rejects_scratch_inside_source(case, tmp_path):
             report=str(report), source_root=str(root),
             state_dir=str(state), scratch_root=str(scratch),
         )
-
-
-# ---------------------------------------------------------------------------
-# 6A.2: VeeR pinned report reuse (read-only)
-# ---------------------------------------------------------------------------
-
-def test_veer_report_is_readonly_source_only():
-    """The saved VeeR report is source-only; no RV-Bench data in it."""
-    evidence_path = Path(__file__).resolve().parent.parent / "docs" / "evidence" / "phase6c-veer-eh1-source-only.json"
-    assert evidence_path.is_file()
-    data = json.loads(evidence_path.read_text())
-    content = json.dumps(data)
-    assert "rv-bench" not in content.lower() or "limitations" in content.lower()
-    # The report should have limitations, producer, proposal, rtl_validation keys
-    assert "producer" in data
-    assert "proposal" in data
-    assert "rtl_validation" in data

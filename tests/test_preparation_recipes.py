@@ -649,14 +649,14 @@ class TestDataModel:
 
 
 # ---------------------------------------------------------------------------
-# Integration: VEER-style config fixture
+# Integration: sectioned configuration fixture
 # ---------------------------------------------------------------------------
 
-class TestVeerConfigFixture:
-    """Tests using a VEER-style config file as the representative fixture."""
+class TestSectionedConfigFixture:
+    """Tests using a sectioned config file as a representative fixture."""
 
-    def test_veer_eh1_section(self, tmp_path):
-        config = tmp_path / "configs/veer.config"
+    def test_multiple_sections_need_explicit_selection(self, tmp_path):
+        config = tmp_path / "configs/core.config"
         config.parent.mkdir()
         config.write_text("""[EH1]
 command = make
@@ -674,18 +674,18 @@ srcdir = src/sw
 include_dir = include/sw
 """)
         reader = EvidenceReader(tmp_path)
-        proposal = _config_to_recipe(reader, "configs/veer.config", recipe_id="veer-001")
+        proposal = _config_to_recipe(reader, "configs/core.config", recipe_id="case-001")
         assert proposal.status == "unknown"
         assert proposal.candidate_argv == ()
         assert proposal.workdir == "."
         assert proposal.required_env == ()
 
-    def test_veer_config_serializes(self, tmp_path):
-        config = tmp_path / "configs/veer.config"
+    def test_literal_command_serializes(self, tmp_path):
+        config = tmp_path / "configs/core.config"
         config.parent.mkdir()
         config.write_text("[build]\ncommand = make\n")
         reader = EvidenceReader(tmp_path)
-        proposal = _config_to_recipe(reader, "configs/veer.config", recipe_id="veer-002")
+        proposal = _config_to_recipe(reader, "configs/core.config", recipe_id="case-002")
         d = proposal.to_dict()
         assert d["recipe_kind"] == "config_file"
         assert d["status"] == "proposed"

@@ -36,7 +36,7 @@ def test_bsc_source_path_escape_and_symlink_rejected(tmp_path):
             validate_bsc_selection_paths(selected, tmp_path)
 
 
-def test_reviewed_flute_typedef_values_only_in_staged_copy(tmp_path, monkeypatch):
+def test_reviewed_typedef_values_apply_only_to_staged_copy(tmp_path, monkeypatch):
     source = tmp_path / "src_Core"
     bp = source / "CPU/Branch_Predictor.bsv"
     tlb = source / "Near_Mem_VM_WB_L1/TLB.bsv"

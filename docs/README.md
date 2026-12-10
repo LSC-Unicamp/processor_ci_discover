@@ -26,8 +26,7 @@ selected by `--config-path`.
   optional assistance proposals. `lang/`, `runners/`, `compatibility/`, and
   `utils/` hold language adapters, frontend runners, consumer comparisons,
   and shared utilities.
-- [`scripts/`](../scripts/) contains standalone evaluation and regression
-  commands, including `representative_regression.py`.
+- [`scripts/`](../scripts/) contains reusable language evaluation commands.
 - `tests/` contains pytest checks and their fixtures. It is not a command
   directory.
 - `schemas/` holds the JSON contracts for configs and reports.

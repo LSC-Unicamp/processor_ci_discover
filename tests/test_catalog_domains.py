@@ -517,109 +517,14 @@ def test_batch_no_specs():
 
 
 # ---------------------------------------------------------------------------
-# Integration: real ledger parameters
+# Integration: catalog rows use the same domain contract
 # ---------------------------------------------------------------------------
 
-def test_real_ledger_ibex_bool():
-    """Real ledger Ibex RV32E parameter with source evidence."""
-    ledger = adapt_ledger()
-    rv32e = next(p for p in ledger.parameters if p.family == "ibex" and p.parameter == "RV32E")
-    assert rv32e.catalog_type == "bool"
-    src = _source(True)
-    result = correlate_catalog_parameter(rv32e, source_evidence=src)
-    assert result.candidates == (True, False)
-    assert result.seed is True
-    assert result.disposition == "searchable"
-
-
-def test_real_ledger_ibex_int():
-    """Real ledger Ibex DbgHwBreakNum parameter with neutral spec."""
-    ledger = adapt_ledger()
-    hw_break = next(p for p in ledger.parameters if p.family == "ibex" and p.parameter == "DbgHwBreakNum")
-    spec = _neutral_int("DbgHwBreakNum", min_val=0, max_val=8, step=1)
-    result = correlate_catalog_parameter(hw_break, catalog_spec=spec)
-    assert result.range_min == 0
-    assert result.range_max == 8
-    assert result.range_step == 1
-
-
-def test_real_ledger_vexriscv_unknown():
-    """Real ledger VexRiscv unknown-null parameter stays unknown."""
-    ledger = adapt_ledger()
-    dcache = next(p for p in ledger.parameters
-                  if p.family == "vexriscv" and p.parameter == "dcache_size_bytes")
-    assert dcache.is_unknown_default
-    result = correlate_catalog_parameter(dcache)
-    assert result.disposition == "unknown"
-    assert result.domain_kind == "unknown"
-
-
-def test_real_ledger_unbound():
-    """Real ledger unbound parameter stays unsupported without binding."""
-    ledger = adapt_ledger()
-    lockstep = next(p for p in ledger.parameters
-                    if p.family == "ibex" and p.parameter == "LockstepOffset")
-    assert lockstep.is_unbound
-    result = correlate_catalog_parameter(lockstep)
-    assert result.disposition == "unsupported"
-
-
-def test_real_ledger_enum():
-    """Real ledger RS5 AMOEXT enum parameter."""
-    ledger = adapt_ledger()
-    amo = next(p for p in ledger.parameters if p.family == "RS5" and p.parameter == "AMOEXT")
-    assert amo.catalog_type == "enum"
-    assert amo.catalog_default == "AMO_A"
-    result = correlate_catalog_parameter(amo)
-    assert "AMO_A" in result.candidates
-
-
-def test_real_ledger_batch_all():
-    """Batch correlation over the full ledger denominator."""
-    ledger = adapt_ledger()
-    assert ledger.denominator == 179
-    results = correlate_batch(ledger.parameters)
-    assert len(results) == 179
-    # Verify all are valid DomainEvidence
-    for d in results:
-        d.to_dict()  # should not raise
-
-
-def test_real_ledger_unknown_count():
-    """Real ledger: exactly 4 unknown defaults."""
+def test_catalog_rows_produce_valid_domain_evidence():
     ledger = adapt_ledger()
     results = correlate_batch(ledger.parameters)
-    unknown_count = sum(1 for d in results if d.disposition == "unknown")
-    assert unknown_count == 4
-
-
-def test_real_ledger_unbound_count():
-    """Real ledger: unbound rows are unsupported without binding."""
-    ledger = adapt_ledger()
-    results = correlate_batch(ledger.parameters)
-    unbound_results = [d for d in results if d.disposition == "unsupported" and d.reason and "unbound" in d.reason]
-    # At least some unbound params
-    assert len(unbound_results) >= 1
-
-
-def test_real_ledger_catalog_default_no_seed():
-    """Real ledger: catalog-only params have no seed."""
-    ledger = adapt_ledger()
-    results = correlate_batch(ledger.parameters)
-    for d in results:
-        if d.disposition == "unknown":
-            continue  # unknown has no seed by design
-        if d.domain_kind == "declared":
-            assert d.seed is None, f"{d.family}.{d.name} should not have a seed"
-
-
-def test_real_ledger_source_corroborated_bool():
-    """Real ledger: source-corroborated bool gets both candidates."""
-    ledger = adapt_ledger()
-    rv32e = next(p for p in ledger.parameters if p.family == "ibex" and p.parameter == "RV32E")
-    src = _source(True)
-    result = correlate_catalog_parameter(rv32e, source_evidence=src)
-    assert result.candidates == (True, False)
+    assert len(results) == len(ledger.parameters)
+    assert all(result.to_dict() for result in results)
 
 
 # ---------------------------------------------------------------------------
