@@ -2,6 +2,7 @@
 
 | Guide | Use it for |
 | --- | --- |
+| [Requirements](requirements.md) | Python, HDL frontends, generators and optional repair prerequisites |
 | [How Discover works](how-it-works.md) | Source inspection, candidate selection, validation and limits |
 | [Commands and flags](commands.md) | CLI syntax, explicit selections and exit codes |
 | [Configuration and reports](configuration.md) | Neutral v1.1 fields and saved run evidence |

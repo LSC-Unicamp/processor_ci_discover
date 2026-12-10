@@ -13,6 +13,9 @@ does not contact an MCP server or an LLM during an ordinary run.
 
 ## Install
 
+See the [requirements guide](docs/requirements.md) for Python, HDL frontend,
+source generator, sandbox, and optional MCP prerequisites.
+
 ```bash
 python3 -m venv .venv
 . .venv/bin/activate
@@ -64,6 +67,7 @@ infer an arbitrary benchmark variant from its label.
 
 ## Documentation
 
+- [Requirements](docs/requirements.md)
 - [How discovery works](docs/how-it-works.md)
 - [Commands and flags](docs/commands.md)
 - [Configuration and report formats](docs/configuration.md)
