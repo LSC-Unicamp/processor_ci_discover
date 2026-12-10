@@ -47,7 +47,7 @@ job.
 | Proposal action | Current host behavior |
 | --- | --- |
 | `patch` | Apply in an isolated copy, replay the required frontend gate, and save the result. A validated patch can be embedded in a separate neutral config; `--core-config` makes that config usable by normal discovery from a pristine checkout. Publication policy still considers patch risk and validation strength. |
-| `preparation_recipe` | A reviewed VeeR EH1 source-backed recipe runs under the bounded host sandbox, checks generated files and validates resulting RTL. Other recipes can be submitted but do not have a general execution adapter. |
+| `preparation_recipe` | A source-backed recipe can be proposed and recorded. There is no general trusted execution adapter yet, so validation reports `pending_runner_integration` and publishes no config. |
 | `tool_requirement` | Compare source and failed-invocation requirements with bounded host tool observations. An unavailable or unprobed version remains `unknown` or blocked; the server does not install tools. |
 | `parameter_selection` | Reconstruct a supported HDL binding from pinned source, make a bounded Discover attempt, and save its report and neutral config only on validated selection. This is demonstrated for a real biriscv top parameter. |
 
@@ -63,3 +63,7 @@ network access to an agent. The [saved Qwen4 action evidence](evidence/phase6-mc
 [real parameter check](evidence/phase6-biriscv-qwen4-parameter-20261210.md)
 and [Kronos patch replay](evidence/phase6-kronos-qwen4-patch-replay-20261209.md)
 show the currently demonstrated paths and their limits.
+
+Older [VeeR recipe evidence](evidence/phase6-qwen4-veer-recipe-run-20261209.md)
+records a removed core-specific implementation. It is retained as historical
+evidence and does not describe a currently supported recipe execution path.

@@ -50,7 +50,7 @@ the source preparation that creates that RTL.
 | --- | --- |
 | Selected parameter bindings, neutral migration, and repair validation | Install the sibling `processor-ci-configuration-contracts` package. |
 | MCP repair server | Install `fastmcp` and the neutral contracts package; an MCP client such as OpenCode is separate from Discover. |
-| Repair proposal execution | Provide a clean pinned source checkout, saved failed report, owner-only state directory, separate scratch directory, and the tools required by the proposed validation gate. Bubblewrap is needed for isolated commands. |
+| Repair proposal execution | Provide a clean pinned source checkout, saved failed report, owner-only state directory, and the tools required by the proposed validation gate. Patch and parameter validation also need a separate scratch directory. Bubblewrap is needed for isolated commands. Preparation recipes remain proposal-only. |
 
 For a local checkout of the contracts package:
 

@@ -161,7 +161,7 @@ python -m processor_discover.cli repair OPERATION \
 `validate` or `result`. `candidate` needs `--candidate-id`; `invocation` also
 needs `--invocation-id`; `source` needs a repository-relative `--path`. The
 last three need `--proposal FILE --state-dir PRIVATE_DIR`; validation of a
-patch, parameter selection or preparation recipe also needs `--scratch-root
+patch or parameter selection also needs `--scratch-root
 SEPARATE_DIR`. See the [MCP repair guide](mcp.md) for proposal and result
 semantics. The repair CLI prints structured JSON and returns `2` for invalid
 input.

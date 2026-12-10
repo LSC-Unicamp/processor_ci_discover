@@ -91,6 +91,29 @@ def test_reads_and_submission(case, capsys):
     assert _call(case, "result", capsys, "--proposal", str(proposal))[1]["status"] == "pending_runner_integration"
 
 
+def test_preparation_recipe_has_no_core_specific_execution(case, capsys, tmp_path):
+    root, report_path, state, _ = case
+    report = json.loads(report_path.read_text())
+    report["repo_name"] = "Cores-VeeR-EH1"
+    report_path.write_text(json.dumps(report))
+    proposal = contracts.make_repair_proposal(
+        report_id=report["report_id"], candidate_id=CANDIDATE_ID,
+        source_revision=report["source_revision"],
+        source_input_digest=contracts.compute_input_digest(
+            report["provenance"]["source_digests"]),
+        gate_stage="lint",
+        action={"type": "preparation_recipe", "argv": ["make", "prepare"],
+                "workdir": ".", "env": {}},
+    )
+    proposal_path = tmp_path / "recipe.json"
+    proposal_path.write_text(json.dumps(proposal.raw))
+    selected = (root, report_path, state, proposal_path)
+    assert _call(selected, "propose", capsys, "--proposal", str(proposal_path))[1]["status"] == "accepted"
+    assert _call(selected, "validate", capsys, "--proposal", str(proposal_path))[1]["execution"] == "pending_runner_integration"
+    assert _call(selected, "result", capsys, "--proposal", str(proposal_path))[1]["status"] == "pending_runner_integration"
+    assert not list(state.glob("*-recipe"))
+
+
 def test_invocation_exposes_bounded_raw_diagnostic_when_excerpts_are_absent(case, capsys):
     report_path = case[1]
     report = json.loads(report_path.read_text())
