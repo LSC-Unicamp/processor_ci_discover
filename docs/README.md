@@ -14,3 +14,14 @@ may describe older behavior. The guides above describe the current commands.
 The [pinned Ibex publication](../published/core-config/v1/ibex.json) is one
 reviewed core artifact; ordinary Discover output is written to the directory
 selected by `--config-path`.
+
+## Repository layout
+
+- `processor_discover/` contains the Discover CLI and optional repair MCP
+  entry points. Its `core/`, `lang/`, `runners/`, `compatibility/`, and `utils/`
+  packages hold implementation code by responsibility.
+- [`scripts/`](../scripts/) contains standalone evaluation and regression
+  commands, including `representative_regression.py`.
+- `tests/` contains pytest checks and their fixtures. It is not a command
+  directory.
+- `schemas/` holds the JSON contracts for configs and reports.

@@ -3348,7 +3348,8 @@ def generate_processor_config(
                             "raw_log": "", "cwd": str(stage), "isolation_mode": "not_started"})
                     for yaml_name, script_digest, yaml_digest in cache_generation_inputs(bsc_selection):
                         cache_dir = stage / "src_Core/Cache_Config"
-                        command = [sys.executable, str(Path(__file__).with_name("bluespec_cache_runner.py")),
+                        runner = Path(__file__).resolve().parents[1] / "runners" / "bluespec_cache_runner.py"
+                        command = [sys.executable, str(runner),
                                    script_digest, yaml_digest, yaml_name,
                                    f'{bsc_selection["source_parameters"]["KB_per_Cache"]}:'
                                    f'{bsc_selection["source_parameters"]["Ways_per_CSet"]}']

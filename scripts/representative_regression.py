@@ -14,7 +14,7 @@ import tempfile
 import time
 from pathlib import Path
 
-MANIFEST = Path(__file__).parent / 'fixtures/d5e_pinned/manifest.json'
+MANIFEST = Path(__file__).resolve().parents[1] / 'tests/fixtures/d5e_pinned/manifest.json'
 
 
 def digest(path: Path) -> str:

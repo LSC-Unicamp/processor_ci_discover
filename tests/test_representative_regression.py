@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from d5e_regression import MANIFEST, compare, inspect, percentile95, execute
+from scripts.representative_regression import MANIFEST, compare, inspect, percentile95, execute
 
 M = json.loads(MANIFEST.read_text())
 ROOT = Path(M['corpus_root_hint'])
@@ -52,9 +52,9 @@ def test_reviewed_no_success_requires_absent_selection_and_config():
 
 
 def test_execute_preserves_canonical_observation(monkeypatch):
-    import d5e_regression
-    monkeypatch.setattr(d5e_regression, 'inspect', lambda *args: [])
-    monkeypatch.setattr(d5e_regression, 'run_case', lambda *args: {
+    from scripts import representative_regression
+    monkeypatch.setattr(representative_regression, 'inspect', lambda *args: [])
+    monkeypatch.setattr(representative_regression, 'run_case', lambda *args: {
         'seconds': 1.0, 'report': None, 'config': {'top_module': 'wrong_top'},
         'canonical_exists': True, 'error': None})
     result = execute({'cases': [M['cases'][1]], 'tool_versions': M['tool_versions']}, ROOT, {'neorv32'})
