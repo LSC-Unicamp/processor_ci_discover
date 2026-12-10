@@ -72,6 +72,16 @@ def project_neutral_core(
         # the command that actually ran; consumers must review a recipe before
         # executing it in their own environment.
         document["preparation"] = {"generator": {"command": flat["pre_script"]}}
+    if flat.get("preparation"):
+        if not isinstance(flat["preparation"], dict):
+            raise ValueError("neutral output requires structured preparation evidence")
+        prepared = json.loads(json.dumps(flat["preparation"], allow_nan=False))
+        overlap = set(document.get("preparation", {})).intersection(prepared)
+        if overlap:
+            raise ValueError("neutral preparation evidence conflicts with generated recipe")
+        document.setdefault("preparation", {}).update(prepared)
+    if flat.get("source_revision"):
+        document["source_revision"] = flat["source_revision"]
     if selected_values is not None or family is not None:
         design: dict[str, Any] = {}
         if family is not None:

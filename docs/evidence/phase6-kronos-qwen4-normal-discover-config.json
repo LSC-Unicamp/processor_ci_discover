@@ -1,0 +1,81 @@
+{
+  "kind": "core-config",
+  "schema_version": "1.1.0",
+  "config_key": "kronos",
+  "name": "kronos",
+  "folder": "kronos",
+  "repository": "https://github.com/SonalPinto/kronos",
+  "source_sets": {
+    "files": [
+      "rtl/core/kronos_types.sv",
+      "rtl/core/kronos_core.sv"
+    ],
+    "include_dirs": [
+      "rtl/core",
+      "riscv-tests/median",
+      "riscv-tests/common",
+      "riscv-tests/qsort",
+      "riscv-tests/multiply",
+      "riscv-tests/rsort",
+      "riscv-tests/vvadd",
+      "src/krz",
+      "riscv-tests/spmv",
+      "riscv-tests/dhrystone"
+    ]
+  },
+  "elaboration": {
+    "top": "kronos_core"
+  },
+  "tool_options": {
+    "simulation": {
+      "flags": {
+        "verilator": [
+          "-Wno-lint",
+          "-Wno-fatal",
+          "-Wno-style",
+          "-Wno-UNOPTFLAT",
+          "-Wno-UNDRIVEN",
+          "-Wno-UNUSED",
+          "-Wno-TIMESCALEMOD",
+          "-Wno-PROTECTED",
+          "-Wno-MODDUP",
+          "-Wno-REDEFMACRO",
+          "-Wno-BLKANDNBLK",
+          "-Wno-SYMRSVDWORD",
+          "-Wno-STMTDLY",
+          "-Wno-SELRANGE"
+        ]
+      }
+    }
+  },
+  "preparation": {
+    "reviewed_patches": [
+      {
+        "after_sha256": {
+          "rtl/core/kronos_alu.sv": "e8c7dea20e5dadede7cf6c6fe7cca3fab22a01f6178c327adcd54acef2bd30b3"
+        },
+        "after_tree_digest": "92427671724220a63fe9c389d833edfb08b398c5c3a097081df82fd51d59a4ca",
+        "allowed_paths": [
+          "rtl/core/kronos_alu.sv"
+        ],
+        "base_revision": "13678d47ccae4f889690ec1e0ba648299c7027d8",
+        "before_sha256": {
+          "rtl/core/kronos_alu.sv": "4b912530ef441c6638a431ad2884f53f55fc94d92ddd806c1641f15fd317d74e"
+        },
+        "before_tree_digest": "56e6cd79360aa7190336918fc76f03c40f8c77c138414a5736f0ef7a7b45da06",
+        "diff": "diff --git a/rtl/core/kronos_alu.sv b/rtl/core/kronos_alu.sv\n--- a/rtl/core/kronos_alu.sv\n+++ b/rtl/core/kronos_alu.sv\n@@ -112,7 +112,7 @@\n // BARREL SHIFTER\n always_comb begin\n   // Reverse data to the shifter for SHL operations\n-  data = rev ? {<<{op1}} : op1;\n+  data = rev ? 32'({<<{op1}}) : op1;\n   shift_in = cin & op1[31];\n   shamt = op2[4:0];\n \n@@ -126,7 +126,7 @@\n   p4 = shamt[4] ? {{16{shift_in}}, p3[31:16]}  : p3;\n \n   // Reverse last to get SHL result\n-  r_shift = rev ? {<<{p4}} : p4;\n+  r_shift = rev ? 32'({<<{p4}}) : p4;\n end\n \n // ============================================================\n",
+        "diff_sha256": "aa5d40de2aa774e7bb1dbef26f77d69339dd603da0ce564cbf4359d057f5c56a",
+        "kind": "validated_patch_candidate",
+        "parent_report_id": "094b4e6e95f681c30e4fa454b674f1e8b82f93d50fb386beafc3eda2ceaf6d72",
+        "proposal_digest": "7110f70a5e628b3ab7e4ef4f7f52ff91f3ed8d6a6d7c53079f91155abcf521cc",
+        "revalidation_report_id": "f0d248142f81e4bb0ca295dc597021a9eef3afd1e2fe738730a786212182ef74",
+        "review_status": "pending",
+        "touched_paths": [
+          "rtl/core/kronos_alu.sv"
+        ],
+        "validation_scope": "verilator_lint"
+      }
+    ]
+  },
+  "source_revision": "13678d47ccae4f889690ec1e0ba648299c7027d8"
+}

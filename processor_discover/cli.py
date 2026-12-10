@@ -1,6 +1,7 @@
 """CLI entrypoint for processor CI config discovery."""
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -415,6 +416,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Path to local repository (skips cloning if provided)",
     )
     parser.add_argument(
+        "--core-config", type=str, default=None,
+        help="Neutral core config with an embedded validated patch to apply before discovery",
+    )
+    parser.add_argument(
+        "--scratch-root", type=str, default=None,
+        help="Existing disposable directory for an embedded patch workspace",
+    )
+    parser.add_argument(
         "-t",
         "--top-module",
         type=str,
@@ -573,6 +582,8 @@ def main(argv: list[str] | None = None) -> int | None:
     if args.define and args.define_mode != "strict":
         parser.error("--define requires --define-mode strict")
     if args.variant_request:
+        if args.core_config:
+            parser.error("--core-config cannot be combined with --variant-request")
         if args.output_mode != "json":
             parser.error("--variant-request requires --output-mode json")
         if (args.selected_bindings or args.bsc_selection or args.top_module or args.top_file or
@@ -582,7 +593,33 @@ def main(argv: list[str] | None = None) -> int | None:
     if args.max_variants is not None:
         parser.error("--max-variants requires --variant-request")
 
+    patch_workspace = None
     try:
+        embedded_patch_config = None
+        if args.core_config:
+            if not args.local_repo or not args.scratch_root:
+                raise ValueError("--core-config requires --local-repo and --scratch-root")
+            if args.add_to_config:
+                raise ValueError("embedded patch candidates cannot be added to the central config")
+            from processor_ci_configuration_contracts import load_core
+            from processor_discover.core.phase6_patch_config import materialize_patch_config
+            input_bytes = Path(args.core_config).read_bytes()
+            if len(input_bytes) > 4 * 1024 * 1024:
+                raise ValueError("embedded patch config exceeds input byte limit")
+            embedded_patch_config = json.loads(input_bytes)
+            load_core(embedded_patch_config)
+            if embedded_patch_config["repository"] != args.processor_url:
+                raise ValueError("core config repository differs from requested repository")
+            if args.core_name and args.core_name != embedded_patch_config["config_key"]:
+                raise ValueError("core name differs from embedded patch config")
+            files = embedded_patch_config["source_sets"]["files"]
+            if any(not isinstance(path, str) or Path(path).suffix.lower() not in {".v", ".sv"}
+                   for path in files):
+                raise ValueError("embedded patch discovery currently requires Verilog RTL files")
+            patch_workspace = materialize_patch_config(
+                embedded_patch_config, Path(args.local_repo), Path(args.scratch_root))
+            args.local_repo = str(patch_workspace)
+            args.core_name = embedded_patch_config["config_key"]
         selection = None
         if args.selected_bindings:
             selection = json.loads(Path(args.selected_bindings).read_text(encoding="utf-8"))
@@ -615,6 +652,12 @@ def main(argv: list[str] | None = None) -> int | None:
                 max_candidates=args.max_candidates,
                 run_timeout=args.run_timeout,
             )
+        if embedded_patch_config is not None:
+            if run_context is None:
+                run_context = RunContext(repo_root=Path("."), max_candidates=args.max_candidates,
+                                         run_timeout=args.run_timeout)
+            run_context.cache["embedded_patch_config"] = embedded_patch_config
+            run_context.cache["embedded_patch_input_sha256"] = hashlib.sha256(input_bytes).hexdigest()
 
         if args.output_mode != "legacy":
             # Keep human progress away from the machine result on stdout.
@@ -649,6 +692,7 @@ def main(argv: list[str] | None = None) -> int | None:
                 args.add_to_config,
                 args.local_repo,
                 args.top_module,
+                context=run_context,
                 core_name=args.core_name,
                 top_file_override=args.top_file,
                 dependency_target=args.dependency_target,
@@ -705,6 +749,8 @@ def main(argv: list[str] | None = None) -> int | None:
         return _exit_code_for_status(result["status"])
 
     except Exception as e:
+        patch_input_blocked = bool(args.core_config and patch_workspace is None
+                                   and isinstance(e, (ValueError, OSError, KeyError, TypeError)))
         if args.output_mode == "legacy":
             print_red(f"[ERROR] {e}")
         else:
@@ -716,7 +762,7 @@ def main(argv: list[str] | None = None) -> int | None:
         # Even on failure, JSON mode emits exactly one result object.
         if args.output_mode != "legacy":
             failure_result = {
-                "status": STATUS_TOOL_FAILURE,
+                "status": STATUS_BLOCKED if patch_input_blocked else STATUS_TOOL_FAILURE,
                 "validation_level": "none",
                 "selected_candidate_id": None,
                 "canonical_config_path": None,
@@ -730,9 +776,12 @@ def main(argv: list[str] | None = None) -> int | None:
                 print(json.dumps(failure_result, ensure_ascii=False))
             else:
                 _print_text_mode(failure_result)
-            return EXIT_TOOL_FAILURE
+            return EXIT_BLOCKED if patch_input_blocked else EXIT_TOOL_FAILURE
 
         return EXIT_LEGACY_FAIL
+    finally:
+        if patch_workspace is not None:
+            shutil.rmtree(patch_workspace)
 
 
 if __name__ == "__main__":

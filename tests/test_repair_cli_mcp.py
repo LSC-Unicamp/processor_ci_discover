@@ -470,6 +470,72 @@ def test_result_refuses_tampered_automatic_candidate(tmp_path, capsys):
 
 
 @_verilator_unavailable
+def test_normal_discover_consumes_patch_config_from_pristine_checkout(tmp_path, capsys):
+    from processor_discover import cli
+
+    root, report, state, scratch, proposal = _make_verilator_case(tmp_path)
+    _call_with_scratch(root, report, state, scratch, proposal, "propose", capsys)
+    code, reply = _call_with_scratch(root, report, state, scratch, proposal, "validate", capsys)
+    assert code == 0 and reply["status"] == "validated"
+    patch_config = json.loads(Path(reply["candidate_config_path"]).read_text())
+
+    output = tmp_path / "ordinary-output"
+    code = cli.main([
+        "--processor-url", patch_config["repository"],
+        "--local-repo", str(root), "--core-config", reply["candidate_config_path"],
+        "--scratch-root", str(scratch), "--config-path", str(output),
+        "--output-mode", "json", "--max-candidates", "3", "--run-timeout", "30",
+    ])
+    result = json.loads(capsys.readouterr().out)
+    assert code == 0 and result["status"] == "validated"
+    produced_path = Path(result["canonical_config_path"])
+    produced = json.loads(produced_path.read_text())
+    assert produced["elaboration"]["top"] == "top"
+    assert produced["source_sets"]["files"] == ["rtl/top.sv"]
+    assert produced["preparation"] == patch_config["preparation"]
+    assert produced["source_revision"] == patch_config["source_revision"]
+    saved_report = json.loads(Path(result["report_path"]).read_text())
+    assert saved_report["core_input_digest"] == hashlib.sha256(
+        Path(reply["candidate_config_path"]).read_bytes()).hexdigest()
+    assert saved_report["canonical_config_artifact"]["sha256"] == hashlib.sha256(
+        produced_path.read_bytes()).hexdigest()
+    assert not (root / "rtl/defs.svh").exists()
+    assert not list(scratch.iterdir())
+
+    damaged = json.loads(json.dumps(patch_config))
+    damaged["preparation"]["reviewed_patches"][0]["diff"] += "\n"
+    damaged_path = tmp_path / "damaged-config.json"
+    damaged_path.write_text(json.dumps(damaged))
+    blocked_output = tmp_path / "blocked-output"
+    code = cli.main([
+        "--processor-url", patch_config["repository"],
+        "--local-repo", str(root), "--core-config", str(damaged_path),
+        "--scratch-root", str(scratch), "--config-path", str(blocked_output),
+        "--output-mode", "json",
+    ])
+    blocked = json.loads(capsys.readouterr().out)
+    assert code != 0 and blocked["status"] == "blocked"
+    assert not blocked_output.exists()
+    assert not (root / "rtl/defs.svh").exists()
+
+    wrong_top = json.loads(json.dumps(patch_config))
+    wrong_top["elaboration"]["top"] = "other_top"
+    wrong_top_path = tmp_path / "wrong-top.json"
+    wrong_top_path.write_text(json.dumps(wrong_top))
+    wrong_output = tmp_path / "wrong-top-output"
+    code = cli.main([
+        "--processor-url", patch_config["repository"],
+        "--local-repo", str(root), "--core-config", str(wrong_top_path),
+        "--scratch-root", str(scratch), "--config-path", str(wrong_output),
+        "--output-mode", "json", "--run-timeout", "30",
+    ])
+    mismatched = json.loads(capsys.readouterr().out)
+    assert code != 0 and mismatched["status"] == "no_success"
+    assert not (wrong_output / "core.json").exists()
+    assert not (root / "rtl/defs.svh").exists()
+
+
+@_verilator_unavailable
 def test_patch_validate_bad_fix(tmp_path, capsys):
     """A bad patch that still fails Verilator returns rejected."""
     root, report, state, scratch, proposal = _make_verilator_case(tmp_path)

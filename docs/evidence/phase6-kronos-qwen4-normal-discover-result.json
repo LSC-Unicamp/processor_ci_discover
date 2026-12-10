@@ -1,0 +1,9 @@
+{
+  "status": "validated",
+  "validation_level": "compilation_success",
+  "selected_candidate_id": "a9bade460cf51e7ab921adc1dfe41a0f5932d86cff823274f5299259b847aae3",
+  "canonical_config_path": "/home/gabcro/orca/evaluations/discover-mcp-kronos-auto-config-20261209/normal-discover-final/kronos.json",
+  "report_path": "/home/gabcro/orca/evaluations/discover-mcp-kronos-auto-config-20261209/normal-discover-final/discovery/kronos/report.json",
+  "stop_reason": "none",
+  "diagnostic_count": 16
+}

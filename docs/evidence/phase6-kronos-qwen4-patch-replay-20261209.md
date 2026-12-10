@@ -45,4 +45,23 @@ python -m processor_discover.core.phase6_patch_config \
 
 The [machine result](phase6-kronos-qwen4-from-pristine-result.json) records Verilator exit 0, autonomous Discover top `kronos_core`, and the same ordered `kronos_types.sv` / `kronos_core.sv` inputs as the candidate config. The original checkout remained clean. The standalone runner removes the disposable patched tree after the run; its logs and generated Discover report remain under the stated output directory. This establishes reproducible lint and autonomous discovery for the candidate. It does not establish simulation behavior or equivalence to the authored RV-Bench patch.
 
+## Ordinary Discover CLI consumption
+
+The regular Discover CLI now accepts the embedded patch config with `--core-config` and an existing `--scratch-root`. From the pristine pinned checkout, it verifies the Git revision and complete source-tree digest, applies the patch in a disposable copy, runs its ordinary autonomous candidate search, and writes a canonical neutral config with the patch record retained. The report hashes that final config. No manual `git apply` or separate patch runner is needed.
+
+```sh
+PYTHONPATH=/home/gabcro/Code/Processor_CI/processor_ci_configuration_contracts/src:. \
+python -m processor_discover.cli \
+  --processor-url https://github.com/SonalPinto/kronos \
+  --local-repo /home/gabcro/orca/evaluations/discover-mcp-qwen4-20261209/kronos-patch/source \
+  --core-config docs/evidence/phase6-kronos-qwen4-reproducible-config.json \
+  --scratch-root /home/gabcro/orca/evaluations/discover-mcp-kronos-auto-config-20261209/scratch \
+  --config-path /home/gabcro/orca/evaluations/discover-mcp-kronos-auto-config-20261209/normal-discover-final \
+  --output-mode json --max-candidates 6 --run-timeout 90
+```
+
+The [CLI result](phase6-kronos-qwen4-normal-discover-result.json) is `validated`. Its [canonical config](phase6-kronos-qwen4-normal-discover-config.json), SHA-256 `20fbaef8db1d803b7689f4cf574194b7c31836c6a0f03bc78c2a890a9aabc215`, retains the embedded diff SHA-256 `aa5d40de2aa774e7bb1dbef26f77d69339dd603da0ce564cbf4359d057f5c56a`, the pinned source revision, and ordered `kronos_types.sv` / `kronos_core.sv` inputs. The saved report's `canonical_config_artifact.sha256` equals the config's SHA-256, and its `core_input_digest` equals the original embedded-patch config's SHA-256. The default legacy CLI also completed successfully with this input, and feeding an earlier canonical output back into the regular JSON CLI validated again from the pristine checkout. The source checkout stayed clean and the scratch workspace was removed after each run.
+
+The output config may differ byte for byte across runs because Discover can reorder extra include directories that it found independently. Both observed runs passed validation with the same top, source order, and embedded patch. The report's `source_revision` remains `unavailable` for the disposable patched copy; the config itself records the clean upstream revision and full before/after source-tree digests. Production approval and behavioral qualification remain separate from this lint-validated candidate.
+
 After the test, the OpenCode server was stopped, the loopback port closed, and the private token and XDG configuration/data/cache/state directories removed. The evidence files, private MCP state, model patch and disposable Discover reports remain for review.

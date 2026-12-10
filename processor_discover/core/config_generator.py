@@ -342,6 +342,8 @@ def _save_report_with_context(
     import json as _json
 
     try:
+        if run_context.cache.get("embedded_patch_input_sha256"):
+            report.core_input_digest = run_context.cache["embedded_patch_input_sha256"]
         from .api import compute_candidate_id, propose_source_sets
         lineage = report.generated_lineage or {}
         generated = ([item["path"] for item in lineage.get("generated_files", [])]
@@ -4717,6 +4719,22 @@ def generate_processor_config(
         _best = None
         _validation_level = "none"
         _validation_evidence = "FuseSoC preparation failed"
+    embedded_patch_config = run_context.cache.get("embedded_patch_config")
+    if embedded_patch_config is not None:
+        expected_top = embedded_patch_config["elaboration"]["top"]
+        expected_files = embedded_patch_config["source_sets"]["files"]
+        if (_best is None or _best.top_module != expected_top
+                or list(_best.files) != expected_files):
+            _validation_passed = False
+            _best = None
+            _validation_level = "none"
+            _validation_evidence = "validated candidate differs from embedded patch config top or ordered RTL inputs"
+        else:
+            # Carry the preparation proof into the canonical neutral document
+            # before the report computes its canonical artifact digest.
+            output_json["source_revision"] = embedded_patch_config["source_revision"]
+            output_json["preparation"] = embedded_patch_config["preparation"]
+
     discovery_block["has_successful_candidate"] = _validation_passed
     discovery_block["candidate_count"] = len(run_context.candidates)
     discovery_block["candidate_status"] = "compilation_success" if _validation_passed else "failure"
