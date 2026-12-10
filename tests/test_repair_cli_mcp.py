@@ -91,6 +91,25 @@ def test_reads_and_submission(case, capsys):
     assert _call(case, "result", capsys, "--proposal", str(proposal))[1]["status"] == "pending_runner_integration"
 
 
+def test_invocation_exposes_bounded_raw_diagnostic_when_excerpts_are_absent(case, capsys):
+    report_path = case[1]
+    report = json.loads(report_path.read_text())
+    invocation = report["candidates"][0]["invocations"][0]
+    invocation.pop("stderr_excerpt")
+    invocation["raw_log"] = "%Error: streaming concatenation\nSuggest use a cast\n" + "x" * 5000
+    report_path.write_text(json.dumps(report))
+    code, reply = _call(case, "invocation", capsys, "--candidate-id", CANDIDATE_ID,
+                        "--invocation-id", INVOCATION_ID)
+    assert code == 0
+    assert reply["raw_log"].startswith("%Error: streaming concatenation\nSuggest use a cast")
+    assert len(reply["raw_log"]) == 4096
+
+    invocation["raw_log"] = "RV-Bench secret"
+    report_path.write_text(json.dumps(report))
+    assert _call(case, "invocation", capsys, "--candidate-id", CANDIDATE_ID,
+                 "--invocation-id", INVOCATION_ID)[1]["raw_log"] == "[redacted]"
+
+
 def test_bounded_prefix_exposes_large_repository_script_without_full_digest(case, capsys):
     root, report_path, _, _ = case
     script = root / "configs" / "veer.config"

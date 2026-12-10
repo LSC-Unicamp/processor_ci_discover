@@ -126,7 +126,7 @@ CANDIDATE_KEYS = ("candidate_id", "status", "top_module", "top_file", "errors",
                   "diagnostics", "source_sets", "validation_level")
 INVOCATION_KEYS = ("invocation_id", "invocation_index", "stage", "command", "outcome",
                    "exit_code", "reason", "not_run_reason", "stdout_excerpt",
-                   "stderr_excerpt", "source_files", "input_files")
+                   "stderr_excerpt", "raw_log", "source_files", "input_files")
 
 
 def _report(path: Path) -> dict:
