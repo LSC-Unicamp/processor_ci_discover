@@ -1,4 +1,4 @@
-"""Phase 2A Bender preparation evidence reaches a failed HDL report."""
+"""Bender preparation evidence reaches a failed HDL report."""
 
 import json
 from hashlib import sha256

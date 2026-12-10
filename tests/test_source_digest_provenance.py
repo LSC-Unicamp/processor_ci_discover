@@ -1,4 +1,4 @@
-"""Phase 2A report provenance for authored and generated source bytes."""
+"""report provenance for authored and generated source bytes."""
 
 from hashlib import sha256
 

@@ -366,7 +366,7 @@ def _save_validated_patch_config(root: Path, parent: dict, proposal, state: Path
     """Automatically bind successful replay to a neutral candidate config."""
     if replay.get("repair_result", {}).get("outcome") != "validated":
         return _write_revalidation_result(state, proposal.proposal_digest, replay)
-    from processor_discover.core.phase6_patch_config import build_patch_config, save_patch_config
+    from processor_discover.core.patch_config import build_patch_config, save_patch_config
     config = build_patch_config(parent, proposal.raw, replay, root, scratch)
     target = state / (proposal.proposal_digest + "-candidate-config.json")
     save_patch_config(config, target)
@@ -424,7 +424,7 @@ def _read_assisted_result(state: Path, proposal) -> dict | None:
 
 def _run_assisted_action(root: Path, report: dict, proposal, state: Path,
                          scratch: Path | None) -> dict:
-    from processor_discover.core.phase6_mcp_actions import (
+    from processor_discover.core.mcp_actions import (
         run_parameter_selection, run_tool_requirement,
     )
     if proposal.action_type == "tool_requirement":
@@ -542,7 +542,7 @@ def _handle_validate(args, root, report, proposal, state, proposal_path: Path) -
         if assisted:
             return _read_assisted_result(state, proposal)
         if veer_recipe:
-            from processor_discover.core.phase6_veer_mcp_runner import read_veer_mcp_result
+            from processor_discover.core.veer_mcp_runner import read_veer_mcp_result
             return read_veer_mcp_result(state, proposal)
         saved = _validate_saved_report(state, proposal)
         return None if saved is None else _save_validated_patch_config(
@@ -574,12 +574,12 @@ def _handle_validate(args, root, report, proposal, state, proposal_path: Path) -
             _reply(_run_assisted_action(root, report, proposal, state, scratch))
             return 0
         if veer_recipe:
-            from processor_discover.core.phase6_veer_mcp_runner import run_veer_mcp_recipe
+            from processor_discover.core.veer_mcp_runner import run_veer_mcp_recipe
             _reply(run_veer_mcp_recipe(parent=report, proposal=proposal,
                                        source_root=root, scratch_root=scratch,
                                        state_dir=state))
             return 0
-        from processor_discover.core.phase6_revalidation import revalidate_patch
+        from processor_discover.core.revalidation import revalidate_patch
         result = revalidate_patch(
             report_path=Path(args.report),
             proposal_path=_submitted_path(state, proposal),
@@ -599,7 +599,7 @@ def _handle_result(args, root, report, proposal, state) -> int:
     if (proposal.action_type == "preparation_recipe"
             and report.get("repo_name") == "Cores-VeeR-EH1"):
         _ensure_proposal_submitted(state, proposal)
-        from processor_discover.core.phase6_veer_mcp_runner import read_veer_mcp_result
+        from processor_discover.core.veer_mcp_runner import read_veer_mcp_result
         saved = read_veer_mcp_result(state, proposal)
         if saved is not None:
             _reply(saved)

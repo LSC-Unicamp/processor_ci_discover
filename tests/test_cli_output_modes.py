@@ -1,4 +1,4 @@
-"""Phase 2E subprocess contract against the assembled Discover CLI."""
+"""subprocess contract against the assembled Discover CLI."""
 
 import json
 import os

@@ -180,7 +180,7 @@ def _run_variant_batch(args: argparse.Namespace) -> int:
     from processor_discover.core.config_generator import (
         generate_processor_config, _validated_tool_options, _validated_vhdl_libraries,
     )
-    from processor_discover.core.phase7_variants import (
+    from processor_discover.core.variants import (
         parse_assembled_sweep_request, parse_variant_request, publish_variant,
         select_variant_candidate, variant_id,
     )
@@ -188,7 +188,7 @@ def _run_variant_batch(args: argparse.Namespace) -> int:
     try:
         raw = json.loads(Path(args.variant_request).read_text(encoding="utf-8"))
         if isinstance(raw, dict) and "search" in raw:
-            from processor_discover.core.phase8_hdl_search import run_local_hdl_search
+            from processor_discover.core.hdl_search import run_local_hdl_search
             code, result = run_local_hdl_search(args, raw)
             print(json.dumps(result, indent=2, ensure_ascii=False))
             return code
@@ -196,7 +196,7 @@ def _run_variant_batch(args: argparse.Namespace) -> int:
                    if isinstance(raw, dict) and "sweep" in raw else
                    parse_variant_request(raw, max_variants=args.max_variants or 1))
     except (OSError, ValueError, TypeError) as exc:
-        from processor_discover.core.phase8_hdl_search import SearchBlockedError
+        from processor_discover.core.hdl_search import SearchBlockedError
         if isinstance(exc, SearchBlockedError):
             print(json.dumps({"status": "blocked", "reason": str(exc),
                               "variants": [], "attempts": [], "untried": [],
@@ -602,7 +602,7 @@ def main(argv: list[str] | None = None) -> int | None:
             if args.add_to_config:
                 raise ValueError("embedded patch candidates cannot be added to the central config")
             from processor_ci_configuration_contracts import load_core
-            from processor_discover.core.phase6_patch_config import materialize_patch_config
+            from processor_discover.core.patch_config import materialize_patch_config
             input_bytes = Path(args.core_config).read_bytes()
             if len(input_bytes) > 4 * 1024 * 1024:
                 raise ValueError("embedded patch config exceeds input byte limit")

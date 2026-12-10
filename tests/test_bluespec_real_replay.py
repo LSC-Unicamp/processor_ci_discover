@@ -15,7 +15,7 @@ from processor_discover.core.config_generator import generate_processor_config
 from processor_discover.core.preparation_execution import run_preparation_command
 
 
-FIXTURE = Path(__file__).parent / "fixtures/phase2a_bsc/Top.bsv"
+FIXTURE = Path(__file__).parent / "fixtures/report_bsc/Top.bsv"
 VERSION_PIN = "2026.01"
 BSC_SHA256 = "ee9097b89ba6d0a3d4d5b53a1ae5d539d674dc93903435cd5fe83ac06dbe8a5f"
 FIXTURE_SHA256 = "36dda6599dffcefcb38321fb474869ab29b45c6ca85da24c16138aa35fc5d30d"

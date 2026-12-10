@@ -1,4 +1,4 @@
-"""Read-only candidate ranking for the opt-in Phase 3D CLI."""
+"""Read-only candidate ranking for the opt-in candidates CLI."""
 
 from __future__ import annotations
 

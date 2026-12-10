@@ -1,4 +1,4 @@
-"""Assembled Phase 3D inspection-only CLI contract."""
+"""Assembled inspection-only CLI contract."""
 
 import json
 import os

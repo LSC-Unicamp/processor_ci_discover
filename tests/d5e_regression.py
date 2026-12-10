@@ -1,4 +1,4 @@
-"""Local-only Phase 5E representative fixture verifier and report comparator."""
+"""Local-only representative fixture verifier and report comparator."""
 from __future__ import annotations
 
 import argparse

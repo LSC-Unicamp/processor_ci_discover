@@ -1,4 +1,4 @@
-"""Phase 2A FuseSoC preparation command evidence producer contract."""
+"""FuseSoC preparation command evidence producer contract."""
 
 import os
 from dataclasses import dataclass

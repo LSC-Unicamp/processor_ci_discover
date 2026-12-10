@@ -106,7 +106,7 @@ from ..runners.ghdl_runner import (
 from .preparation_execution import run_preparation_command
 from .preparation_isolation import ArtifactRejected, digest_preparation_artifact
 from .manifest_proposals import propose_manifest
-from .phase7_fusesoc_targets import propose_fusesoc_targets, classify_target_status
+from .fusesoc_targets import propose_fusesoc_targets, classify_target_status
 from .source_order import SourcePlan, order_sources
 from .define_policy import LEGACY_GLOBAL_DEFINES, define_record, parse_define
 
@@ -495,15 +495,15 @@ def _save_report_with_context(
         report.ranking = ranking
         report.manifest_selection = run_context.cache.get("manifest_selection")
         report.source_plan = run_context.cache.get("source_plan")
-        from .phase7_effective_inputs import assemble_effective_inputs
+        from .effective_inputs import assemble_effective_inputs
         report.effective_compilation_inputs = assemble_effective_inputs(
             report, run_context.cache.get("vhdl_source_contract"))
-        report.cache_evidence = run_context.cache.get("phase7_cache_evidence")
+        report.cache_evidence = run_context.cache.get("generated_cache_evidence")
         report.generator_recipes = _assembled_generator_recipes(report, run_context)
         # Phase 8's opt-in caller completes the exact attempt after the HDL job
         # and resaves this same report through the schema-valid publisher.
-        if run_context.cache.get("phase8_capture_report"):
-            run_context.cache["phase8_report_object"] = report
+        if run_context.cache.get("capture_search_report"):
+            run_context.cache["search_report_object"] = report
         _attach_dis_proposals(report, run_context)
         _attach_source_metadata(report, run_context)
         _attach_interface_clues(report, run_context)
@@ -543,12 +543,12 @@ def _attach_interface_clues(report: "DiscoveryReport", context: "RunContext") ->
             raise ValueError("selected source is unavailable")
         content = target.read_text(encoding="utf-8")
         if source.suffix.lower() in {".v", ".sv"}:
-            from .phase7_sv_ports import extract_port_clues
+            from .sv_ports import extract_port_clues
             result = extract_port_clues(source.as_posix(), content, revision)
             selected = [port for port in result.ports if port.module_name == candidate.top_module]
             detail = "width_text"
         elif source.suffix.lower() in {".vhd", ".vhdl"}:
-            from .phase7_vhdl_ports import extract_port_clues
+            from .vhdl_ports import extract_port_clues
             result = extract_port_clues(source.as_posix(), content, revision)
             selected = [port for port in result.ports
                         if port.entity_name.lower() == candidate.top_module.lower()]
@@ -669,7 +669,7 @@ def _attach_dis_proposals(report: "DiscoveryReport", context: "RunContext") -> N
 
 def _attach_source_metadata(report: "DiscoveryReport", context: "RunContext") -> None:
     """Attach bounded source claims as report proposals, never as core values."""
-    from .phase7_metadata import scan_source_metadata
+    from .metadata import scan_source_metadata
 
     revision = report.provenance.get("repository_revision") or "unavailable"
     dirty = report.provenance.get("repository_dirty")
@@ -870,8 +870,8 @@ def _record_recipe_proposals(context, family, language, authored_sources, eviden
 
 def _assembled_generator_recipes(report, context):
     """Bind branch-local reviewed declarations to captured commands and bytes."""
-    from .phase7_scala_recipes import adapt_invocation, make_scala_recipe
-    from .phase7_bsc_recipes import extract_bsc_recipe_proposals
+    from .scala_recipes import adapt_invocation, make_scala_recipe
+    from .bsc_recipes import extract_bsc_recipe_proposals
 
     records = [inv for candidate in report.candidates for inv in candidate.invocations]
     lineage = report.generated_lineage or {}
@@ -1075,7 +1075,7 @@ def normalize_generated_config(
                            *_RV_BENCH_WARNINGS, "--top-module", "VexRiscv",
                            os.path.abspath(os.path.join(repo_root, "VexRiscv.v"))]
             if phase7_cache is not None:
-                from .phase7_cache import cache_identity, read_artifact
+                from .cache import cache_identity, read_artifact
                 policy = phase7_cache if isinstance(phase7_cache, dict) else {}
                 cache_root = Path(policy["cache_root"]) if isinstance(policy.get("cache_root"), (str, Path)) else Path(repo_root)
                 source_root = Path(policy["source_root"]) if isinstance(policy.get("source_root"), (str, Path)) else Path(repo_root)
@@ -1220,7 +1220,7 @@ def normalize_generated_config(
                         status = "compilation_success" if success else "failure"
                         evidence = raw_log.strip() or "Verilator lint completed"
                         if success and cache_decision is not None and cache_decision.reusable:
-                            from .phase7_cache import store_artifact
+                            from .cache import store_artifact
                             # A changed selected input must never be stored under
                             # the pre-run identity.
                             fresh = cache_identity(
@@ -1294,7 +1294,7 @@ def normalize_generated_config(
                             })
     config["is_simulable"] = success
     if phase7_cache is not None and context is not None:
-        context.cache["phase7_cache_evidence"] = cache_disposition or {"status": "bypassed", "reason": "lint not eligible"}
+        context.cache["generated_cache_evidence"] = cache_disposition or {"status": "bypassed", "reason": "lint not eligible"}
     config["discovery"] = {
         "schema_version": "2.0",
         "has_successful_candidate": success,
@@ -1400,7 +1400,7 @@ def _generated_scala_alternatives(
 def _recheck_generated_cache_before_publication(config: dict, context: RunContext,
                                                 policy: dict | None) -> None:
     """Refuse publication if a verified hit's current source or output changed."""
-    if policy is None or context.cache.get("phase7_cache_evidence", {}).get("status") != "verified_hit":
+    if policy is None or context.cache.get("generated_cache_evidence", {}).get("status") != "verified_hit":
         return
     try:
         source_root = Path(policy["source_root"])
@@ -1421,7 +1421,7 @@ def _recheck_generated_cache_before_publication(config: dict, context: RunContex
         config["discovery"]["candidate_status"] = "failure"
         config["discovery"]["validation_gate"]["passed"] = False
         config["discovery"]["validation_gate"]["evidence"] = "selected bytes changed before publication"
-        context.cache["phase7_cache_evidence"] = {"status": "bypassed", "reason": "selected bytes changed before publication"}
+        context.cache["generated_cache_evidence"] = {"status": "bypassed", "reason": "selected bytes changed before publication"}
 
 
 def missing_config_inputs(repo_root: str, files: list[str], include_dirs: list[str]) -> list[str]:
@@ -2866,9 +2866,9 @@ def generate_processor_config(
         if define_mode != "legacy" or explicit_defines or selected_values is not None:
             raise ValueError("BSC selection cannot be combined with other define or binding selections")
     if stage_define_values is not None:
-        from .phase7_catalog_parameters import adapt_ledger
-        from .phase8_bindings import classify_unbound
-        from .phase8_stage_defines import project_stage_defines
+        from .catalog_parameters import adapt_ledger
+        from .bindings import classify_unbound
+        from .stage_defines import project_stage_defines
 
         if not selection_family or not top_module_override:
             raise ValueError("stage defines require selection_family and an explicit top_module_override")

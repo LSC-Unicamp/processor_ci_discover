@@ -1,4 +1,4 @@
-"""Focused Phase 6A boundary checks with a local pinned failed report."""
+"""Focused boundary checks with a local pinned failed report."""
 import hashlib
 import json
 import subprocess
@@ -404,7 +404,7 @@ def test_patch_validate_result_full_flow(tmp_path, capsys):
     assert "report_path" in resp
     # Successful patch replay automatically creates a neutral candidate that
     # rematerializes from the original clean checkout.
-    from processor_discover.core.phase6_patch_config import materialize_patch_config
+    from processor_discover.core.patch_config import materialize_patch_config
     import shutil
     candidate_path = Path(resp["candidate_config_path"])
     candidate = json.loads(candidate_path.read_text())
@@ -788,7 +788,7 @@ def test_revalidator_receives_canonical_submission(tmp_path, capsys, monkeypatch
     root, report, state, scratch, proposal = _make_verilator_case(tmp_path)
     _, accepted = _call_with_scratch(root, report, state, scratch, proposal, "propose", capsys)
     digest = accepted["proposal_digest"]
-    import processor_discover.core.phase6_revalidation as revalidation
+    import processor_discover.core.revalidation as revalidation
 
     def capture(**kwargs):
         assert kwargs["proposal_path"] == state / (digest + ".json")

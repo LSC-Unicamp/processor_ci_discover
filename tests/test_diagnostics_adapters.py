@@ -1,4 +1,4 @@
-"""Phase 2B: table-driven parser tests for Verilator and GHDL diagnostic adapters."""
+"""table-driven parser tests for Verilator and GHDL diagnostic adapters."""
 
 import json
 import os

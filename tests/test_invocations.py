@@ -317,7 +317,7 @@ def test_replay_argv_replaces_workdir_placeholder(tmp_path):
 
 
 def test_real_ghdl_replay_and_ordered_invocations_across_roots(tmp_path):
-    fixture = Path(__file__).parent / "fixtures/phase2a_ghdl/CpuCore.vhd"
+    fixture = Path(__file__).parent / "fixtures/report_ghdl/CpuCore.vhd"
     fixture_bytes = fixture.read_bytes()
     assert sha256(fixture_bytes).hexdigest() == "68007ba9d92393be3fd4c902e32afa1a2f3c5c210a7634aca642b0eb01a3d2f0"
     ghdl = shutil.which("ghdl")

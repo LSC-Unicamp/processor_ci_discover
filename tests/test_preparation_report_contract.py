@@ -1,4 +1,4 @@
-"""Phase 2A report-level preparation invocation contract."""
+"""report-level preparation invocation contract."""
 
 import json
 from pathlib import Path

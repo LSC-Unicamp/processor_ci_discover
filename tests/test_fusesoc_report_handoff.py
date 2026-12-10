@@ -1,4 +1,4 @@
-"""Phase 2A FuseSoC preparation evidence reaches a failed HDL report."""
+"""FuseSoC preparation evidence reaches a failed HDL report."""
 
 import json
 from dataclasses import dataclass

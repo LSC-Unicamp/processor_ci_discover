@@ -69,8 +69,8 @@ Each variant can also specify `top_file`, `dependency_target`, `preset_id`,
 `family`, `catalog` and `selected_values`. A nonempty selection needs its
 family, catalog and top. The same option also accepts versioned authored sweep
 and local parameter-search requests; their exact validated shapes are defined
-by `processor_discover/core/phase7_variants.py` and
-`processor_discover/core/phase8_search_request.py`. It cannot be combined with
+by `processor_discover/core/variants.py` and
+`processor_discover/core/search_request.py`. It cannot be combined with
 single-core top selectors, `--selected-bindings`, `--bsc-selection`,
 `--core-config` or `--add-to-config`.
 

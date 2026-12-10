@@ -677,7 +677,7 @@ def _source_parameter_macro_default(
     parameter through a preprocessor macro.  Unknown and conflicting defaults
     remain unresolved, as do values outside a simple decimal integer form.
     """
-    from ..core.phase7_sv_parameters import extract_sv_parameters
+    from ..core.sv_parameters import extract_sv_parameters
 
     root = Path(repo_root).resolve()
     source = root / top_file
@@ -2566,7 +2566,7 @@ def _selected_sources_have_literal_delay(repo_root: str, files: Iterable[str]) -
     with ``#(`` do not count as delay evidence.  Unreadable or large sources
     remain unknown and leave the caller's timing mode unchanged.
     """
-    from ..core.phase7_sv_parameters import _mask
+    from ..core.sv_parameters import _mask
 
     root = Path(repo_root).resolve()
     for name in files:
