@@ -71,8 +71,8 @@ def _blocked(reason: str, argv: tuple[str, ...] = (), digest: str | None = None,
                                   "/source", {}, None)
 
 
-def _evidenced_veer_argv(payloads: Mapping[str, bytes]) -> tuple[str, ...]:
-    """Require three independent repository clues for one literal EH1 default run."""
+def _evidenced_veer_argv(payloads: Mapping[str, bytes], *, iccm_enable: bool = False) -> tuple[str, ...]:
+    """Require repository clues for the exact default or Makefile ICCM recipe."""
     readme = payloads["README.md"].decode("utf-8")
     makefile = payloads["tools/Makefile"].decode("utf-8")
     script = payloads["configs/veer.config"].decode("utf-8")
@@ -83,7 +83,14 @@ def _evidenced_veer_argv(payloads: Mapping[str, bytes]) -> tuple[str, ...]:
             and re.search(r'"target=s"\s*=>', script)
             and re.search(r'my \$target\s*=\s*"default"', script)):
         raise ValueError("README, Makefile and script do not prove the default VeeR recipe")
-    return ("/usr/bin/perl", "/source/configs/veer.config", "-target=default")
+    argv = ("/usr/bin/perl", "/source/configs/veer.config", "-target=default")
+    if not iccm_enable:
+        return argv
+    if (not re.search(r"^CONF_PARAMS\s*=\s*-set\s+iccm_enable\s*$", makefile, re.M)
+            or not re.search(r'"set=s@"\s*=>', script)
+            or not re.search(r'"iccm_enable=s"\s*=>', script)):
+        raise ValueError("Makefile and script do not prove the ICCM selection")
+    return (*argv, "-set", "iccm_enable")
 
 
 def _selected_source(source_root: Path) -> tuple[dict[str, str], dict[str, bytes]]:
@@ -216,10 +223,28 @@ def produce_veer_eh1_recipe(
             if pins.get("source_input") != compute_input_digest(manifest):
                 raise ValueError("source_input digest does not match pinned source tree")
 
-        expected = _evidenced_veer_argv(payloads)
-        expected_env = {"RV_ROOT": "/source", "BUILD_PATH": "/scratch/generated"}
-        if action.get("argv") != list(expected) or action.get("workdir") != "." or action.get("env") != expected_env:
+        canonical_action = {
+            "argv": list(_evidenced_veer_argv(payloads)), "workdir": ".",
+            "env": {"RV_ROOT": "/source", "BUILD_PATH": "/scratch/generated"},
+        }
+        # This is the exact repository-relative form submitted by the MCP
+        # client. It is mapped to one reviewed sandbox command only after the
+        # Makefile and script prove the ICCM selection. Other recipe text is
+        # never interpreted or passed to the shell.
+        repository_action = {
+            "argv": ["configs/veer.config", "-target=default", "-set", "iccm_enable"],
+            "workdir": ".",
+            "env": {"RV_ROOT": ".", "BUILD_PATH": "snapshots/default"},
+        }
+        selected = {"argv": action.get("argv"), "workdir": action.get("workdir"),
+                    "env": action.get("env")}
+        if selected == canonical_action:
+            expected = tuple(canonical_action["argv"])
+        elif selected == repository_action:
+            expected = _evidenced_veer_argv(payloads, iccm_enable=True)
+        else:
             raise ValueError("proposal argv, workdir or environment differs from repository-backed recipe")
+        expected_env = {"RV_ROOT": "/source", "BUILD_PATH": "/scratch/generated"}
         stage = Path(tempfile.mkdtemp(prefix="discover-veer-stage-", dir=scratch_root))
         source_stage = stage / "source"
         output_stage = stage / "output"

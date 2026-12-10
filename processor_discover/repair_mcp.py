@@ -66,7 +66,7 @@ def create_server(*, report: str, source_root: str, state_dir: str,
                     temporary = stream.name
                 argv.extend(("--proposal", temporary))
             completed = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True,
-                                       timeout=45 if operation == "validate" else 20,
+                                       timeout=130 if operation == "validate" else 20,
                                        check=False)
             if len(completed.stdout) > MAX_CLI_OUTPUT:
                 raise ValueError("CLI response exceeds byte limit")
@@ -104,7 +104,7 @@ def create_server(*, report: str, source_root: str, state_dir: str,
 
     @server.tool
     def validate_repair(proposal_json: str) -> str:
-        """Run one bounded patch revalidation when the host configured scratch space."""
+        """Run bounded patch or reviewed VeeR recipe validation with host scratch space."""
         return call("validate", proposal_json=proposal_json)
 
     @server.tool

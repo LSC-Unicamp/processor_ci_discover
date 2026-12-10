@@ -1,5 +1,10 @@
 # Qwen4 MCP repair check, 2026-12-09
 
+Follow-up: the previously pending VeeR recipe was subsequently connected to
+the trusted producer and validated through MCP. See the
+[VeeR recipe replay](phase6-qwen4-veer-recipe-run-20261209.md). The observations
+below describe the interface before that integration.
+
 This is a bounded test of the existing Discover MCP repair interface on real
 failed no-MCP reports. It is not a new deterministic corpus run or evidence of
 behavioral correctness. The associated [language inventory](../evaluations/no-mcp-gap-inventory-20261209.md)

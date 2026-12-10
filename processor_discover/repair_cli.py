@@ -362,8 +362,10 @@ def _state_is_private(state: Path) -> None:
 
 def _handle_validate(args, root, report, proposal, state, proposal_path: Path) -> int:
     """Handle the validate operation with bounded revalidation."""
-    # Non-patch actions: proposal comes from CLI argument, validated by _pin in main.
-    if proposal.action_type != "patch":
+    veer_recipe = (proposal.action_type == "preparation_recipe"
+                   and report.get("repo_name") == "Cores-VeeR-EH1")
+    # Other non-patch actions remain proposal-only.
+    if proposal.action_type != "patch" and not veer_recipe:
         _reply({"status": "valid", "proposal_digest": proposal.proposal_digest,
                 "execution": "pending_runner_integration"})
         return 0
@@ -399,11 +401,18 @@ def _handle_validate(args, root, report, proposal, state, proposal_path: Path) -
     # Now safe to acquire the atomic attempt marker.
     marker = _attempt_marker(state, proposal.proposal_digest)
 
+    def saved_result():
+        if veer_recipe:
+            from processor_discover.core.phase6_veer_mcp_runner import read_veer_mcp_result
+            return read_veer_mcp_result(state, proposal)
+        saved = _validate_saved_report(state, proposal)
+        return None if saved is None else _write_revalidation_result(state, proposal.proposal_digest, saved)
+
     # If marker already exists, check for saved report.
     if marker.exists():
-        saved = _validate_saved_report(state, proposal)
+        saved = saved_result()
         if saved is not None:
-            _reply(_write_revalidation_result(state, proposal.proposal_digest, saved))
+            _reply(saved)
             return 0
         _reply({"status": "blocked", "proposal_digest": proposal.proposal_digest,
                 "reason": "validation attempt already in progress"})
@@ -411,17 +420,23 @@ def _handle_validate(args, root, report, proposal, state, proposal_path: Path) -
 
     # Try to acquire the marker atomically.
     if not _try_acquire_attempt(state, proposal.proposal_digest):
-        saved = _validate_saved_report(state, proposal)
+        saved = saved_result()
         if saved is not None:
-            _reply(_write_revalidation_result(state, proposal.proposal_digest, saved))
+            _reply(saved)
             return 0
         _reply({"status": "blocked", "proposal_digest": proposal.proposal_digest,
                 "reason": "validation attempt already in progress"})
         return 0
 
     # Run the bounded revalidation (creates output_path once).
-    from processor_discover.core.phase6_revalidation import revalidate_patch
     try:
+        if veer_recipe:
+            from processor_discover.core.phase6_veer_mcp_runner import run_veer_mcp_recipe
+            _reply(run_veer_mcp_recipe(parent=report, proposal=proposal,
+                                       source_root=root, scratch_root=scratch,
+                                       state_dir=state))
+            return 0
+        from processor_discover.core.phase6_revalidation import revalidate_patch
         result = revalidate_patch(
             report_path=Path(args.report),
             proposal_path=_submitted_path(state, proposal),
@@ -438,7 +453,20 @@ def _handle_validate(args, root, report, proposal, state, proposal_path: Path) -
 
 def _handle_result(args, root, report, proposal, state) -> int:
     """Handle the result operation."""
-    # Non-patch actions always return pending_runner_integration.
+    if (proposal.action_type == "preparation_recipe"
+            and report.get("repo_name") == "Cores-VeeR-EH1"):
+        _ensure_proposal_submitted(state, proposal)
+        from processor_discover.core.phase6_veer_mcp_runner import read_veer_mcp_result
+        saved = read_veer_mcp_result(state, proposal)
+        if saved is not None:
+            _reply(saved)
+        elif _attempt_marker(state, proposal.proposal_digest).exists():
+            _reply({"status": "blocked", "proposal_digest": proposal.proposal_digest,
+                    "reason": "validation attempt in progress without report"})
+        else:
+            _reply({"status": "pending", "proposal_digest": proposal.proposal_digest})
+        return 0
+    # Other non-patch actions remain pending runner integration.
     if proposal.action_type != "patch":
         _reply({"status": "pending_runner_integration", "proposal_digest": proposal.proposal_digest})
         return 0
