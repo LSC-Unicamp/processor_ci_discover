@@ -25,4 +25,24 @@ The neutral contract's `load_core` and `resolve_core_sources(stage='validation')
 
 The neutral config has no patch bytes or patch reference, so it cannot reproduce the validated result from the pristine checkout by itself. The Discover validation command also contains two defines absent from the neutral config; neither macro name occurs in this pinned source tree. Additional include directories appear in the config. Same-job downstream consumer equivalence is therefore not claimed. The guided parent and behavior-patch review requirement still limit an automatic production repair claim.
 
+## Automatic candidate config from the pristine checkout
+
+The subsequent Discover repair flow now writes a neutral v1.1 **candidate config** automatically when trusted patch replay succeeds. The [Kronos config](phase6-kronos-qwen4-reproducible-config.json) contains the model-authored diff, its digest, the exact upstream revision, touched-file and complete-tree before/after digests, ordered RTL inputs, include directory, lint flags, and the replay identity. It records `review_status: pending` and `validation_scope: verilator_lint`; it is not a production approval or behavioral qualification. Failed replay writes no candidate config. The ordinary production patch publication policy still requires review for this behavior patch.
+
+I repeated `propose`, `validate`, and `result` through the Discover repair CLI in a new private state at `/home/gabcro/orca/evaluations/discover-mcp-kronos-auto-config-20261209/`. `validate` returned the new `candidate_config_path` without a manual patching step. The generated config SHA-256 is `6264c11988b04c60ee9c4d269f7cabeebb23bcc230cb0ab0dad1435a9ca99a70`. Its full clean-source tree digest is `56e6cd79360aa7190336918fc76f03c40f8c77c138414a5736f0ef7a7b45da06`; the patched tree digest is `92427671724220a63fe9c389d833edfb08b398c5c3a097081df82fd51d59a4ca`.
+
+From the unchanged clean checkout at revision `13678d47ccae4f889690ec1e0ba648299c7027d8`, the following command applied the config's embedded patch in disposable scratch, ran its exact Verilator lint inputs, then ran autonomous Discover on that patched copy:
+
+```sh
+PYTHONPATH=/home/gabcro/Code/Processor_CI/processor_ci_configuration_contracts/src:. \
+python -m processor_discover.core.phase6_patch_config \
+  --config docs/evidence/phase6-kronos-qwen4-reproducible-config.json \
+  --source-root /home/gabcro/orca/evaluations/discover-mcp-qwen4-20261209/kronos-patch/source \
+  --scratch-root /home/gabcro/orca/evaluations/discover-mcp-kronos-auto-config-20261209/scratch \
+  --output-dir /home/gabcro/orca/evaluations/discover-mcp-kronos-auto-config-20261209/from-pristine-v2 \
+  --timeout 90
+```
+
+The [machine result](phase6-kronos-qwen4-from-pristine-result.json) records Verilator exit 0, autonomous Discover top `kronos_core`, and the same ordered `kronos_types.sv` / `kronos_core.sv` inputs as the candidate config. The original checkout remained clean. The standalone runner removes the disposable patched tree after the run; its logs and generated Discover report remain under the stated output directory. This establishes reproducible lint and autonomous discovery for the candidate. It does not establish simulation behavior or equivalence to the authored RV-Bench patch.
+
 After the test, the OpenCode server was stopped, the loopback port closed, and the private token and XDG configuration/data/cache/state directories removed. The evidence files, private MCP state, model patch and disposable Discover reports remain for review.

@@ -402,6 +402,22 @@ def test_patch_validate_result_full_flow(tmp_path, capsys):
     assert "report_id" in resp
     assert "invocation_id" in resp
     assert "report_path" in resp
+    # Successful patch replay automatically creates a neutral candidate that
+    # rematerializes from the original clean checkout.
+    from processor_discover.core.phase6_patch_config import materialize_patch_config
+    import shutil
+    candidate_path = Path(resp["candidate_config_path"])
+    candidate = json.loads(candidate_path.read_text())
+    assert candidate["elaboration"]["top"] == "top"
+    assert candidate["source_sets"]["files"] == ["rtl/top.sv"]
+    assert candidate["preparation"]["reviewed_patches"][0]["review_status"] == "pending"
+    materialized = materialize_patch_config(candidate, root, scratch)
+    assert (materialized / "rtl/defs.svh").exists()
+    shutil.rmtree(materialized)
+    assert not (root / "rtl/defs.svh").exists()
+    candidate["preparation"]["reviewed_patches"][0]["diff"] += "\n"
+    with pytest.raises(ValueError, match="embedded patch digest mismatch"):
+        materialize_patch_config(candidate, root, scratch)
     # 3. result reads the saved bounded result without executing.
     code, resp = _call_with_scratch(
         root, report, state, scratch, proposal, "result", capsys)
@@ -437,6 +453,20 @@ def test_repeated_validate_no_rerun(tmp_path, capsys):
         root, report, state, scratch, proposal, "result", capsys)
     assert code3 == 0 and resp3["status"] == "validated"
     assert resp3["report_id"] == report_id_1
+
+
+@_verilator_unavailable
+def test_result_refuses_tampered_automatic_candidate(tmp_path, capsys):
+    root, report, state, scratch, proposal = _make_verilator_case(tmp_path)
+    _call_with_scratch(root, report, state, scratch, proposal, "propose", capsys)
+    code, reply = _call_with_scratch(root, report, state, scratch, proposal, "validate", capsys)
+    assert code == 0 and reply["status"] == "validated"
+    path = Path(reply["candidate_config_path"])
+    candidate = json.loads(path.read_text())
+    candidate["preparation"]["reviewed_patches"][0]["diff"] += "\n"
+    path.write_text(json.dumps(candidate))
+    code, reply = _call_with_scratch(root, report, state, scratch, proposal, "result", capsys)
+    assert code == 2 and reply["status"] == "input_error"
 
 
 @_verilator_unavailable
@@ -615,9 +645,9 @@ def test_result_read_unchanged_bytes(tmp_path, capsys):
     code, _ = _call_with_scratch(
         root, report, state, scratch, proposal, "validate", capsys)
     assert code == 0
-    # After propose+validate: .json, .attempt, -revalidation.json
+    # After propose+validate: proposal, attempt, replay, candidate config.
     stored_files = list(state.iterdir())
-    assert len(stored_files) == 3
+    assert len(stored_files) == 4
     digest = None
     for f in stored_files:
         if f.name.endswith("-revalidation.json"):

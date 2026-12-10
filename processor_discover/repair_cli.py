@@ -315,7 +315,7 @@ def _write_revalidation_result(state: Path, proposal_digest: str, report: dict) 
         status = "rejected"
     else:
         status = "blocked"
-    return {
+    result = {
         "status": status,
         "proposal_digest": proposal_digest,
         "outcome": _visible(outcome),
@@ -323,6 +323,38 @@ def _write_revalidation_result(state: Path, proposal_digest: str, report: dict) 
         "invocation_id": _visible(report.get("stable_invocation_id")),
         "report_path": str(state / (proposal_digest + "-revalidation.json")),
     }
+    config_path = state / (proposal_digest + "-candidate-config.json")
+    if status == "validated" and config_path.exists():
+        if config_path.is_symlink():
+            raise RepairInputError("candidate config is a symlink")
+        from processor_ci_configuration_contracts import load_core
+        config = _read_private_json(config_path, MAX_REPORT)
+        load_core(config)
+        patches = config.get("preparation", {}).get("reviewed_patches")
+        if not isinstance(patches, list) or len(patches) != 1:
+            raise RepairInputError("candidate config has invalid patch record")
+        patch = patches[0]
+        if (patch.get("proposal_digest") != proposal_digest
+                or patch.get("revalidation_report_id") != report.get("report_id")
+                or patch.get("base_revision") != report.get("stable_identity", {}).get("source_revision")
+                or not isinstance(patch.get("diff"), str)
+                or patch.get("diff_sha256") != hashlib.sha256(
+                    patch.get("diff", "").encode()).hexdigest()):
+            raise RepairInputError("candidate config differs from saved replay")
+        result["candidate_config_path"] = str(config_path)
+    return result
+
+
+def _save_validated_patch_config(root: Path, parent: dict, proposal, state: Path,
+                                 scratch: Path, replay: dict) -> dict:
+    """Automatically bind successful replay to a neutral candidate config."""
+    if replay.get("repair_result", {}).get("outcome") != "validated":
+        return _write_revalidation_result(state, proposal.proposal_digest, replay)
+    from processor_discover.core.phase6_patch_config import build_patch_config, save_patch_config
+    config = build_patch_config(parent, proposal.raw, replay, root, scratch)
+    target = state / (proposal.proposal_digest + "-candidate-config.json")
+    save_patch_config(config, target)
+    return _write_revalidation_result(state, proposal.proposal_digest, replay)
 
 
 # ---------------------------------------------------------------------------
@@ -406,7 +438,8 @@ def _handle_validate(args, root, report, proposal, state, proposal_path: Path) -
             from processor_discover.core.phase6_veer_mcp_runner import read_veer_mcp_result
             return read_veer_mcp_result(state, proposal)
         saved = _validate_saved_report(state, proposal)
-        return None if saved is None else _write_revalidation_result(state, proposal.proposal_digest, saved)
+        return None if saved is None else _save_validated_patch_config(
+            root, report, proposal, state, scratch, saved)
 
     # If marker already exists, check for saved report.
     if marker.exists():
@@ -444,7 +477,7 @@ def _handle_validate(args, root, report, proposal, state, proposal_path: Path) -
             scratch_root=scratch,
             output_path=state / (proposal.proposal_digest + "-revalidation.json"),
         )
-        _reply(_write_revalidation_result(state, proposal.proposal_digest, result))
+        _reply(_save_validated_patch_config(root, report, proposal, state, scratch, result))
         return 0
     except Exception as exc:
         _reply({"status": "input_error", "error": str(exc)[:512]})

@@ -1,0 +1,27 @@
+{
+  "config_lint_argv": [
+    "verilator",
+    "--lint-only",
+    "--no-timing",
+    "-Wno-fatal",
+    "--top-module",
+    "kronos_core",
+    "-Irtl/core",
+    "rtl/core/kronos_types.sv",
+    "rtl/core/kronos_core.sv"
+  ],
+  "config_lint_exit_code": 0,
+  "configured_sources": [
+    "rtl/core/kronos_types.sv",
+    "rtl/core/kronos_core.sv"
+  ],
+  "discovered_sources": [
+    "rtl/core/kronos_types.sv",
+    "rtl/core/kronos_core.sv"
+  ],
+  "expected_top": "kronos_core",
+  "resolved_source_count": 2,
+  "source_revision": "13678d47ccae4f889690ec1e0ba648299c7027d8",
+  "status": "validated",
+  "top_module": "kronos_core"
+}
