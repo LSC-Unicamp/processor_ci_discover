@@ -104,7 +104,7 @@ def create_server(*, report: str, source_root: str, state_dir: str,
 
     @server.tool
     def validate_repair(proposal_json: str) -> str:
-        """Run bounded patch or reviewed VeeR recipe validation with host scratch space."""
+        """Run bounded host validation for supported pinned repair actions."""
         return call("validate", proposal_json=proposal_json)
 
     @server.tool

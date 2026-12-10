@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import redirect_stdout
 import hashlib
 import json
 import os
@@ -237,6 +238,21 @@ def _read_private_json(path: Path, limit: int) -> dict:
         os.close(fd)
 
 
+def _saved_artifact_digest(path: Path, limit: int) -> str:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info = os.fstat(fd)
+        if not stat_module.S_ISREG(info.st_mode) or info.st_size > limit:
+            raise RepairInputError("saved artifact exceeds byte limit")
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            data = stream.read(limit + 1)
+        if len(data) > limit:
+            raise RepairInputError("saved artifact exceeds byte limit")
+        return hashlib.sha256(data).hexdigest()
+    finally:
+        os.close(fd)
+
+
 def _submitted_path(state: Path, proposal) -> Path:
     return state / (proposal.proposal_digest + ".json")
 
@@ -357,6 +373,91 @@ def _save_validated_patch_config(root: Path, parent: dict, proposal, state: Path
     return _write_revalidation_result(state, proposal.proposal_digest, replay)
 
 
+def _assisted_result_path(state: Path, proposal) -> Path:
+    return state / (proposal.proposal_digest + "-assisted-result.json")
+
+
+def _read_assisted_result(state: Path, proposal) -> dict | None:
+    try:
+        saved = _read_private_json(_assisted_result_path(state, proposal), MAX_REPORT)
+    except (OSError, RepairInputError, ValueError, UnicodeError):
+        return None
+    identity = saved.get("identity")
+    result = saved.get("result")
+    if (not isinstance(identity, dict) or not isinstance(result, dict)
+            or identity != {"proposal_digest": proposal.proposal_digest,
+                            "parent_report_id": proposal.report_id,
+                            "source_revision": proposal.source_revision,
+                            "action_type": proposal.action_type}):
+        return None
+    digest = hashlib.sha256(json.dumps(
+        {"identity": identity, "result": result}, sort_keys=True,
+        separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+    if saved.get("result_id") != digest:
+        return None
+    if proposal.action_type == "parameter_selection" and result.get("report_path") is not None:
+        report_path = result.get("report_path")
+        report_hash = result.get("report_sha256")
+        if not isinstance(report_path, str) or not isinstance(report_hash, str) or not _SHA.fullmatch(report_hash):
+            return None
+        try:
+            if _saved_artifact_digest(Path(report_path), MAX_REPORT) != report_hash:
+                return None
+        except (OSError, RepairInputError):
+            return None
+    if result.get("status") in {"validated", "rejected"} and proposal.action_type == "parameter_selection" and result.get("report_path") is None:
+        return None
+    if result.get("status") == "validated" and proposal.action_type == "parameter_selection":
+        path = result.get("config_path")
+        if not isinstance(path, str) or not Path(path).is_file():
+            return None
+        config_hash = result.get("config_sha256")
+        if not isinstance(config_hash, str) or not _SHA.fullmatch(config_hash):
+            return None
+        if _saved_artifact_digest(Path(path), MAX_REPORT) != config_hash:
+            return None
+        from processor_ci_configuration_contracts import load_core
+        load_core(_bounded_json(Path(path), MAX_REPORT))
+    return {**result, "proposal_digest": proposal.proposal_digest,
+            "result_id": digest}
+
+
+def _run_assisted_action(root: Path, report: dict, proposal, state: Path,
+                         scratch: Path | None) -> dict:
+    from processor_discover.core.phase6_mcp_actions import (
+        run_parameter_selection, run_tool_requirement,
+    )
+    if proposal.action_type == "tool_requirement":
+        result = run_tool_requirement(report, proposal, root)
+    else:
+        if scratch is None:
+            raise RepairInputError("parameter validation requires a scratch root")
+        # The search implementation emits progress on stdout; MCP responses
+        # must remain one bounded JSON document. Its durable report holds the
+        # actual diagnostics and invocations.
+        with open(os.devnull, "w", encoding="utf-8") as sink, redirect_stdout(sink):
+            result = run_parameter_selection(
+                report, proposal, root, scratch / proposal.proposal_digest, state)
+    _check_checkout(report, root)
+    identity = {"proposal_digest": proposal.proposal_digest,
+                "parent_report_id": proposal.report_id,
+                "source_revision": proposal.source_revision,
+                "action_type": proposal.action_type}
+    payload = {"identity": identity, "result": result}
+    digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                                       allow_nan=False).encode()).hexdigest()
+    data = json.dumps({**payload, "result_id": digest}, sort_keys=True,
+                      separators=(",", ":"), allow_nan=False).encode()
+    target = _assisted_result_path(state, proposal)
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+    return {**result, "proposal_digest": proposal.proposal_digest,
+            "result_id": digest}
+
+
 # ---------------------------------------------------------------------------
 # Proposal submission verification
 # ---------------------------------------------------------------------------
@@ -396,8 +497,9 @@ def _handle_validate(args, root, report, proposal, state, proposal_path: Path) -
     """Handle the validate operation with bounded revalidation."""
     veer_recipe = (proposal.action_type == "preparation_recipe"
                    and report.get("repo_name") == "Cores-VeeR-EH1")
-    # Other non-patch actions remain proposal-only.
-    if proposal.action_type != "patch" and not veer_recipe:
+    assisted = proposal.action_type in {"tool_requirement", "parameter_selection"}
+    # Other actions remain proposal-only.
+    if proposal.action_type != "patch" and not veer_recipe and not assisted:
         _reply({"status": "valid", "proposal_digest": proposal.proposal_digest,
                 "execution": "pending_runner_integration"})
         return 0
@@ -405,25 +507,28 @@ def _handle_validate(args, root, report, proposal, state, proposal_path: Path) -
     # Patch actions: verify proposal was submitted before any marker or I/O.
     _ensure_proposal_submitted(state, proposal)
 
-    # Preflight: validate scratch-root BEFORE acquiring the marker.
-    if not args.scratch_root:
+    # Tool assessment probes a fixed host allowlist and needs no execution
+    # scratch. Parameter, patch and preparation replay require separate space.
+    if not args.scratch_root and proposal.action_type != "tool_requirement":
         _reply({"status": "input_error", "error": "scratch root required"})
         return 2
-    scratch_arg = Path(args.scratch_root)
-    if scratch_arg.is_symlink():
-        _reply({"status": "input_error", "error": "invalid scratch root"})
-        return 2
-    scratch = scratch_arg.resolve(strict=True)
-    if not scratch.is_dir():
-        _reply({"status": "input_error", "error": "invalid scratch root"})
-        return 2
-    if scratch == root or root in scratch.parents:
-        _reply({"status": "input_error", "error": "invalid scratch root"})
-        return 2
+    scratch = None
+    if args.scratch_root:
+        scratch_arg = Path(args.scratch_root)
+        if scratch_arg.is_symlink():
+            _reply({"status": "input_error", "error": "invalid scratch root"})
+            return 2
+        scratch = scratch_arg.resolve(strict=True)
+        if not scratch.is_dir():
+            _reply({"status": "input_error", "error": "invalid scratch root"})
+            return 2
+        if scratch == root or root in scratch.parents:
+            _reply({"status": "input_error", "error": "invalid scratch root"})
+            return 2
     if state == root or root in state.parents:
         _reply({"status": "input_error", "error": "invalid state directory"})
         return 2
-    if scratch == state or state in scratch.parents or scratch in state.parents:
+    if scratch is not None and (scratch == state or state in scratch.parents or scratch in state.parents):
         _reply({"status": "input_error", "error": "invalid scratch root"})
         return 2
 
@@ -434,6 +539,8 @@ def _handle_validate(args, root, report, proposal, state, proposal_path: Path) -
     marker = _attempt_marker(state, proposal.proposal_digest)
 
     def saved_result():
+        if assisted:
+            return _read_assisted_result(state, proposal)
         if veer_recipe:
             from processor_discover.core.phase6_veer_mcp_runner import read_veer_mcp_result
             return read_veer_mcp_result(state, proposal)
@@ -463,6 +570,9 @@ def _handle_validate(args, root, report, proposal, state, proposal_path: Path) -
 
     # Run the bounded revalidation (creates output_path once).
     try:
+        if assisted:
+            _reply(_run_assisted_action(root, report, proposal, state, scratch))
+            return 0
         if veer_recipe:
             from processor_discover.core.phase6_veer_mcp_runner import run_veer_mcp_recipe
             _reply(run_veer_mcp_recipe(parent=report, proposal=proposal,
@@ -491,6 +601,17 @@ def _handle_result(args, root, report, proposal, state) -> int:
         _ensure_proposal_submitted(state, proposal)
         from processor_discover.core.phase6_veer_mcp_runner import read_veer_mcp_result
         saved = read_veer_mcp_result(state, proposal)
+        if saved is not None:
+            _reply(saved)
+        elif _attempt_marker(state, proposal.proposal_digest).exists():
+            _reply({"status": "blocked", "proposal_digest": proposal.proposal_digest,
+                    "reason": "validation attempt in progress without report"})
+        else:
+            _reply({"status": "pending", "proposal_digest": proposal.proposal_digest})
+        return 0
+    if proposal.action_type in {"tool_requirement", "parameter_selection"}:
+        _ensure_proposal_submitted(state, proposal)
+        saved = _read_assisted_result(state, proposal)
         if saved is not None:
             _reply(saved)
         elif _attempt_marker(state, proposal.proposal_digest).exists():
