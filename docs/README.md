@@ -30,3 +30,19 @@ selected by `--config-path`.
 - `tests/` contains pytest checks and their fixtures. It is not a command
   directory.
 - `schemas/` holds the JSON contracts for configs and reports.
+
+## Source map
+
+| Task | Current module |
+| --- | --- |
+| Run discovery and build candidates | `processor_discover.core.config_generator` |
+| Inspect HDL and select sources | `processor_discover.sources.inspection`, `processor_discover.sources.source_order` |
+| Generate or prepare RTL | `processor_discover.generation.generator_tools`, `processor_discover.generation.preparation_execution` |
+| Select variants and search parameters | `processor_discover.search.variants`, `processor_discover.search.hdl_search` |
+| Write reports and neutral configs | `processor_discover.reporting.output`, `processor_discover.reporting.neutral_output` |
+| Validate repair proposals and patches | `processor_discover.repair.mcp_actions`, `processor_discover.repair.revalidation` |
+
+These are the current Python import paths. For command-line use, run the
+documented `processor_discover.cli` and `processor_discover.repair_mcp` entry
+points; the feature modules are implementation details. Dated evidence and
+field ledgers retain the paths that were valid when those records were made.

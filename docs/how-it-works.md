@@ -54,3 +54,10 @@ and checks any accepted action.
 
 The [configuration guide](configuration.md) describes the output fields and
 the [evaluation records](evaluations/) show observed coverage by language.
+
+The implementation follows the same flow: `sources/` inspects and orders
+inputs, `generation/` prepares generated RTL, `search/` handles explicit
+variants and parameter search, `runners/` invokes frontends, and `reporting/`
+writes configs and reports. `core/config_generator.py` coordinates those
+steps. Optional assistance lives in `repair/`; ordinary discovery does not
+load an MCP client.
