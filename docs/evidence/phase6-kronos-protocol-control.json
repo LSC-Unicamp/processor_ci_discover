@@ -1,0 +1,5 @@
+{
+  "kind": "diagnostic-patch-protocol-control",
+  "diff_sha256": "c5a85eaef907d351ba5e0dba68640812739d46357cf9261dc2f66d2d772539c1",
+  "diff": "diff --git a/rtl/core/kronos_alu.sv b/rtl/core/kronos_alu.sv\nindex 7f2e469..84edb4f 100644\n--- a/rtl/core/kronos_alu.sv\n+++ b/rtl/core/kronos_alu.sv\n@@ -112,7 +112,7 @@ end\n // BARREL SHIFTER\n always_comb begin\n   // Reverse data to the shifter for SHL operations\n-  data = rev ? {<<{op1}} : op1;\n+  data = rev ? 32'({<<{op1}}) : op1;\n   shift_in = cin & op1[31];\n   shamt = op2[4:0];\n \n@@ -126,7 +126,7 @@ always_comb begin\n   p4 = shamt[4] ? {{16{shift_in}}, p3[31:16]}  : p3;\n \n   // Reverse last to get SHL result\n-  r_shift = rev ? {<<{p4}} : p4;\n+  r_shift = rev ? 32'({<<{p4}}) : p4;\n end\n \n // ============================================================\n"
+}
