@@ -52,6 +52,7 @@ def case(tmp_path):
     (root / "rtl/top.sv").write_text(
         "module top;\nwire x;\nassign x = missing_signal;\nendmodule\n"
     )
+    (root / "rtl/unused.sv").write_text("module unused; endmodule\n")
     _git(root, "init", "-q")
     _git(root, "add", ".")
     _git(
@@ -68,6 +69,7 @@ def case(tmp_path):
 
     source_digests = {
         "rtl/top.sv": hashlib.sha256((root / "rtl/top.sv").read_bytes()).hexdigest(),
+        "rtl/unused.sv": hashlib.sha256((root / "rtl/unused.sv").read_bytes()).hexdigest(),
     }
     report = {
         "report_id": hashlib.sha256(b"failed-parent").hexdigest(),
@@ -264,6 +266,10 @@ def test_real_revalidation_blocks_tieoff_without_review(case):
     assert saved["repair_result"]["outcome"] == "validated"
     assert saved["invocation"]["exit_code"] == 0
     assert saved["usable_config"] is None
+    assert saved["touched_paths"] == ["rtl/top.sv"]
+    assert set(saved["before_sha256"]) == set(saved["after_sha256"]) == {"rtl/top.sv"}
+    assert saved["stable_identity"]["before_tree_digest"] == source_tree_digest(saved["before_sha256"])
+    assert saved["stable_identity"]["after_tree_digest"] == source_tree_digest(saved["after_sha256"])
 
     with pytest.raises(PreflightDecisionError, match="behavior patch blocked: missing reviewer approval"):
         run_preflight(

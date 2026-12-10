@@ -253,16 +253,17 @@ def revalidate_patch(*, report_path: Path, proposal_path: Path, source_root: Pat
         assert applied.workspace is not None
         argv = gate.argv
         effective_inputs = None
-        before, after = applied.before_sha256, applied.after_sha256
+        # The pinned Git revision and patch workspace bind the complete tree.
+        # Publication preflight consumes digests only for changed paths.
+        before = {path: applied.before_sha256[path] for path in applied.touched_paths
+                  if path in applied.before_sha256}
+        after = {path: applied.after_sha256[path] for path in applied.touched_paths
+                 if path in applied.after_sha256}
         if gate.filelist is not None:
             effective_inputs = _filelist_evidence(report, candidate, gate, root, applied)
             if _verilator_version(_filelist_sandbox(version_argv, root, applied.workspace)) != expected_version:
                 raise RevalidationBlocked("parent Verilator version changed")
             argv = _filelist_sandbox(gate.argv, root, applied.workspace)
-            # Publication preflight expects hashes scoped to the diff. The
-            # complete unmodified tree is bound by the parent source manifest.
-            before = {gate.filelist: before[gate.filelist]}
-            after = {gate.filelist: after[gate.filelist]}
 
         records = []
         rc, raw_log = run_verilator(argv, str(applied.workspace), timeout=timeout,
