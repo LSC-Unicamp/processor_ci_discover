@@ -1,0 +1,51 @@
+{
+  "kind": "core-config",
+  "schema_version": "1.1.0",
+  "config_key": "kronos",
+  "name": "kronos",
+  "folder": "kronos",
+  "repository": "https://github.com/SonalPinto/kronos",
+  "source_sets": {
+    "files": [
+      "rtl/core/kronos_types.sv",
+      "rtl/core/kronos_core.sv"
+    ],
+    "include_dirs": [
+      "rtl/core",
+      "riscv-tests/dhrystone",
+      "riscv-tests/qsort",
+      "riscv-tests/median",
+      "src/krz",
+      "riscv-tests/common",
+      "riscv-tests/spmv",
+      "riscv-tests/vvadd",
+      "riscv-tests/multiply",
+      "riscv-tests/rsort"
+    ]
+  },
+  "elaboration": {
+    "top": "kronos_core"
+  },
+  "tool_options": {
+    "simulation": {
+      "flags": {
+        "verilator": [
+          "-Wno-lint",
+          "-Wno-fatal",
+          "-Wno-style",
+          "-Wno-UNOPTFLAT",
+          "-Wno-UNDRIVEN",
+          "-Wno-UNUSED",
+          "-Wno-TIMESCALEMOD",
+          "-Wno-PROTECTED",
+          "-Wno-MODDUP",
+          "-Wno-REDEFMACRO",
+          "-Wno-BLKANDNBLK",
+          "-Wno-SYMRSVDWORD",
+          "-Wno-STMTDLY",
+          "-Wno-SELRANGE"
+        ]
+      }
+    }
+  }
+}

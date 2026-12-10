@@ -1,0 +1,26 @@
+{
+  "kind": "repair-proposal",
+  "schema_version": "1.0.0",
+  "report_id": "094b4e6e95f681c30e4fa454b674f1e8b82f93d50fb386beafc3eda2ceaf6d72",
+  "candidate_id": "c52f274f1209f84c392de8045145148230869c4ffaa698f950a9dc5548002037",
+  "source_revision": "13678d47ccae4f889690ec1e0ba648299c7027d8",
+  "input_digests": {
+    "source_input": "b50e2f9cc56a40edbdff535e4a197f53f2d6e1c0e8e6ad63fe2eb2b48601209f"
+  },
+  "evidence": {
+    "references": [
+      "rtl/core/kronos_alu.sv"
+    ],
+    "unknown": []
+  },
+  "gate": {
+    "stage": "lint"
+  },
+  "action": {
+    "type": "patch",
+    "diff": "diff --git a/rtl/core/kronos_alu.sv b/rtl/core/kronos_alu.sv\n--- a/rtl/core/kronos_alu.sv\n+++ b/rtl/core/kronos_alu.sv\n@@ -112,7 +112,7 @@\n // BARREL SHIFTER\n always_comb begin\n   // Reverse data to the shifter for SHL operations\n-  data = rev ? {<<{op1}} : op1;\n+  data = rev ? 32'({<<{op1}}) : op1;\n   shift_in = cin & op1[31];\n   shamt = op2[4:0];\n \n@@ -126,7 +126,7 @@\n   p4 = shamt[4] ? {{16{shift_in}}, p3[31:16]}  : p3;\n \n   // Reverse last to get SHL result\n-  r_shift = rev ? {<<{p4}} : p4;\n+  r_shift = rev ? 32'({<<{p4}}) : p4;\n end\n \n // ============================================================\n",
+    "allowed_paths": [
+      "rtl/core/kronos_alu.sv"
+    ]
+  }
+}

@@ -1,5 +1,7 @@
 # Kronos MCP patch checkpoint (2026-12-09)
 
+Follow-up: the replay digest mismatch was fixed and Qwen4 subsequently produced a valid patch proposal that passed trusted replay. See [the Qwen4 replay](phase6-kronos-qwen4-patch-replay-20261209.md). The observations below describe the earlier host-authored protocol control.
+
 ## Boundary
 
 Discover revision `af3089b3f5ad0aa5161b1d6a47a195a103daeb30`; Kronos upstream revision `13678d47ccae4f889690ec1e0ba648299c7027d8`; Verilator 5.054. Source is the clean, pinned Kronos checkout under `/home/gabcro/orca/evaluations/discover-mcp-qwen4-20261209/kronos-patch/source`. The RV-Bench reference is `config/cores/kronos.json`, with `kronos_core` as top and its own independently authored patch. RV-Bench data was consulted only after the MCP run and did not supply the agent's clues or the diagnostic diff.
