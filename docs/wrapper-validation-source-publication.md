@@ -1,5 +1,11 @@
 # Ibex Wrapper compilation source publication
 
+The [CFG-02 closure decision](/home/gabcro/Code/Processor_CI/processor_ci_configuration_contracts/docs/cfg02-discover-wrapper-closure-2026-12-14.md)
+qualifies the exact reviewed Discover and Wrapper consumer profiles. Inspector,
+NTV and Perf migration is deferred. This publication remains scoped to the
+pinned Ibex `wrapper_validation` stage; it does not approve the separate
+all-consumer publisher route.
+
 Discover's `processor_discover.reporting.wrapper_source_publication` publishes
 the selected Ibex `wrapper_validation` stage to
 `published/core-config/wrapper/v1/ibex.json`. The earlier
