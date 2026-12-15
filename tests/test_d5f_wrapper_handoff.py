@@ -75,3 +75,33 @@ def test_ambiguity_requires_explicit_structured_split_evidence():
     report["provenance_records"] = report["provenance_records"][:1]
     report["provenance"] = {"note": "split instruction and data ports"}
     assert build_handoff_reference(report).to_dict()["ambiguity"] is None
+
+
+def test_request_path_hint_requires_complete_source_pinned_groups():
+    report = _report()
+    ports = []
+    for prefix in ("instr_", "data_"):
+        for suffix, direction in (("req_o", "output"), ("addr_o", "output"),
+                                  ("rdata_i", "input"), ("gnt_i", "input")):
+            ports.append({"name": prefix + suffix, "direction": direction,
+                          "status": "observed", "ambiguous": False,
+                          "width_or_type_text": "[31:0]"})
+    report["interface_clues"] = {
+        "status": "observed", "candidate_id": "candidate-1", "top_module": "Cpu",
+        "top_file": "rtl/cpu.sv", "source_revision": "abc123",
+        "top_file_sha256": "a" * 64, "ports": ports,
+    }
+    hint = build_handoff_reference(report).to_dict()["request_path_candidate"]
+    assert hint["status"] == "source_candidate"
+    assert hint["request_path_count"] == 2
+    assert hint["second_request_path"] is True
+    assert hint["roles"]["data"] == ["data_req_o", "data_addr_o", "data_rdata_i", "data_gnt_i"]
+    report["interface_clues"]["ports"] = [
+        {**port, "direction": "out" if port["direction"] == "output" else "in"}
+        for port in ports]
+    assert build_handoff_reference(report).to_dict()["request_path_candidate"]["request_path_count"] == 2
+    report["interface_clues"]["ports"] = ports[:-1]
+    assert build_handoff_reference(report).to_dict()["request_path_candidate"]["status"] == "unknown"
+    report["interface_clues"]["ports"] = ports
+    report["interface_clues"]["top_file_sha256"] = "bad"
+    assert build_handoff_reference(report).to_dict()["request_path_candidate"]["second_request_path"] is None

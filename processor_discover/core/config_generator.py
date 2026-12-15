@@ -541,7 +541,9 @@ def _attach_interface_clues(report: "DiscoveryReport", context: "RunContext") ->
         target = (root / source).resolve()
         if not target.is_relative_to(root) or not target.is_file():
             raise ValueError("selected source is unavailable")
-        content = target.read_text(encoding="utf-8")
+        source_bytes = target.read_bytes()
+        content = source_bytes.decode("utf-8")
+        clue["top_file_sha256"] = hashlib.sha256(source_bytes).hexdigest()
         if source.suffix.lower() in {".v", ".sv"}:
             from processor_discover.sources.sv_ports import extract_port_clues
             result = extract_port_clues(source.as_posix(), content, revision)

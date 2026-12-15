@@ -140,6 +140,7 @@
         "top_module": {"type": ["string", "null"]},
         "top_file": {"type": ["string", "null"]},
         "source_revision": {"type": "string"},
+        "top_file_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
         "reason": {"type": "string"},
         "diagnostics": {"type": "array", "items": {"type": "string"}},
         "ports": {"type": "array", "items": {

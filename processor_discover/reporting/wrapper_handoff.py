@@ -9,12 +9,79 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
 
 HANDOFF_VERSION = "1.0"
+
+
+def _request_path_candidate(report: Mapping[str, Any], selected: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Extract a source-pinned hint; Wrapper must still observe and bind the top."""
+    unknown = {"status": "unknown", "request_path_count": None,
+               "second_request_path": None}
+    clue = report.get("interface_clues")
+    if (not isinstance(selected, Mapping) or not isinstance(clue, Mapping)
+            or clue.get("status") != "observed"
+            or clue.get("candidate_id") != selected.get("candidate_id")
+            or clue.get("top_module") != selected.get("top_module")
+            or clue.get("top_file") != selected.get("top_file")
+            or selected.get("top_file") not in selected.get("files", ())
+            or clue.get("source_revision") != report.get("source_revision")
+            or not isinstance(clue.get("top_file_sha256"), str)
+            or re.fullmatch(r"[0-9a-f]{64}", clue["top_file_sha256"]) is None
+            or not isinstance(clue.get("ports"), list)):
+        return unknown
+    ports = clue["ports"]
+    if any(not isinstance(port, Mapping) or not isinstance(port.get("name"), str)
+           for port in ports):
+        return unknown
+    names = [port["name"].casefold() for port in ports]
+    if len(names) != len(set(names)):
+        return unknown
+    by_name = {port["name"].casefold(): port for port in ports}
+
+    def direction_of(port: Mapping[str, Any]) -> str | None:
+        value = port.get("direction")
+        return {"in": "input", "out": "output"}.get(value, value) if isinstance(value, str) else None
+
+    def group(prefix: str) -> list[str] | None:
+        required = {"req_o": "output", "addr_o": "output", "rdata_i": "input"}
+        matches = []
+        for suffix, direction in required.items():
+            name = prefix + suffix
+            port = by_name.get(name)
+            if (port is None or direction_of(port) != direction
+                    or port.get("status") != "observed" or port.get("ambiguous") is not False
+                    or not isinstance(port.get("width_or_type_text"), str)
+                    or not port["width_or_type_text"]):
+                return None
+            matches.append(port["name"])
+        response = next((by_name[prefix + suffix] for suffix in
+                         ("gnt_i", "ready_i", "ack_i", "rvalid_i")
+                         if prefix + suffix in by_name
+                         and direction_of(by_name[prefix + suffix]) == "input"
+                         and by_name[prefix + suffix].get("status") == "observed"
+                         and by_name[prefix + suffix].get("ambiguous") is False
+                         and isinstance(by_name[prefix + suffix].get("width_or_type_text"), str)
+                         and by_name[prefix + suffix]["width_or_type_text"]), None)
+        if response is None:
+            return None
+        return matches + [response["name"]]
+
+    instruction = next((found for prefix in ("instr_", "instruction_", "ibus_", "i_bus_")
+                        if (found := group(prefix)) is not None), None)
+    data = next((found for prefix in ("data_", "dbus_", "d_bus_")
+                 if (found := group(prefix)) is not None), None)
+    if instruction is None or data is None:
+        return unknown
+    return {"status": "source_candidate", "request_path_count": 2,
+            "second_request_path": True,
+            "roles": {"instruction": instruction, "data": data},
+            "top_file_sha256": clue["top_file_sha256"],
+            "candidate_id": selected["candidate_id"]}
 
 
 def _state(document: Mapping[str, Any], field: str) -> dict[str, Any]:
@@ -121,6 +188,7 @@ def build_handoff_reference(report: Mapping[str, Any]) -> HandoffReference:
         # A null connection candidate is carried only when explicitly present.
         "connection_candidates": _state(report, "connection_candidates"),
         "ambiguity": ambiguity,
+        "request_path_candidate": _request_path_candidate(report, selected if selected_ok else None),
     }
     if isinstance(report.get("interface_clues"), Mapping):
         clue_digest = hashlib.sha256(

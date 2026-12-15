@@ -1,6 +1,7 @@
 """Selected-top interface evidence and read-only Wrapper handoff."""
 
 import importlib.util
+import hashlib
 import json
 from pathlib import Path
 
@@ -45,6 +46,7 @@ def _save(tmp_path, file_name, content):
 def test_selected_top_clue_and_read_only_reference(tmp_path, file_name, content, port, detail):
     path, core, saved = _save(tmp_path, file_name, content)
     item = next(p for p in saved["interface_clues"]["ports"] if p["name"] == port)
+    assert saved["interface_clues"]["top_file_sha256"] == hashlib.sha256(content.encode()).hexdigest()
     assert item["direction"] in {"input", "in"}
     assert item["width_or_type_text"] == detail
     assert item["source_location"].startswith(file_name + ":")
