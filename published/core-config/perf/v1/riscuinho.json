@@ -1,0 +1,62 @@
+{
+  "kind": "core-config",
+  "schema_version": "1.1.0",
+  "config_key": "RISCuinho",
+  "name": "RISCuinho",
+  "folder": "RISCuinho",
+  "repository": "https://github.com/RISCuinho/core",
+  "source_revision": "02ec99a8aae9d645face41c4d4e27f8529bf6f80",
+  "preparation": {
+    "reviewed_patches": [
+      {
+        "path": "overlay/_repos/RISCuinho/patches/RISCuinho.patch",
+        "sha256": "9367176813345ebb526e619dbdf2d828898bd995133bf41242cce1e957b820b7"
+      }
+    ]
+  },
+  "source_sets": {
+    "files": [
+      "src/BranchControlUnit.v",
+      "src/DataBusControl.v",
+      "src/InstructionDecoderCSO.v",
+      "src/InstructionDecoderRV32I.v",
+      "src/IntegerBasicALU.v",
+      "src/IVerilogInstructionTable.v",
+      "src/ProgramCountControlUnit.v",
+      "src/ProgramMemory.v",
+      "src/RegisterBank.v",
+      "src/RISCuin.v"
+    ],
+    "include_dirs": [
+      "src"
+    ],
+    "stages": {
+      "asic": {
+        "include": [],
+        "exclude": [
+          "src/InstructionDecoderCSO.v",
+          "src/IVerilogInstructionTable.v"
+        ]
+      },
+      "fpga_metrics": {
+        "include": [],
+        "exclude": [
+          "src/DataBusControl.v",
+          "src/InstructionDecoderCSO.v",
+          "src/IVerilogInstructionTable.v",
+          "src/ProgramMemory.v"
+        ]
+      }
+    }
+  },
+  "elaboration": {
+    "top": "RISCuin"
+  },
+  "tool_options": {
+    "fpga_metrics": {
+      "defines": [
+        "SIMULATION"
+      ]
+    }
+  }
+}
