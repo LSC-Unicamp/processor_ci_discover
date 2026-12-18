@@ -45,8 +45,8 @@ These are source-only checks; no ASIC/FPGA synthesis, timing, board, metric,
 ROM behavior, or RTL correctness job ran here.
 
 This candidate stays outside `published/`. The preparation-aware
-`materialize_patch_config` in the isolated Discover implementation worktree
-accepted this exact config against a clean upstream checkout: all patch and
+`materialize_patch_config` at Discover commit
+`2db49bea3b7ebc8a646339126d5b33352aeb4872` accepted this exact config against a clean upstream checkout: all patch and
 selected-source hashes matched and the three stage selections retained their
 checked order. The admission implementation itself and this candidate still
 need independent review before publication. The original ASIC
