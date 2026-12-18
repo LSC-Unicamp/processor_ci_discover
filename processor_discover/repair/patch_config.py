@@ -13,6 +13,7 @@ import shutil
 import argparse
 import subprocess
 import sys
+import re
 from contextlib import redirect_stdout
 from pathlib import Path
 
@@ -57,6 +58,74 @@ def _apply(root: Path, scratch: Path, revision: str, diff: str, paths: list[str]
     if applied.blocked_reason or applied.workspace is None:
         raise ValueError(applied.blocked_reason or "patch workspace unavailable")
     return applied
+
+
+def _materialize_reviewed_external(config: dict, record: dict,
+                                   source_root: Path, scratch_root: Path) -> Path:
+    """Apply an independently approved upstream patch with exact source pins."""
+    if (set(record) != {"kind", "review_status", "base_revision", "diff",
+                        "diff_sha256", "allowed_paths", "touched_paths",
+                        "before_sha256", "after_sha256", "selected_source_sha256",
+                        "consumed_headers", "source_budget"}
+            or record["review_status"] != "approved"
+            or record["base_revision"] != config.get("source_revision")
+            or not isinstance(record["diff"], str)
+            or hashlib.sha256(record["diff"].encode("utf-8")).hexdigest() != record["diff_sha256"]):
+        raise ValueError("invalid reviewed external patch record")
+    allowed, touched = record["allowed_paths"], record["touched_paths"]
+    before, after = record["before_sha256"], record["after_sha256"]
+    selected, headers = record["selected_source_sha256"], record["consumed_headers"]
+    budget = record["source_budget"]
+    if (not isinstance(allowed, list) or not allowed
+            or any(not isinstance(p, str) for p in allowed)
+            or len(allowed) != len(set(allowed))
+            or not isinstance(touched, list) or not touched
+            or any(not isinstance(p, str) for p in touched)
+            or len(touched) != len(set(touched)) or set(allowed) != set(touched)
+            or not isinstance(before, dict) or not isinstance(after, dict)
+            or not set(before).issubset(touched) or set(after) != set(touched)
+            or not isinstance(selected, dict) or not selected
+            or not isinstance(headers, list)
+            or any(not isinstance(p, str) for p in headers)
+            or len(headers) != len(set(headers))
+            or not isinstance(budget, dict) or set(budget) != {"max_bytes", "max_files"}
+            or type(budget["max_bytes"]) is not int or not 0 < budget["max_bytes"] <= 256 * 1024 * 1024
+            or type(budget["max_files"]) is not int or not 0 < budget["max_files"] <= 10000
+            or any(not isinstance(path, str) or not isinstance(digest, str)
+                   or re.fullmatch(r"[0-9a-f]{64}", digest) is None
+                   for pins in (before, after, selected) for path, digest in pins.items())):
+        raise ValueError("invalid reviewed external patch pins")
+    applied = apply_pinned_patch(
+        Path(source_root), "git:" + record["base_revision"], record["diff"],
+        set(allowed), Path(scratch_root), max_patch_bytes=262144,
+        max_source_bytes=budget["max_bytes"], max_source_files=budget["max_files"],
+        max_changed_files=32,
+    )
+    if applied.blocked_reason or applied.workspace is None:
+        raise ValueError(applied.blocked_reason or "reviewed patch workspace unavailable")
+    try:
+        if (list(applied.touched_paths) != touched
+                or {p: applied.before_sha256[p] for p in touched if p in applied.before_sha256} != before
+                or {p: applied.after_sha256[p] for p in touched if p in applied.after_sha256} != after):
+            raise ValueError("reviewed external patch bytes differ")
+        expected = set(headers)
+        for stage in ("simulation", "asic", "fpga_metrics", "fpga_hardware"):
+            expected.update(resolve_core_sources(config, stage=stage,
+                                                 source_root=applied.workspace)["rtl_files"])
+        if set(selected) != expected:
+            raise ValueError("reviewed selected source closure differs")
+        for path, digest in selected.items():
+            candidate = applied.workspace / path
+            if (not isinstance(path, str) or not path or Path(path).is_absolute()
+                    or ".." in Path(path).parts or candidate.is_symlink()
+                    or not candidate.resolve().is_relative_to(applied.workspace)
+                    or not candidate.is_file()
+                    or hashlib.sha256(candidate.read_bytes()).hexdigest() != digest):
+                raise ValueError("reviewed selected source byte pin differs")
+        return applied.workspace
+    except Exception:
+        shutil.rmtree(applied.workspace)
+        raise
 
 
 def build_patch_config(parent: dict, proposal_doc: dict, replay: dict,
@@ -132,6 +201,8 @@ def materialize_patch_config(config: dict, source_root: Path, scratch_root: Path
     if not isinstance(records, list) or len(records) != 1:
         raise ValueError("expected one embedded patch")
     record = records[0]
+    if isinstance(record, dict) and record.get("kind") == "reviewed_external_patch":
+        return _materialize_reviewed_external(config, record, source_root, scratch_root)
     if (record.get("kind") != "validated_patch_candidate"
             or record.get("base_revision") != config.get("source_revision")
             or record.get("review_status") not in ("pending", "approved")

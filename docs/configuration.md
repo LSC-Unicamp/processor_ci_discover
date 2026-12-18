@@ -33,6 +33,19 @@ for the complete effective inputs. Kronos's `preparation.reviewed_patches`
 record allows the normal CLI to reconstruct the validated patch from a pinned
 pristine checkout with `--core-config` and `--scratch-root`.
 
+An independently reviewed upstream patch can use the separate
+`reviewed_external_patch` record. It embeds the exact UTF-8 diff and its
+SHA-256, the upstream `base_revision`, `review_status: approved`, matching
+`allowed_paths` and ordered `touched_paths`, byte hashes before and after each
+touched file, and an exact `selected_source_sha256` map for every resolved
+simulation/ASIC/FPGA RTL path plus the named `consumed_headers`. Its
+`source_budget` sets bounded copy limits (at most 256 MiB and 10,000 files).
+`materialize_patch_config` accepts this record only against a pristine
+checkout at the pinned revision, applies it in disposable scratch and rechecks
+all listed bytes and selected paths. This preparation record does not itself
+claim lint, synthesis, behavior or neutral-stage publication. The existing
+`validated_patch_candidate` and legacy path/SHA records keep their meanings.
+
 | Field | Meaning |
 | --- | --- |
 | `config_key`, `name`, `folder`, `repository` | Core identity and repository location. |
