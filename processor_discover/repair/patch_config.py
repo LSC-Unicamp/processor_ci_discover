@@ -110,8 +110,10 @@ def _materialize_reviewed_external(config: dict, record: dict,
             raise ValueError("reviewed external patch bytes differ")
         expected = set(headers)
         for stage in ("simulation", "asic", "fpga_metrics", "fpga_hardware"):
-            expected.update(resolve_core_sources(config, stage=stage,
-                                                 source_root=applied.workspace)["rtl_files"])
+            sources = resolve_core_sources(config, stage=stage,
+                                           source_root=applied.workspace)
+            expected.update(sources["rtl_files"])
+            expected.update(sources.get("source_files") or [])
         if set(selected) != expected:
             raise ValueError("reviewed selected source closure differs")
         for path, digest in selected.items():
