@@ -1,0 +1,145 @@
+{
+  "kind": "core-config",
+  "schema_version": "1.1.0",
+  "config_key": "e603_hbird",
+  "name": "e603_hbird",
+  "folder": "e603_hbird",
+  "repository": "https://github.com/Nuclei-Software/e603_hbird",
+  "source_revision": "b246aaa5343b195c0e73ab0776871a3a60b29e0d",
+  "preparation": {
+    "reviewed_patches": [
+      {
+        "kind": "reviewed_external_patch",
+        "review_status": "approved",
+        "base_revision": "b246aaa5343b195c0e73ab0776871a3a60b29e0d",
+        "diff": "diff --git a/design/core/e603_core_wrapper.v b/design/core/e603_core_wrapper.v\nindex f0cd835..7828166 100644\n--- a/design/core/e603_core_wrapper.v\n+++ b/design/core/e603_core_wrapper.v\n@@ -16548,7 +16548,7 @@ c8y6ogp5rkegy8y9dxc95e8j0dye_45:\n //                     (ifu_req_valid !== 1'bx)\n                   )\n //                  )\n-  else $fatal (\"\\clboo_45 y374ov_45: bmems_45, b0j3t7lv3_45 x8_45 icczl_45 for leer5yp21x7bwgkvy_45 !!! pa32vk_45 npdh2mrt573_45 yemw6ww6_45 pe8b3agn26t_45. \\clboo_45\");\n+  else $fatal (\"clboo_45 y374ov_45: bmems_45, b0j3t7lv3_45 x8_45 icczl_45 for leer5yp21x7bwgkvy_45 !!! pa32vk_45 npdh2mrt573_45 yemw6ww6_45 pe8b3agn26t_45. clboo_45\");\n //  else $fatal (\"\\n Error: Oops, detected X value for ifu_req_valid !!! This should never happen. \\n\");\n //synopsys translate_on\n `endif\n@@ -64439,7 +64439,7 @@ k_rp1alu0xfuahtp0lz75839_942:\n //                         }))\n                   )\n //                  )\n-  else $fatal (\"\\clboo_942 y374ov_942: bmems_942, b0j3t7lv3_942 nzsz_942-onehot0 icczl_942 for hmi7a6dmjtq1_942 bp1t8t5f27s_942 rgzpp6p6_942!!! pa32vk_942 npdh2mrt573_942 yemw6ww6_942 pe8b3agn26t_942. \\clboo_942\");\n+  else $fatal (\"clboo_942 y374ov_942: bmems_942, b0j3t7lv3_942 nzsz_942-onehot0 icczl_942 for hmi7a6dmjtq1_942 bp1t8t5f27s_942 rgzpp6p6_942!!! pa32vk_942 npdh2mrt573_942 yemw6ww6_942 pe8b3agn26t_942. clboo_942\");\n //  else $fatal (\"\\n Error: Oops, detected non-onehot0 value for core_wfi control signal!!! This should never happen. \\n\");\n //synopsys translate_on\n `endif\n@@ -65781,7 +65781,7 @@ wsnd8abcdexu0v25ch2s17m1yp_938:\n //                     ($onehot0({jlmnxti_flush_req,excpirq_flush_req}))\n                   )\n //                  )\n-  else $fatal (\"\\clboo_938 y374ov_938: bmems_938, b0j3t7lv3_938 nzsz_938-onehot0 icczl_938 for t0203xbo6_938 dbb_938!!! pa32vk_938 npdh2mrt573_938 yemw6ww6_938 pe8b3agn26t_938. \\clboo_938\");\n+  else $fatal (\"clboo_938 y374ov_938: bmems_938, b0j3t7lv3_938 nzsz_938-onehot0 icczl_938 for t0203xbo6_938 dbb_938!!! pa32vk_938 npdh2mrt573_938 yemw6ww6_938 pe8b3agn26t_938. clboo_938\");\n //  else $fatal (\"\\n Error: Oops, detected non-onehot0 value for flush req!!! This should never happen. \\n\");\n //synopsys translate_on\n `endif\n@@ -118818,7 +118818,7 @@ endgenerate\n //                         (~lsmq_rsp_mismatch)\n                   )\n //                  )\n-  else $fatal (\"\\clboo_1566 y374ov_1566: bmems_1566, b0j3t7lv3_1566 kpdl1c_1566 ex1bxlos2j63uqkd8rrga_1566 !!! pa32vk_1566 npdh2mrt573_1566 yemw6ww6_1566 pe8b3agn26t_1566. \\clboo_1566\");\n+  else $fatal (\"clboo_1566 y374ov_1566: bmems_1566, b0j3t7lv3_1566 kpdl1c_1566 ex1bxlos2j63uqkd8rrga_1566 !!! pa32vk_1566 npdh2mrt573_1566 yemw6ww6_1566 pe8b3agn26t_1566. clboo_1566\");\n //  else $fatal (\"\\n Error: Oops, detected the lsmq_rsp_mismatch !!! This should never happen. \\n\");\n //synopsys translate_on\n `endif\n@@ -124299,7 +124299,7 @@ endgenerate\n //                         (~queue_push_under_full)\n                   )\n //                  )\n-  else $fatal (\"\\clboo_1332 y374ov_1332: bmems_1332, b0j3t7lv3_1332 kpdl1c_1332 kdwho14xk_1332 zz7ugptjwrl0xz_1332 cp5y3_1332 kpdl1c_1332 vrlcymrj_1332 o_psqqm_1332 c85n_1332 !!! pa32vk_1332 npdh2mrt573_1332 yemw6ww6_1332 pe8b3agn26t_1332. \\clboo_1332\");\n+  else $fatal (\"clboo_1332 y374ov_1332: bmems_1332, b0j3t7lv3_1332 kpdl1c_1332 kdwho14xk_1332 zz7ugptjwrl0xz_1332 cp5y3_1332 kpdl1c_1332 vrlcymrj_1332 o_psqqm_1332 c85n_1332 !!! pa32vk_1332 npdh2mrt573_1332 yemw6ww6_1332 pe8b3agn26t_1332. clboo_1332\");\n //  else $fatal (\"\\n Error: Oops, detected the push operation when the queue is full !!! This should never happen. \\n\");\n //synopsys translate_on\n `endif\n",
+        "diff_sha256": "003f1de5d239cab9a46affcb7ac8bf2d480f4e965171c55d243acba0524714e0",
+        "allowed_paths": [
+          "design/core/e603_core_wrapper.v"
+        ],
+        "touched_paths": [
+          "design/core/e603_core_wrapper.v"
+        ],
+        "before_sha256": {
+          "design/core/e603_core_wrapper.v": "502878b0ce50ef96159c04590d370572e746b0be18a56d97bab00cb6c1c4bddc"
+        },
+        "after_sha256": {
+          "design/core/e603_core_wrapper.v": "69a5ccc3034b07d6124bb6988dad7ddd8209e43a8dd97c112972e0610b96cf9e"
+        },
+        "selected_source_sha256": {
+          "design/core/e603_core_rams.v": "f9d784f21dedd00afad3b77ac087d4b618cae9b280c6e5b50dfc13cd907361f8",
+          "design/core/e603_core_wrapper.v": "69a5ccc3034b07d6124bb6988dad7ddd8209e43a8dd97c112972e0610b96cf9e",
+          "design/core/global.v": "39dc2658d350ab8293953b819346339cac640f377b4bfa3bec30ed5b9828d2f9",
+          "design/soc/e603_soc_misc.v": "4b76c0d48cc24add539fa6e296d1b978106e6c15bb453eba530935b6c2a022bb",
+          "design/tech/e603_gnrl_tech_clkgate.v": "c9f7d68cb5b4b0324983afc1db00b032d0c01338e7ab4ed897f4bca299a8af2b",
+          "design/tech/e603_gnrl_tech_ram.v": "caa317be9119fed54560aca485ffbbc7c57e09cda4ac07507aa136050b82eb29",
+          "design/tech/e603_gnrl_tech_sync.v": "ede499c7dbac699f08a5407e29d11977407d59d2c80097afc0f3162c2c2f34e1",
+          "design/tech/e603_hand_mux_bit.v": "e6a49b1897b37cd46da5e0bffd51a0f863d04adf38bcc1b7bafe94c03fc3cb48"
+        },
+        "consumed_headers": [
+          "design/core/global.v"
+        ],
+        "source_budget": {
+          "max_bytes": 134217728,
+          "max_files": 2000
+        }
+      }
+    ]
+  },
+  "source_sets": {
+    "files": [
+      "design/core/e603_core_rams.v",
+      "design/soc/e603_soc_misc.v",
+      "design/tech/e603_hand_mux_bit.v",
+      "design/core/e603_core_wrapper.v"
+    ],
+    "include_dirs": [
+      "design/core",
+      "design/soc",
+      "design/tech"
+    ],
+    "stages": {
+      "asic": {
+        "include": [
+          "design/tech/e603_gnrl_tech_ram.v",
+          "design/tech/e603_gnrl_tech_sync.v",
+          "design/tech/e603_gnrl_tech_clkgate.v"
+        ],
+        "exclude": [],
+        "ordered_override": {
+          "files": [
+            "design/tech/e603_hand_mux_bit.v",
+            "design/tech/e603_gnrl_tech_ram.v",
+            "design/tech/e603_gnrl_tech_sync.v",
+            "design/tech/e603_gnrl_tech_clkgate.v",
+            "design/core/e603_core_wrapper.v",
+            "design/core/e603_core_rams.v",
+            "design/soc/e603_soc_misc.v"
+          ],
+          "reason": "Match the pinned selected stage source order after applying only membership changes",
+          "evidence_ref": "docs/perf-e603-neutral-source-candidate.md",
+          "review_target": "e603_hbird fixed-top Perf ASIC and FPGA source selection"
+        }
+      },
+      "fpga_metrics": {
+        "include": [
+          "design/tech/e603_gnrl_tech_sync.v",
+          "design/tech/e603_gnrl_tech_clkgate.v"
+        ],
+        "exclude": [],
+        "ordered_override": {
+          "files": [
+            "design/tech/e603_hand_mux_bit.v",
+            "design/tech/e603_gnrl_tech_sync.v",
+            "design/tech/e603_gnrl_tech_clkgate.v",
+            "design/core/e603_core_wrapper.v",
+            "design/core/e603_core_rams.v",
+            "design/soc/e603_soc_misc.v"
+          ],
+          "reason": "Match the pinned selected stage source order after applying only membership changes",
+          "evidence_ref": "docs/perf-e603-neutral-source-candidate.md",
+          "review_target": "e603_hbird fixed-top Perf ASIC and FPGA source selection"
+        }
+      }
+    }
+  },
+  "elaboration": {
+    "top": "e603_core_rams"
+  },
+  "tool_options": {
+    "simulation": {
+      "defines": [
+        "EN_EXCEPT",
+        "EN_RVZICSR"
+      ],
+      "flags": {
+        "verilator": [
+          "-Wno-lint",
+          "-Wno-fatal",
+          "-Wno-style",
+          "-Wno-UNOPTFLAT",
+          "-Wno-UNDRIVEN",
+          "-Wno-UNUSED",
+          "-Wno-TIMESCALEMOD",
+          "-Wno-PROTECTED",
+          "-Wno-MODDUP",
+          "-Wno-REDEFMACRO",
+          "-Wno-BLKANDNBLK",
+          "-Wno-SYMRSVDWORD",
+          "-Wno-STMTDLY",
+          "-Wno-SELRANGE"
+        ]
+      }
+    },
+    "asic": {
+      "defines": [
+        "SYNTHESIS"
+      ]
+    },
+    "fpga_metrics": {
+      "defines": [
+        "FPGA_SOURCE"
+      ]
+    }
+  }
+}
