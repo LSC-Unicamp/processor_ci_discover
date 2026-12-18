@@ -102,7 +102,12 @@
     "simulation": {
       "defines": [
         "PROCESSOR_CI"
-      ]
+      ],
+      "flags": {
+        "verilator": [
+          "-Wno-fatal"
+        ]
+      }
     },
     "fpga_metrics": {
       "defines": [

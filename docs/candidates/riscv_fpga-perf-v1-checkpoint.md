@@ -1,10 +1,10 @@
 # riscv_fpga Perf v1 candidate: prepared-source handoff
 
-This is an **unpublished** neutral config candidate at
+This neutral config candidate was prepared at
 [riscv_fpga-perf-v1.json](riscv_fpga-perf-v1.json). Its config SHA-256 is
-`021cc5713a2193014e670b3e182c22fd0fac014bda7306fd2fba08a7dc029e8b`;
+`02e71d4b2c460b7208ae87ef3f0eba963819ef39648b41881a91225ba04df98d`;
 its shared-contract core digest is
-`d069185ea7a424b5a132f480723db139b1f5b69c6b41779d861699b5152aa899`.
+`ca8421b248eb5666cbb9473dff26c39cfaf36bce1f3ca916ee3d761b8c49fe15`.
 The source revision is upstream
 `def2d90ed133fc0c052478dcbe6663295cdf8c21`, with one embedded reviewed
 RV-Bench patch. Its exact diff SHA-256 is
@@ -23,7 +23,9 @@ The explicit simulation base is `src/ciscv.v`, `src/eeprom.v`,
 [one-file lint dependency check](../../../processor_ci_perf/docs/phase0/riscv-fpga-simulation-base-lint-checkpoint.md)
 showed that Verilator opened all three through `-Isrc` even when the authored
 `sim_files` listed only `ciscv.v`. The candidate pins all three explicitly
-and sets `PROCESSOR_CI` for simulation and FPGA metrics. FPGA metrics has an
+and sets `PROCESSOR_CI` for simulation and FPGA metrics. Simulation also
+selects Verilator `-Wno-fatal`, preserving the measured lint warning policy.
+FPGA metrics has an
 empty core source patch. ASIC, with no `PROCESSOR_CI` define, adds
 `src/spi.v`, `src/peripherals.v`, `src/rom.v`, `src/ram.v`,
 `src/memory_bus.v`, and `src/uart.v`; an evidence-referenced
@@ -44,12 +46,14 @@ with `include_dirs=["src"]`, top `riscv`, and defines `PROCESSOR_CI`,
 These are source-only checks; no ASIC/FPGA synthesis, timing, board, metric,
 ROM behavior, or RTL correctness job ran here.
 
-This candidate stays outside `published/`. The preparation-aware
+The candidate copy remains here for review. The preparation-aware
 `materialize_patch_config` at Discover commit
-`2db49bea3b7ebc8a646339126d5b33352aeb4872` accepted this exact config against a clean upstream checkout: all patch and
-selected-source hashes matched and the three stage selections retained their
-checked order. The admission implementation itself and this candidate still
-need independent review before publication. The original ASIC
-Slang attempt stopped on an RTL diagnostic, and a later mapped run used an
-unpublished private source correction; neither changes this candidate's
-source membership or licenses publishing it now.
+`f79868b9e1978dfab5be6d4bb5cd47df6ecadf69` accepted this exact config
+against a clean upstream checkout: all patch and selected-source hashes
+matched and the three stage selections retained their checked order. The
+independent source-list review accepted the selected scope; the identical
+bytes are published separately, with their limits in the
+[publication receipt](../evidence/perf-riscv-fpga-source-publication.md).
+The original ASIC Slang attempt stopped on an RTL diagnostic, and a later
+mapped run used an unpublished private source correction. Neither result
+qualifies operational ASIC synthesis for the published source selection.
