@@ -1,0 +1,165 @@
+{
+  "kind": "discover-perf-neorv32-fpga-source-stage-receipt",
+  "schema_version": "1.0.0",
+  "status": "accepted_source_stage_only",
+  "stage": "fpga_metrics",
+  "published_config_path": "published/core-config/perf/v1/neorv32.json",
+  "published_config_sha256": "9c94af894d38db97b54ca880addd4b4b2d638c81ab7f72b6926887b123a11d6c",
+  "candidate_sha256": "9c94af894d38db97b54ca880addd4b4b2d638c81ab7f72b6926887b123a11d6c",
+  "candidate_manifest_sha256": "91e0f5302e0666d41bf86800342d46b8a92274c5a6d03245a26ae152915ab007",
+  "independent_review_sha256": "cc7c2a1b742a2c066a783bc0a95e69030fde5ea2546be4875b18d1a4bbed3a93",
+  "flat_config_sha256": "9077b2f91b1e5d154ed38bf36a9b173d4c19cc15c3b3a9529a7e9d720705efba",
+  "source_revision": "352535060d629fe2d268020e85b7959b83774581",
+  "top": "neorv32_cpu",
+  "vhdl_standard": "08",
+  "ordered_sources": [
+    {
+      "path": "rtl/core/neorv32_package.vhd",
+      "sha256": "16440c28c8d9f2757416d5d6ac78b60b752241a551c90a64cb9fa8629b310b8c",
+      "size": 68159,
+      "library": "neorv32"
+    },
+    {
+      "path": "rtl/core/neorv32_prim.vhd",
+      "sha256": "fa0ef9e858b9d5a425a697f9f828ba094b1633076d704a3e484e407495b5cd10",
+      "size": 16236,
+      "library": "neorv32"
+    },
+    {
+      "path": "rtl/core/neorv32_cpu_decompressor.vhd",
+      "sha256": "cd644853bda68a589f1ae22400bc7385800fb0252be15fa5117bc5d2eb4dfdca",
+      "size": 24781,
+      "library": "neorv32"
+    },
+    {
+      "path": "rtl/core/neorv32_cpu_frontend.vhd",
+      "sha256": "3756b69899f0f0c78a8dbbcc9b7d207b83f5cbdf7991874af043423e09ae6af1",
+      "size": 16621,
+      "library": "neorv32"
+    },
+    {
+      "path": "rtl/core/neorv32_cpu_control.vhd",
+      "sha256": "69c17fe9df38ca7a3734634ee751cca9845dab769cc0d214eb5addfc21e88b03",
+      "size": 71423,
+      "library": "neorv32"
+    },
+    {
+      "path": "rtl/core/neorv32_cpu_hwtrig.vhd",
+      "sha256": "8c06b9caadfe0049d884fdfb425c8523dfd67e2babd19de534bdd22e337f7ada",
+      "size": 9902,
+      "library": "neorv32"
+    },
+    {
+      "path": "rtl/core/neorv32_cpu_counters.vhd",
+      "sha256": "007be17435f40e1e881e4e0e6400c1e08fb825e37eb10e9e6c2358a0c8b760e8",
+      "size": 11906,
+      "library": "neorv32"
+    },
+    {
+      "path": "rtl/core/neorv32_cpu_regfile.vhd",
+      "sha256": "8436d9fad7e823b5d9f187fb18fd65dbfd5361fb9d426c019b179053764fdce0",
+      "size": 8387,
+      "library": "neorv32"
+    },
+    {
+      "path": "rtl/core/neorv32_cpu_alu_shifter.vhd",
+      "sha256": "b803e98c6a30276d8c970ed95cecaf635152cc635159d540a4d47323395a8b2b",
+      "size": 6633,
+      "library": "neorv32"
+    },
+    {
+      "path": "rtl/core/neorv32_cpu_alu_muldiv.vhd",
+      "sha256": "b87d6d2c3a6fb2c42d90e24dcd8596d582936fcda2b10a60a08c5cca2c70fc43",
+      "size": 12266,
+      "library": "neorv32"
+    },
+    {
+      "path": "rtl/core/neorv32_cpu_alu_bitmanip.vhd",
+      "sha256": "5378d28b3ab915e66ab9f79cb326e559c04b2687bfd6747cbb4d241b96a04e7f",
+      "size": 28502,
+      "library": "neorv32"
+    },
+    {
+      "path": "rtl/core/neorv32_cpu_alu_fpu.vhd",
+      "sha256": "52d7043ece993e6d9154d617ef96e54636046fffcfcb18f6d4c0499bc6a6f940",
+      "size": 119031,
+      "library": "neorv32"
+    },
+    {
+      "path": "rtl/core/neorv32_cpu_alu_cfu.vhd",
+      "sha256": "5a9bcfdf942defd8736a2069f0ca652d15bce490a248938bd930b2d3fc13ed48",
+      "size": 8885,
+      "library": "neorv32"
+    },
+    {
+      "path": "rtl/core/neorv32_cpu_alu_cond.vhd",
+      "sha256": "29a58618a672a557c6eb5e6778400b19cc443cab5d78f7c4cba006c3ccc044b7",
+      "size": 2772,
+      "library": "neorv32"
+    },
+    {
+      "path": "rtl/core/neorv32_cpu_alu_crypto.vhd",
+      "sha256": "7e3e8d1044b1e33d5d5589183fa1b77075f8a722365e5e8627b6691be828b6e8",
+      "size": 23545,
+      "library": "neorv32"
+    },
+    {
+      "path": "rtl/core/neorv32_cpu_alu.vhd",
+      "sha256": "827b59cec1abb6ec86e4bebc8b144b4e32cca5a55af58d01e641f538e7e50c09",
+      "size": 17186,
+      "library": "neorv32"
+    },
+    {
+      "path": "rtl/core/neorv32_cpu_lsu.vhd",
+      "sha256": "1c793d3dfe170c4a9ad87e1d1abbce4b0aca8ba398eac73d2fc281aeb7014959",
+      "size": 8680,
+      "library": "neorv32"
+    },
+    {
+      "path": "rtl/core/neorv32_cpu_pmp.vhd",
+      "sha256": "4ae08a16d576040953d581547dc4f880eab08c98ad5d8db10e4676da4ad42e8c",
+      "size": 15506,
+      "library": "neorv32"
+    },
+    {
+      "path": "rtl/core/neorv32_cpu_trace.vhd",
+      "sha256": "d0fe98f6fc36eb96efca12983707b997590c904a8c3eb20e14cb3c28e02f6567",
+      "size": 34445,
+      "library": "neorv32"
+    },
+    {
+      "path": "rtl/core/neorv32_cpu.vhd",
+      "sha256": "2a87a5b55fad502828ba0d20e27629890c9814681223922d9ff1f04b1f3f8ee0",
+      "size": 29341,
+      "library": "neorv32"
+    }
+  ],
+  "source_list_digest": "2e353585640bad803a8513bcc0373fc22506294249143f7e86d19ba3817ff9f3",
+  "compile_outcome": {
+    "conversion": "passed",
+    "conversion_top": "neorv32_cpu",
+    "conversion_netlist_sha256": "650273ade7bc4fa08a70abb6ba30df440b10328235d94ea2f583a978b4b633ff",
+    "synthesis": "passed",
+    "selected_frontend": "read_verilog_sv",
+    "selected_mapping": "abc9",
+    "mapped_top": "neorv32_cpu",
+    "mapped_top_cells": 2617,
+    "synthesis_json_sha256": "f198310e854b5ad4f6ab18924dabf1332f0b28a379d7941acec2929dc0b60284",
+    "implementation": "failed_nextpnr_stoi",
+    "timing_valid": false,
+    "bitstream_created": false
+  },
+  "evidence": {
+    "candidate_run_summary_sha256": "025d72216c92916f585f9c4a5f8498784eccdf968d4669ddbfb901b85d66e80e",
+    "phase1_plan_sha256": "7ecff92273a5ee76c5a72f9448ddcf05a85f089e2f91289c6ada77ea54739e69",
+    "phase1_execution_sha256": "13db21461c5e9c7692306c57c149de70dc520a6d969f4679787ac2b97a5bdd6c",
+    "conversion_plan_sha256": "335a9047fba2f94c08cbe5f49cca4e617349f04ba570368aaecebe7c91b28ea3",
+    "frontend_flow_sha256": "01e745a19df4ccf81012181658d929abe00838926c7318cb1f7d9432101d58ad"
+  },
+  "limits": [
+    "source_membership_and_order_only",
+    "no_placed_or_timing_claim",
+    "no_board_claim",
+    "historical_final_job_equality_unavailable"
+  ]
+}
