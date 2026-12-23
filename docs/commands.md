@@ -41,6 +41,33 @@ The patch route also requires `--local-repo` and a matching repository URL. It
 materializes the patch in scratch space before discovery and leaves the input
 checkout untouched. `--add-to-config` cannot be combined with this route.
 
+## Revalidate an admitted config on a later commit
+
+```bash
+python -m processor_discover.cli revalidate \
+  --config EXISTING_CORE_CONFIG.json \
+  --prior-report MATCHING_DISCOVERY_REPORT.json \
+  --local-repo NEW_CLEAN_CHECKOUT \
+  --output-dir NEW_RECEIPT_DIR
+```
+
+This separate command leaves the config and prior report byte-for-byte intact.
+It checks the prior report's config digest, source pin, selected top, source
+list, include paths, defines and frontend flags. It then checks the new Git
+checkout and CAPI default source closure, runs the same bounded Verilator lint
+argv, and checks the checkout and inputs again. JSON stdout has `status`,
+`result_schema_version`, `config_sha256`, both source revisions, `receipt_path`
+and `log_path`; the receipt follows
+[core-revalidation-v1.json](../schemas/core-revalidation-v1.json). Exit `0`
+means the exact frontend job validated, `11` means it ran but did not validate,
+and `2` means preflight refused an unsupported or drifting input.
+
+The initial replay scope is a direct Verilog/SystemVerilog CAPI default with
+one selected source and one successful prior Verilator lint job. Prepared RTL,
+selected parameters, VHDL, source stage deltas and wider manager targets need
+separate replay paths. A successful receipt does not establish behavioral
+correctness or the CFG-02 cross-consumer effective-job comparison.
+
 An explicit parameter selection looks like this; the catalog must contain the
 reviewed declaration and HDL binding for each name:
 

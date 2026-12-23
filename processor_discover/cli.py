@@ -518,6 +518,27 @@ def main(argv: list[str] | None = None) -> int | None:
     # Detect the ``candidates`` subcommand before the existing discovery parser.
     if argv is None:
         argv = sys.argv[1:]
+    if argv and argv[0] == "revalidate":
+        replay_parser = argparse.ArgumentParser(description="Revalidate an immutable neutral core job")
+        replay_parser.add_argument("--config", required=True)
+        replay_parser.add_argument("--prior-report", required=True)
+        replay_parser.add_argument("--local-repo", required=True)
+        replay_parser.add_argument("--output-dir", required=True)
+        replay_parser.add_argument("--timeout", type=_positive_number, default=60)
+        replay_args = replay_parser.parse_args(argv[1:])
+        from processor_discover.reporting.revalidation import revalidate_core
+        try:
+            result = revalidate_core(
+                replay_args.config, replay_args.prior_report,
+                replay_args.local_repo, replay_args.output_dir,
+                timeout=replay_args.timeout,
+            )
+        except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+            print(json.dumps({"status": "input_error", "result_schema_version": "1.0",
+                              "error": str(exc), "receipt_path": None, "log_path": None}))
+            return EXIT_CANDIDATES_INPUT_ERROR
+        print(json.dumps(result))
+        return EXIT_SUCCESS if result["status"] == STATUS_VALIDATED else EXIT_BLOCKED
     if argv and argv[0] == "repair":
         from processor_discover.repair_cli import main as repair_main
         return repair_main(argv[1:])
