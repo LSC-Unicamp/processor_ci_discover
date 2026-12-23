@@ -533,7 +533,8 @@ def main(argv: list[str] | None = None) -> int | None:
                 replay_args.local_repo, replay_args.output_dir,
                 timeout=replay_args.timeout,
             )
-        except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+        except (OSError, ValueError, KeyError, TypeError, AttributeError,
+                UnicodeError, json.JSONDecodeError) as exc:
             print(json.dumps({"status": "input_error", "result_schema_version": "1.0",
                               "error": str(exc), "receipt_path": None, "log_path": None}))
             return EXIT_CANDIDATES_INPUT_ERROR
