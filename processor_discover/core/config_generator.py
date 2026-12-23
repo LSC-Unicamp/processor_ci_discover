@@ -223,6 +223,47 @@ def _static_manifest_selection(
     return record, plan, True, contract
 
 
+def _static_default_after_missing_fusesoc(
+    repo_root: str, record: dict[str, Any],
+) -> tuple[dict[str, Any], SourcePlan] | None:
+    """Use only a plain CAPI default fileset when FuseSoC is unavailable.
+
+    Core-level parameter *declarations* do not affect an unparameterized
+    default target. Any generator, dependency, tool directive, source
+    attribute, or source-plan problem still requires the manager.
+    """
+    import yaml
+
+    if (record.get("status") != "supported" or record.get("manager") != "fusesoc"
+            or record.get("target") != "default" or record.get("include_dirs")
+            or record.get("defines") or len(record.get("source_files", [])) != 1):
+        return None
+    manifest = Path(repo_root) / record["manifest_path"]
+    if manifest.is_symlink() or not manifest.is_file():
+        return None
+    try:
+        source = yaml.safe_load(manifest.read_text(encoding="utf-8").split("\n", 1)[1])
+        target = source["targets"]["default"]
+        parsed = propose_fusesoc_targets(repo_root, record["manifest_path"], target="default")
+        selected = parsed.targets[0]
+        if (set(target) != {"filesets"} or parsed.core_level_features not in ((), ("parameters",))
+                or selected.unsupported_features != parsed.core_level_features
+                or len(selected.sources) != 1 or selected.sources[0].file_type != "verilogSource"
+                or selected.sources[0].vhdl_library is not None
+                or [item.path for item in selected.sources] != record["source_files"]
+                or selected.include_dirs or selected.defines):
+            return None
+        plan = order_sources(repo_root, record["source_files"], trust_manifest_order=True)
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError, IndexError, yaml.YAMLError):
+        return None
+    if plan.diagnostics or list(plan.effective_files) != record["source_files"]:
+        return None
+    return {
+        **record, "effective_files": list(plan.effective_files),
+        "reason": "static CAPI default fileset selected after FuseSoC executable unavailable",
+    }, plan
+
+
 def _source_plan_record(plan: SourcePlan) -> Dict[str, Any]:
     """Keep planner paths and dependency evidence repository-relative."""
     return {
@@ -294,7 +335,9 @@ def _validated_vhdl_libraries(
                                   if library != default}}
 
 
-def _validated_tool_options(candidate: CandidateResult | None) -> dict[str, Any] | None:
+def _validated_tool_options(
+    candidate: CandidateResult | None, *, include_invoked_defines: bool = False,
+) -> dict[str, Any] | None:
     """Promote only selected flags present on a successful HDL invocation."""
     if candidate is None or not candidate.extra_flags:
         return None
@@ -305,6 +348,13 @@ def _validated_tool_options(candidate: CandidateResult | None) -> dict[str, Any]
             continue
         if any(flag not in invocation.argv for flag in selected):
             continue
+        if include_invoked_defines:
+            # The unavailable-FuseSoC fallback must publish the same defines
+            # that its successful frontend job actually used. Their default
+            # legacy origin remains visible in the report, not reclassified
+            # as authored manifest metadata.
+            selected.extend(arg for arg in invocation.argv
+                            if arg.startswith(("-D", "+define+")) and arg not in selected)
         defines: list[str] = []
         flags: list[str] = []
         for flag in selected:
@@ -3168,6 +3218,24 @@ def generate_processor_config(
         invocation_evidence=preparation_evidence,
         config_root=config_path, context=run_context,
     )
+    # A missing FuseSoC binary does not invalidate a default target whose
+    # complete, dependency-free source closure can be read from its CAPI 2
+    # manifest. Keep actual setup failures and unsupported metadata blocked.
+    static_fusesoc_default = False
+    if (run_context.dependency_target is None and not deps_fetched
+            and manifest_record is not None
+            and manifest_record.get("manager") == "fusesoc"
+            and manifest_record.get("status") == "supported"
+            and len(preparation_evidence) == 1
+            and preparation_evidence[0].get("command") == "fusesoc"
+            and preparation_evidence[0].get("outcome") == "unavailable"
+            and preparation_evidence[0].get("reason") == "FuseSoC fusesoc executable unavailable"):
+        fallback = _static_default_after_missing_fusesoc(destination_path, manifest_record)
+        if fallback is not None:
+            default_record, default_plan = fallback
+            manifest_record, manifest_plan = default_record, default_plan
+            run_context.cache["manifest_selection"] = default_record
+            static_fusesoc_default = True
     run_context.cache["dependency_manifest"] = deps_fetched
     if deps_fetched:
         print_green(f"[DEPS] Dependencies fetched - rescanning files and includes...")
@@ -4717,7 +4785,8 @@ def generate_processor_config(
             )
 
     # A failed manifest setup cannot certify an otherwise passing HDL candidate.
-    if any(e.get("command") == "fusesoc" for e in preparation_evidence) and not deps_fetched:
+    if (any(e.get("command") == "fusesoc" for e in preparation_evidence)
+            and not deps_fetched and not static_fusesoc_default):
         _validation_passed = False
         _best = None
         _validation_level = "none"
@@ -4765,7 +4834,8 @@ def generate_processor_config(
         config_path, output_json, repo_name,
         family=selection_family, selected_values=selected_values,
         vhdl=_validated_vhdl_libraries(_best, destination_path),
-        tool_options=_validated_tool_options(_best),
+        tool_options=_validated_tool_options(
+            _best, include_invoked_defines=static_fusesoc_default),
     )
 
     # Coordinator claim (b) fix: save standalone config for successful

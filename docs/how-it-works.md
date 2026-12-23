@@ -41,6 +41,18 @@ pinned proposal for trusted revalidation. Its optional MCP server exposes only
 bounded report and repository evidence to an agent; Discover itself applies
 and checks any accepted action.
 
+When FuseSoC is absent, one plain CAPI 2 `default` target may still publish:
+its manifest must statically select one existing Verilog source, no target
+tool, generator, dependency, include or define may be required, and the
+executed frontend must validate that exact file. The report retains the
+unavailable FuseSoC attempt, the selected manifest closure and frontend argv.
+The neutral simulation options retain any defines present in that successful
+frontend argv, including Discover's documented legacy defaults; the report
+keeps their origin distinct from authored manifest defines.
+The candidate's `source_sets.status` remains `proposed`: its CFG-02
+effective-job comparison across consumers is a separate review, and this
+frontend result does not claim that comparison or runtime behavior.
+
 ## Scope of the result
 
 - Discover owns selected top, effective source closure, includes, stage defines
